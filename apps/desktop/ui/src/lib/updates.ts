@@ -1,5 +1,7 @@
 const RELEASES_PAGE = 'https://github.com/obiwanconobi/ssp-linux-controller/releases';
 
+export const ISSUES_PAGE = 'https://github.com/obiwanconobi/ssp-linux-controller/issues';
+
 const LATEST_RELEASE_API =
   'https://api.github.com/repos/obiwanconobi/ssp-linux-controller/releases/latest';
 

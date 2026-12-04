@@ -485,7 +485,7 @@ export const tauriClient = {
   tunerPoll: () => invoke<RustTunerView>('tuner_poll'),
   tunerClose: () => invoke('tuner_close'),
   copyDiagnostics: () => invoke<string>('copy_diagnostics'),
-  openReleasePage: (url: string) => invoke<void>('open_release_page', { url }),
+  openProjectPage: (url: string) => invoke<void>('open_project_page', { url }),
   listBlockPresets: (blockKey: string) =>
     invoke<RustBlockPreset[]>('list_block_presets', { blockKey }),
   saveBlockPreset: (preset: RustBlockPreset) =>

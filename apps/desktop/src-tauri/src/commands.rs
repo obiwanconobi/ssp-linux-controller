@@ -768,21 +768,29 @@ pub async fn copy_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Ipc
     Ok(lines.join("\n"))
 }
 
-/// Open a StompStation release page in the user's default browser. Restricting
-/// the URL to this project's releases keeps the command from becoming a
-/// general-purpose launcher for arbitrary web content.
+/// Open a StompStation release or issue page in the user's default browser.
+/// Restricting the URL to this project's pages keeps the command from becoming
+/// a general-purpose launcher for arbitrary web content.
 #[tauri::command]
-pub fn open_release_page(app: AppHandle, url: String) -> IpcResult<()> {
-    const RELEASES_BASE: &str = "https://github.com/obiwanconobi/ssp-linux-controller/releases";
-    let allowed = url == RELEASES_BASE || url.starts_with(&format!("{RELEASES_BASE}/"));
-    if !allowed {
+pub fn open_project_page(app: AppHandle, url: String) -> IpcResult<()> {
+    if !project_page_allowed(&url) {
         return Err(IpcError::from(ProtocolError::InvalidRequest(
-            "only StompStation release pages can be opened".into(),
+            "only StompStation release and issue pages can be opened".into(),
         )));
     }
     app.opener()
         .open_url(url, None::<&str>)
-        .map_err(|error| IpcError::internal(format!("could not open the release page: {error}")))
+        .map_err(|error| IpcError::internal(format!("could not open the project page: {error}")))
+}
+
+fn project_page_allowed(url: &str) -> bool {
+    const REPOSITORY: &str = "https://github.com/obiwanconobi/ssp-linux-controller";
+    let releases = format!("{REPOSITORY}/releases");
+    let issues = format!("{REPOSITORY}/issues");
+    url == releases.as_str()
+        || url.starts_with(&format!("{releases}/"))
+        || url == issues.as_str()
+        || url.starts_with(&format!("{issues}/"))
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1150,8 +1158,9 @@ pub fn open_block_presets_folder(app: AppHandle, block_key: String) -> IpcResult
 #[cfg(test)]
 mod tests {
     use super::{
-        delete_preset_from, read_presets_from, sanitize_file_stem, save_preset_to,
-        scan_captures_impl, tuner_note, tuner_view, validate_block_key, BlockPreset,
+        delete_preset_from, project_page_allowed, read_presets_from, sanitize_file_stem,
+        save_preset_to, scan_captures_impl, tuner_note, tuner_view, validate_block_key,
+        BlockPreset,
     };
     use serde_json::{json, Value};
     use std::path::PathBuf;
@@ -1188,6 +1197,20 @@ mod tests {
 
     fn node(value: serde_json::Value) -> Node {
         Node::new(value.as_object().unwrap().clone())
+    }
+
+    #[test]
+    fn only_allows_project_release_and_issue_pages() {
+        let repository = "https://github.com/obiwanconobi/ssp-linux-controller";
+        assert!(project_page_allowed(&format!("{repository}/releases")));
+        assert!(project_page_allowed(&format!("{repository}/releases/tag/v0.7.4")));
+        assert!(project_page_allowed(&format!("{repository}/issues")));
+        assert!(project_page_allowed(&format!("{repository}/issues/12")));
+        assert!(!project_page_allowed(repository));
+        assert!(!project_page_allowed(
+            "https://github.com/other/repo/issues"
+        ));
+        assert!(!project_page_allowed("https://evil.example/releases"));
     }
 
     #[test]

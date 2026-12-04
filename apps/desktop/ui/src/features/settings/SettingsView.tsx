@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
+  Bug,
   Cable,
   Check,
   Copy,
@@ -21,7 +22,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Knob } from '../../components/kit/Knob';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
 import type { DiscoveredDevice, PortInfo } from '../../ipc/client';
-import { compareVersions, fetchLatestRelease } from '../../lib/updates';
+import { compareVersions, fetchLatestRelease, ISSUES_PAGE } from '../../lib/updates';
 import type { LatestRelease } from '../../lib/updates';
 import { THEMES } from '../../theme/themes';
 import { useAppStore } from '../../stores/useAppStore';
@@ -170,13 +171,13 @@ export const SettingsView = () => {
     }
   };
 
-  const openReleasePage = async (url: string) => {
+  const openExternalPage = async (url: string) => {
     if (!tauri) {
       window.open(url, '_blank', 'noopener,noreferrer');
       return;
     }
     try {
-      await tauriClient.openReleasePage(url);
+      await tauriClient.openProjectPage(url);
     } catch (error) {
       notify(ipcErrorMessage(error), 'bad');
     }
@@ -983,11 +984,18 @@ export const SettingsView = () => {
                     <button
                       type="button"
                       className="btn btn--sm btn--primary"
-                      onClick={() => void openReleasePage(latestRelease.url)}
+                      onClick={() => void openExternalPage(latestRelease.url)}
                     >
                       <ExternalLink size={12} /> View release
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => void openExternalPage(ISSUES_PAGE)}
+                  >
+                    <Bug size={12} /> Report Bug
+                  </button>
                 </div>
               </section>
 

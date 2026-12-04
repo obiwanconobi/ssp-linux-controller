@@ -82,7 +82,7 @@ pub fn run() {
             commands::tuner_poll,
             commands::tuner_close,
             commands::copy_diagnostics,
-            commands::open_release_page,
+            commands::open_project_page,
             commands::scan_captures,
             commands::list_block_presets,
             commands::save_block_preset,

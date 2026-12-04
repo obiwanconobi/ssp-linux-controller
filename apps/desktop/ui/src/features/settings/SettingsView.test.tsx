@@ -33,7 +33,7 @@ describe('SettingsView updates card', () => {
     useAppStore.setState({ appVersion: '0.6.1' });
   });
 
-  it('announces a newer published release when About opens', async () => {
+  const renderAbout = async () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -46,11 +46,49 @@ describe('SettingsView updates card', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    return { container, root };
+  };
+
+  it('announces a newer published release when About opens', async () => {
+    const { container, root } = await renderAbout();
 
     expect(container.textContent).toContain('Update available');
     expect(container.textContent).toContain('v9.9.9 is available');
     expect(container.textContent).toContain('Installedv0.6.1');
     expect(container.textContent).toContain('Latest releasev9.9.9');
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('opens the issue tracker from the Report Bug button', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { container, root } = await renderAbout();
+
+    const report = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Report Bug'),
+    );
+    expect(report).toBeTruthy();
+    await click(report);
+
+    expect(open).toHaveBeenCalledWith(
+      'https://github.com/obiwanconobi/ssp-linux-controller/issues',
+      '_blank',
+      'noopener,noreferrer',
+    );
+
+    open.mockRestore();
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('keeps Report Bug visible when the update check fails', async () => {
+    const { fetchLatestRelease } = await import('../../lib/updates');
+    vi.mocked(fetchLatestRelease).mockRejectedValueOnce(new Error('offline'));
+    const { container, root } = await renderAbout();
+
+    expect(container.textContent).toContain('Check failed');
+    expect(container.textContent).toContain('Report Bug');
 
     await act(async () => root.unmount());
     container.remove();
