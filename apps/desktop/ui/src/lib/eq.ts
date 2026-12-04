@@ -142,6 +142,37 @@ export const frequencyFromLog = (
   (Math.log10(minFrequency) +
     position * (Math.log10(maxFrequency) - Math.log10(minFrequency)));
 
+export interface ClientRectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Map viewport pointer coordinates into an SVG viewBox that is fitted with the
+ * browser's default `preserveAspectRatio="xMidYMid meet"`. An element whose
+ * rendered box does not match the viewBox aspect ratio letterboxes its
+ * content, so mapping across the full element box would put the graph handle
+ * away from the pointer.
+ */
+export const clientPointToViewBox = (
+  clientX: number,
+  clientY: number,
+  rect: ClientRectLike,
+  viewWidth: number,
+  viewHeight: number,
+): { x: number; y: number } => {
+  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+  const scale = Math.min(rect.width / viewWidth, rect.height / viewHeight);
+  const offsetX = (rect.width - viewWidth * scale) / 2;
+  const offsetY = (rect.height - viewHeight * scale) / 2;
+  return {
+    x: (clientX - rect.left - offsetX) / scale,
+    y: (clientY - rect.top - offsetY) / scale,
+  };
+};
+
 export const responseCurve = (
   bands: EqBand[],
   points = 240,

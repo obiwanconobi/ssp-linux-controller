@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   bandResponseDb,
   bandTypeLabel,
+  clientPointToViewBox,
   combinedResponseDb,
   EQ_GRID_FREQUENCIES,
   EQ_GRID_GAINS,
@@ -90,9 +91,29 @@ export const EqGraph = ({
   };
 
   const pointFromEvent = (event: React.PointerEvent<SVGSVGElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) / rect.width) * WIDTH;
-    const y = ((event.clientY - rect.top) / rect.height) * HEIGHT;
+    const svg = event.currentTarget;
+    // getScreenCTM includes the viewBox fit, so it keeps the handle under the
+    // pointer even when the SVG letterboxes a wider rendered box.
+    const matrix = svg.getScreenCTM();
+    let x: number;
+    let y: number;
+    if (matrix) {
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+        matrix.inverse(),
+      );
+      x = point.x;
+      y = point.y;
+    } else {
+      const mapped = clientPointToViewBox(
+        event.clientX,
+        event.clientY,
+        svg.getBoundingClientRect(),
+        WIDTH,
+        HEIGHT,
+      );
+      x = mapped.x;
+      y = mapped.y;
+    }
     const fraction = Math.min(1, Math.max(0, (x - LEFT) / PLOT_W));
     const frequency = frequencyFromLog(fraction, minFrequency, maxFrequency);
     const gain = Math.min(maxGain, Math.max(-maxGain, (MID - y) / yScale));

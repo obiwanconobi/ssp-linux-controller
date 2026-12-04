@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bandResponseDb,
+  clientPointToViewBox,
   combinedResponseDb,
   EQ_GRID_FREQUENCIES,
   frequencyFromLog,
@@ -46,5 +47,36 @@ describe('EQ response', () => {
     expect(curve).toHaveLength(5);
     expect(curve[0].frequency).toBeCloseTo(20, 6);
     expect(curve[4].frequency).toBeCloseTo(20000, 2);
+  });
+});
+
+describe('EQ graph pointer mapping', () => {
+  // The graph is a 1000x360 viewBox rendered into a wider, shorter box, so the
+  // SVG letterboxes the content and centres it. Pointer coordinates must be
+  // mapped through that same fit, not stretched across the element's box.
+  const letterboxed = { left: 16, top: 216, width: 1408, height: 297 };
+
+  it('maps the top-left of the rendered graph to the viewBox origin', () => {
+    const point = clientPointToViewBox(16 + 291.5, 216, letterboxed, 1000, 360);
+    expect(point.x).toBeCloseTo(0, 6);
+    expect(point.y).toBeCloseTo(0, 6);
+  });
+
+  it('keeps a band handle under the pointer after a letterboxed drag', () => {
+    const point = clientPointToViewBox(737.808, 332.6, letterboxed, 1000, 360);
+    expect(point.x).toBeCloseTo(521.586, 2);
+    expect(point.y).toBeCloseTo(141.333, 2);
+  });
+
+  it('maps 1:1 when the element matches the viewBox aspect ratio', () => {
+    const point = clientPointToViewBox(
+      260,
+      110,
+      { left: 10, top: 20, width: 1000, height: 360 },
+      1000,
+      360,
+    );
+    expect(point.x).toBeCloseTo(250, 6);
+    expect(point.y).toBeCloseTo(90, 6);
   });
 });

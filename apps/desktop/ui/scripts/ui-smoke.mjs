@@ -299,13 +299,34 @@ try {
   await page.waitForSelector('.eq-band-card');
   assert((await page.locator('.eq-band-card').count()) === 4, 'global EQ did not show four bands');
   const handle = page.locator('.eq-graph__handle').nth(1);
-  const handleBox = await handle.boundingBox();
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(handleBox.x + 44, handleBox.y - 18, { steps: 6 });
-  await page.mouse.up();
+  const dragHandle = async () => {
+    const handleBox = await handle.boundingBox();
+    const start = {
+      x: handleBox.x + handleBox.width / 2,
+      y: handleBox.y + handleBox.height / 2,
+    };
+    const target = { x: start.x + 44, y: start.y - 18 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(target.x, target.y, { steps: 6 });
+    await page.mouse.up();
+    const movedBox = await handle.boundingBox();
+    const center = {
+      x: movedBox.x + movedBox.width / 2,
+      y: movedBox.y + movedBox.height / 2,
+    };
+    assert(
+      Math.abs(center.x - target.x) <= 2 && Math.abs(center.y - target.y) <= 2,
+      `EQ handle did not follow the pointer (${JSON.stringify({ target, center })})`,
+    );
+  };
+  // Dragging an already-set band must not reset it or drift away from the
+  // pointer — the graph letterboxes its viewBox inside a wider element.
+  await dragHandle();
+  await dragHandle();
   assert(
-    (await page.locator('.eq-band-card').nth(1).locator('.eq-band-card__gain').textContent())?.length,
+    (await page.locator('.eq-band-card').nth(1).locator('.eq-band-card__gain').textContent()) !==
+      '+2.5 dB',
     'EQ graph drag did not update the band card',
   );
 
