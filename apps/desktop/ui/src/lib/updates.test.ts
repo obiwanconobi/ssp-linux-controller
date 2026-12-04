@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   compareVersions,
   fetchLatestRelease,
+  findNewerRelease,
   parseLatestRelease,
   parseVersion,
 } from './updates';
@@ -66,6 +67,42 @@ describe('GitHub release parsing', () => {
       /not a version/,
     );
     expect(() => parseLatestRelease({})).toThrow(/release tag/);
+  });
+});
+
+describe('launch update check', () => {
+  const release = {
+    tag_name: 'v0.7.4',
+    html_url: 'https://github.com/obiwanconobi/ssp-linux-controller/releases/tag/v0.7.4',
+  };
+  const respond = () => (async () =>
+    new Response(JSON.stringify(release), { status: 200 })) as typeof fetch;
+
+  it('returns a newer published release', async () => {
+    const latest = await findNewerRelease('0.7.3', respond());
+    expect(latest?.version).toBe('0.7.4');
+  });
+
+  it('ignores the same or an older published release', async () => {
+    await expect(findNewerRelease('0.7.4', respond())).resolves.toBeNull();
+    await expect(findNewerRelease('0.8.0', respond())).resolves.toBeNull();
+  });
+
+  it('skips the request when the installed version cannot be compared', async () => {
+    const fetchImpl = vi.fn(respond());
+    await expect(findNewerRelease('dev', fetchImpl as typeof fetch)).resolves.toBeNull();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('stays silent when the check fails', async () => {
+    await expect(
+      findNewerRelease(
+        '0.7.3',
+        (async () => {
+          throw new TypeError('offline');
+        }) as typeof fetch,
+      ),
+    ).resolves.toBeNull();
   });
 });
 

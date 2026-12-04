@@ -14,6 +14,7 @@ import { BoardView } from './features/board/BoardView';
 import { TunerDeck } from './features/tuner/TunerDeck';
 import { isTauriRuntime, tauriClient } from './ipc/client';
 import { startDeviceEvents } from './ipc/events';
+import { findNewerRelease } from './lib/updates';
 import { useAppStore } from './stores/useAppStore';
 import type { ViewId } from './types';
 
@@ -97,6 +98,16 @@ export const App = () => {
       try {
         const bootstrap = await tauriClient.bootstrap();
         useAppStore.getState().setAppVersion(bootstrap.version);
+        // Check after the boot/connection toasts have had a chance to show.
+        window.setTimeout(() => {
+          void findNewerRelease(bootstrap.version).then((release) => {
+            if (!release) return;
+            useAppStore.getState().notify(
+              `StompStation v${release.version} is available — Settings → About`,
+              'neutral',
+            );
+          });
+        }, 1_500);
         useAppStore.getState().setDemoAllowed(bootstrap.demo_allowed);
         if (bootstrap.demo_allowed) {
           useAppStore.getState().connectDemo();

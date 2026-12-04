@@ -144,3 +144,21 @@ export const fetchLatestRelease = async (
     clearTimeout(timeout);
   }
 };
+
+/**
+ * Compare the installed build with the latest published release. Returns the
+ * release only when it is newer than the installed version. Launch checks are
+ * background work, so failures and unparsable installed versions stay silent.
+ */
+export const findNewerRelease = async (
+  appVersion: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<LatestRelease | null> => {
+  if (!parseVersion(appVersion)) return null;
+  try {
+    const latest = await fetchLatestRelease(fetchImpl);
+    return compareVersions(latest.version, appVersion) === 1 ? latest : null;
+  } catch {
+    return null;
+  }
+};
