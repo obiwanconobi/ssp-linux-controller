@@ -164,3 +164,44 @@ export const findNewerRelease = async (
     return null;
   }
 };
+
+interface LaunchUpdateOptions {
+  appVersion: string;
+  /** Resolves once startup and the connection toast have had their turn. */
+  ready: Promise<unknown>;
+  notify: (message: string, tone: 'neutral') => void;
+  toastVisible: () => boolean;
+  fetchImpl?: typeof fetch;
+  retryMs?: number;
+}
+
+/**
+ * Announce a newer release at launch without losing the message to a later
+ * connection toast. The fetch starts immediately, then the notice waits for
+ * startup to settle and for the toast slot to be free.
+ */
+export const announceLaunchUpdate = async ({
+  appVersion,
+  ready,
+  notify,
+  toastVisible,
+  fetchImpl = fetch,
+  retryMs = 400,
+}: LaunchUpdateOptions): Promise<void> => {
+  const releasePromise = findNewerRelease(appVersion, fetchImpl);
+  await ready;
+  const release = await releasePromise;
+  if (!release) return;
+  const message = `StompStation v${release.version} is available — Settings → About`;
+  await new Promise<void>((resolve) => {
+    const show = () => {
+      if (toastVisible()) {
+        setTimeout(show, retryMs);
+        return;
+      }
+      notify(message, 'neutral');
+      resolve();
+    };
+    show();
+  });
+};

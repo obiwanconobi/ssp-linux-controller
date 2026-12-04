@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  announceLaunchUpdate,
   compareVersions,
   fetchLatestRelease,
   findNewerRelease,
@@ -103,6 +104,65 @@ describe('launch update check', () => {
         }) as typeof fetch,
       ),
     ).resolves.toBeNull();
+  });
+});
+
+describe('launch update announcement', () => {
+  const release = {
+    tag_name: 'v0.7.4',
+    html_url: 'https://github.com/obiwanconobi/ssp-linux-controller/releases/tag/v0.7.4',
+  };
+  const respond = () => (async () =>
+    new Response(JSON.stringify(release), { status: 200 })) as typeof fetch;
+
+  it('waits for startup and an empty toast slot before announcing', async () => {
+    vi.useFakeTimers();
+    try {
+      let settleReady: () => void = () => undefined;
+      const ready = new Promise<void>((resolve) => {
+        settleReady = resolve;
+      });
+      let toastVisible = true;
+      const notify = vi.fn();
+      const announced = announceLaunchUpdate({
+        appVersion: '0.7.3',
+        ready,
+        notify,
+        toastVisible: () => toastVisible,
+        fetchImpl: respond(),
+        retryMs: 100,
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(notify).not.toHaveBeenCalled();
+
+      settleReady();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(99);
+      expect(notify).not.toHaveBeenCalled();
+
+      toastVisible = false;
+      await vi.advanceTimersByTimeAsync(100);
+      await announced;
+      expect(notify).toHaveBeenCalledWith(
+        'StompStation v0.7.4 is available — Settings → About',
+        'neutral',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays quiet when the published release is not newer', async () => {
+    const notify = vi.fn();
+    await announceLaunchUpdate({
+      appVersion: '0.7.4',
+      ready: Promise.resolve(),
+      notify,
+      toastVisible: () => false,
+      fetchImpl: respond(),
+    });
+    expect(notify).not.toHaveBeenCalled();
   });
 });
 
