@@ -6,6 +6,7 @@ const shortTransport = (transport: string): string =>
   transport
     .replace(/^USB serial /, 'USB · ')
     .replace(/^network /, 'NET · ')
+    .replace(/^BLE · /, 'BT · ')
     .replace(/ @ \d+$/, '');
 
 export const TitleBar = () => {

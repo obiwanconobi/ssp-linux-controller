@@ -1,8 +1,19 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { AlertTriangle, Cable, Check, Lock, RefreshCw, Router, Usb, Wifi, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bluetooth,
+  Cable,
+  Check,
+  Lock,
+  RefreshCw,
+  Router,
+  Usb,
+  Wifi,
+  X,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
-import type { DiscoveredDevice } from '../../ipc/client';
+import type { BleDevice, BluetoothStatus, DiscoveredDevice } from '../../ipc/client';
 import { useAppStore } from '../../stores/useAppStore';
 
 const USB_PORTS = [
@@ -33,7 +44,9 @@ export const ConnectionSheet = () => {
   const disconnect = useAppStore((state) => state.disconnect);
   const notify = useAppStore((state) => state.notify);
   const mobile = isMobileRuntime();
-  const [transport, setTransport] = useState<'usb' | 'network'>(mobile ? 'network' : 'usb');
+  const [transport, setTransport] = useState<'usb' | 'network' | 'bluetooth'>(
+    mobile ? 'network' : 'usb',
+  );
   const [ports, setPorts] = useState(USB_PORTS);
   const [port, setPort] = useState(USB_PORTS[0].device);
   const [address, setAddress] = useState(mobile ? '' : '127.0.0.1:45678');
@@ -46,6 +59,10 @@ export const ConnectionSheet = () => {
     isTauriRuntime() ? [] : DEMO_NETWORK,
   );
   const [scanningNetwork, setScanningNetwork] = useState(false);
+  const [bluetooth, setBluetooth] = useState<BluetoothStatus | null>(null);
+  const [bleDevices, setBleDevices] = useState<BleDevice[]>([]);
+  const [bleAddress, setBleAddress] = useState('');
+  const [scanningBluetooth, setScanningBluetooth] = useState(false);
   const tauri = isTauriRuntime();
 
   useEffect(() => {
@@ -69,10 +86,64 @@ export const ConnectionSheet = () => {
         setScanningNetwork(false);
       },
     );
+    void (async () => {
+      setScanningBluetooth(true);
+      try {
+        const status = await tauriClient.bluetoothStatus();
+        if (cancelled) return;
+        setBluetooth(status);
+        if (status.available && status.state === 'ready') {
+          const found = await tauriClient.scanBluetooth();
+          if (cancelled) return;
+          setBleDevices(found);
+          setBleAddress((previous) =>
+            found.some((device) => device.address === previous)
+              ? previous
+              : found[0]?.address ?? '',
+          );
+        } else {
+          setBleDevices([]);
+        }
+      } catch (error) {
+        if (!cancelled) notify(ipcErrorMessage(error), 'bad');
+      } finally {
+        if (!cancelled) setScanningBluetooth(false);
+      }
+    })();
     return () => {
       cancelled = true;
     };
   }, [open, tauri]);
+
+  const refreshBluetooth = async (ask = false) => {
+    if (!tauri) return;
+    setScanningBluetooth(true);
+    try {
+      const status = await tauriClient.bluetoothStatus(ask);
+      setBluetooth(status);
+      if (!status.available || status.state !== 'ready') {
+        setBleDevices([]);
+        return;
+      }
+      const found = await tauriClient.scanBluetooth();
+      setBleDevices(found);
+      setBleAddress((previous) =>
+        found.some((device) => device.address === previous)
+          ? previous
+          : found[0]?.address ?? '',
+      );
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    } finally {
+      setScanningBluetooth(false);
+    }
+  };
+
+  useEffect(() => {
+    if (bluetooth && !bluetooth.available && transport === 'bluetooth') {
+      setTransport(mobile ? 'network' : 'usb');
+    }
+  }, [bluetooth, mobile, transport]);
 
   const scanNetwork = async () => {
     setScanningNetwork(true);
@@ -100,7 +171,12 @@ export const ConnectionSheet = () => {
       connectDemo();
       return;
     }
-    const target = transport === 'usb' ? `serial:${port}` : `tcp:${address}`;
+    const target =
+      transport === 'usb'
+        ? `serial:${port}`
+        : transport === 'bluetooth'
+          ? `ble:${bleAddress}`
+          : `tcp:${address}`;
     await connectReal(target, password.trim() || undefined, rememberPassword);
   };
 
@@ -127,8 +203,8 @@ export const ConnectionSheet = () => {
               <Dialog.Title className="dialog-title">Connect to your pedal</Dialog.Title>
               <p className="hint">
                 {mobile
-                  ? 'Wi-Fi discovery, or enter the pedal’s host and port.'
-                  : 'USB CDC-ACM, a discovered network device, or the deterministic simulator.'}
+                  ? 'Wi-Fi discovery, Bluetooth, or enter the pedal’s host and port.'
+                  : 'USB CDC-ACM, Bluetooth LE, a discovered network device, or the deterministic simulator.'}
               </p>
             </div>
             <Dialog.Close asChild>
@@ -144,7 +220,11 @@ export const ConnectionSheet = () => {
                 <span className="led led--on" aria-hidden="true" />
                 <div>
                   <strong>Searching for StompStation</strong>
-                  <span>Wi-Fi first, then USB. You can connect manually below.</span>
+                  <span>
+                    {mobile
+                      ? 'Wi-Fi first, then Bluetooth. You can connect manually below.'
+                      : 'Wi-Fi first, then USB and Bluetooth. You can connect manually below.'}
+                  </span>
                 </div>
               </div>
             )}
@@ -252,6 +332,15 @@ export const ConnectionSheet = () => {
               >
                 <Wifi size={12} /> Wi-Fi / Network
               </button>
+              {bluetooth?.available && (
+                <button
+                  type="button"
+                  aria-pressed={transport === 'bluetooth'}
+                  onClick={() => setTransport('bluetooth')}
+                >
+                  <Bluetooth size={12} /> Bluetooth
+                </button>
+              )}
             </div>
 
             {transport === 'usb' && !mobile ? (
@@ -298,6 +387,90 @@ export const ConnectionSheet = () => {
                     Reconnect on launch
                   </button>
                 </div>
+              </section>
+            ) : transport === 'bluetooth' ? (
+              <section className="connection-section">
+                <div className="section-title">
+                  <Bluetooth size={13} /> Bluetooth LE
+                  <span className="connection-section__badge">NUS · GATT</span>
+                </div>
+                {bluetooth?.state === 'ready' ? (
+                  <>
+                    <div className="discovered-list">
+                      {bleDevices.map((device) => (
+                        <button
+                          key={device.address}
+                          type="button"
+                          className="discovered-device"
+                          onClick={() => setBleAddress(device.address)}
+                        >
+                          <span
+                            className={`led ${bleAddress === device.address ? 'led--on' : 'led--off'}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            <strong>{device.name}</strong>
+                            <small>
+                              BLE · NUS
+                              {device.rssi != null ? ` · ${device.rssi} dBm` : ''}
+                            </small>
+                          </span>
+                          <span className="mono">{device.address}</span>
+                          {bleAddress === device.address && <Check size={13} />}
+                        </button>
+                      ))}
+                      {bleDevices.length === 0 && (
+                        <p className="hint">
+                          {scanningBluetooth
+                            ? 'Scanning Bluetooth for your pedal…'
+                            : 'No Bluetooth pedal answered. Make sure the pedal is powered on, Bluetooth is enabled, and it is nearby.'}
+                        </p>
+                      )}
+                    </div>
+                    <div className="connection-inline">
+                      <span className="hint mono">{bleAddress || 'Select a pedal'}</span>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        disabled={scanningBluetooth}
+                        onClick={() => void refreshBluetooth()}
+                      >
+                        <RefreshCw
+                          size={12}
+                          className={scanningBluetooth ? 'spin' : undefined}
+                        />
+                        {scanningBluetooth ? 'Scanning…' : 'Scan'}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="hint">
+                      {bluetooth?.message ??
+                        (bluetooth
+                          ? 'Bluetooth is not ready yet.'
+                          : 'Checking Bluetooth…')}
+                    </p>
+                    <div className="connection-inline">
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        disabled={scanningBluetooth}
+                        onClick={() => void refreshBluetooth(true)}
+                      >
+                        <RefreshCw
+                          size={12}
+                          className={scanningBluetooth ? 'spin' : undefined}
+                        />
+                        {bluetooth?.state === 'permission_denied'
+                          ? 'Grant permission'
+                          : bluetooth?.state === 'off'
+                            ? 'Turn on / retry'
+                            : 'Retry'}
+                      </button>
+                    </div>
+                  </>
+                )}
               </section>
             ) : (
               <section className="connection-section">
@@ -369,8 +542,8 @@ export const ConnectionSheet = () => {
                   <strong>Browser simulator</strong>
                   <p>
                     {tauri
-                      ? 'Demo mode is enabled for this launch. USB and TCP commands go through the Rust device engine; the included simulator listens on 127.0.0.1:45678.'
-                      : 'The browser preview is running against a deterministic local device. Open the Tauri shell to use real USB or TCP transports.'}
+                      ? 'Demo mode is enabled for this launch. USB, Bluetooth, and TCP commands go through the Rust device engine; the included simulator listens on 127.0.0.1:45678.'
+                      : 'The browser preview is running against a deterministic local device. Open the Tauri shell to use real USB, Bluetooth, or TCP transports.'}
                   </p>
                 </div>
                 <span className="chip chip--good">{tauri ? 'Demo launch flag' : '132 nodes'}</span>
@@ -384,8 +557,8 @@ export const ConnectionSheet = () => {
                   </strong>
                   <p>
                     {mobile
-                      ? "The app searches Wi-Fi on launch. If nothing is found, enter the pedal's host and port here."
-                      : 'The app searches Wi-Fi first, then USB. If nothing is found, choose a port or enter an address here. Demo mode is available only with --demo.'}
+                      ? "The app searches Wi-Fi and Bluetooth on launch. If nothing is found, enter the pedal's host and port here."
+                      : 'The app searches Wi-Fi, USB, and Bluetooth. If nothing is found, choose a port or enter an address here. Demo mode is available only with --demo.'}
                   </p>
                 </div>
               </section>
@@ -418,7 +591,7 @@ export const ConnectionSheet = () => {
               <button
                 type="button"
                 className="btn btn--primary"
-                disabled={connection.connecting}
+                disabled={connection.connecting || (transport === 'bluetooth' && !bleAddress)}
                 onClick={() => void connect()}
               >
                 {connection.connecting ? <RefreshCw size={13} className="spin" /> : <Cable size={13} />}

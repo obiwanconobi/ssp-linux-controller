@@ -92,10 +92,20 @@ try {
             if (command === 'plugin:event|unlisten') return null;
             if (command === 'list_serial_ports') return [];
             if (command === 'discover_wifi') return [];
+            if (command === 'get_bluetooth_status') {
+              return mode === 'bluetooth'
+                ? { available: true, state: 'ready', message: null }
+                : { available: false, state: 'unavailable', message: null };
+            }
+            if (command === 'scan_bluetooth') {
+              return mode === 'bluetooth'
+                ? [{ address: 'AA:BB:CC:DD:EE:FF', name: 'StompStation PRO', rssi: -48 }]
+                : [];
+            }
             if (command === 'auto_connect') {
-              if (mode === 'none') {
+              if (mode === 'none' || mode === 'bluetooth') {
                 const error = new Error(
-                  'No StompStation found over Wi-Fi or USB (no USB serial ports were found). Connect manually, or launch with --demo for the simulator.',
+                  'No StompStation found over Wi-Fi, USB, or Bluetooth (no USB serial ports were found). Connect manually, or launch with --demo for the simulator.',
                 );
                 error.code = 'no_device';
                 throw error;
@@ -120,15 +130,36 @@ try {
     await page.waitForSelector('.connection-search--failed');
     const banner = await page.locator('.connection-search--failed').innerText();
     assert(banner.includes('No pedal found automatically'), 'missing automatic-discovery error title');
-    assert(banner.includes('Wi-Fi or USB'), 'missing discovery fallback detail');
+    assert(banner.includes('Wi-Fi, USB, or Bluetooth'), 'missing discovery fallback detail');
     assert((await page.locator('.signal-chain .pedal').count()) === 0, 'empty startup rendered pedals');
     assert(
       (await page.locator('.connection-sheet .btn', { hasText: 'Use simulator' }).count()) === 0,
       'demo control is visible without the launch flag',
     );
+    assert(
+      (await page.locator('.segmented button', { hasText: 'Bluetooth' }).count()) === 0,
+      'Bluetooth is visible without an adapter',
+    );
     const calls = await page.evaluate(() => window.__startupCalls.map((entry) => entry.command));
     assert(calls.includes('auto_connect'), 'startup did not run automatic discovery');
     assert(errors.length === 0, `no-device startup errors:\n${errors.join('\n')}`);
+    await page.close();
+  }
+
+  {
+    const { page, errors } = await openScenario('bluetooth');
+    await page.waitForSelector('.connection-search--failed');
+    const bluetoothButton = page.locator('.segmented button', { hasText: 'Bluetooth' });
+    await bluetoothButton.waitFor({ state: 'visible', timeout: 4_000 });
+    assert((await bluetoothButton.count()) === 1, 'Bluetooth transport is missing with an adapter');
+    await bluetoothButton.click();
+    await page.waitForSelector('.discovered-device');
+    const device = await page.locator('.discovered-device').innerText();
+    assert(device.includes('StompStation PRO'), 'Bluetooth device name is missing');
+    assert(device.includes('AA:BB:CC:DD:EE:FF'), 'Bluetooth address is missing');
+    const calls = await page.evaluate(() => window.__startupCalls.map((entry) => entry.command));
+    assert(calls.includes('scan_bluetooth'), 'selecting Bluetooth did not scan');
+    assert(errors.length === 0, `Bluetooth startup errors:\n${errors.join('\n')}`);
     await page.close();
   }
 

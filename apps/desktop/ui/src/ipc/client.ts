@@ -357,6 +357,25 @@ export interface DiscoveredDevice {
   valid: boolean;
 }
 
+export type BluetoothState =
+  | 'ready'
+  | 'off'
+  | 'permission_denied'
+  | 'starting'
+  | 'unavailable';
+
+export interface BluetoothStatus {
+  available: boolean;
+  state: BluetoothState;
+  message: string | null;
+}
+
+export interface BleDevice {
+  address: string;
+  name: string;
+  rssi: number | null;
+}
+
 export interface Bootstrap {
   product: string;
   version: string;
@@ -470,6 +489,9 @@ export const tauriClient = {
   bootstrap: () => invoke<Bootstrap>('get_bootstrap'),
   listPorts: () => invoke<PortInfo[]>('list_serial_ports'),
   discoverWifi: () => invoke<DiscoveredDevice[]>('discover_wifi'),
+  bluetoothStatus: (ask = false) =>
+    invoke<BluetoothStatus>('get_bluetooth_status', { ask }),
+  scanBluetooth: () => invoke<BleDevice[]>('scan_bluetooth'),
   connect: (address: string, password?: string) =>
     invoke<ConnectionInfo>('connect', { address, password: password ?? null }),
   autoConnect: (password?: string) =>
