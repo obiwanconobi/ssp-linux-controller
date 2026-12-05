@@ -1,5 +1,7 @@
 //! Byte transports. The device actor owns exactly one `Transport`.
 
+#[cfg(feature = "ble")]
+pub mod ble;
 pub mod discovery;
 pub mod scripted;
 #[cfg(feature = "serial")]

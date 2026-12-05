@@ -28,6 +28,8 @@ flate2 = "1"
 hound = "3.5"
 serialport = "4.7"
 mdns-sd = "0.11"
+blec = "0.20"
+uuid = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
