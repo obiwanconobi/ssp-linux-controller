@@ -4541,6 +4541,7 @@ name = "stomp-transport"
 version = "0.8.1"
 dependencies = [
  "blec",
+ "btleplug",
  "mdns-sd",
  "serde",
  "serde_json",

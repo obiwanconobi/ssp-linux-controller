@@ -9,7 +9,7 @@ license.workspace = true
 default = ["serial"]
 serial = ["dep:serialport"]
 mdns = ["dep:mdns-sd"]
-ble = ["dep:blec", "dep:tokio", "dep:uuid"]
+ble = ["dep:blec", "dep:btleplug", "dep:tokio", "dep:uuid"]
 
 [dependencies]
 stomp-protocol = { path = "../stomp-protocol" }
@@ -19,5 +19,9 @@ thiserror = { workspace = true }
 serialport = { workspace = true, optional = true }
 mdns-sd = { workspace = true, optional = true }
 blec = { workspace = true, optional = true }
+btleplug = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"], optional = true }
+
+[dev-dependencies]
+blec = { workspace = true, features = ["mock"] }

@@ -68,6 +68,7 @@ pub fn run() {
             commands::discover_wifi,
             commands::get_bluetooth_status,
             commands::scan_bluetooth,
+            commands::open_bluetooth_settings,
             commands::connect,
             commands::auto_connect,
             commands::set_password,

@@ -232,6 +232,7 @@ pub async fn get_bluetooth_status(ask: Option<bool>) -> stomp_transport::Bluetoo
         available: false,
         state: stomp_transport::BluetoothState::Unavailable,
         message: Some(format!("Bluetooth status worker failed: {error}")),
+        settings_available: false,
     })
 }
 
@@ -805,6 +806,27 @@ pub fn open_project_page(app: AppHandle, url: String) -> IpcResult<()> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|error| IpcError::internal(format!("could not open the project page: {error}")))
+}
+
+#[tauri::command]
+pub fn open_bluetooth_settings() -> IpcResult<()> {
+    #[cfg(target_os = "macos")]
+    let result: std::io::Result<std::process::Child> = std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.BluetoothSettings")
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let result: std::io::Result<std::process::Child> = std::process::Command::new("cmd")
+        .args(["/C", "start", "", "ms-settings:bluetooth"])
+        .spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let result: std::io::Result<std::process::Child> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "no Bluetooth settings panel is available on this platform",
+    ));
+
+    result
+        .map(|_| ())
+        .map_err(|error| IpcError::internal(format!("could not open Bluetooth settings: {error}")))
 }
 
 fn project_page_allowed(url: &str) -> bool {

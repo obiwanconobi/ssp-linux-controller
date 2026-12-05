@@ -927,25 +927,31 @@ impl Actor {
 
         let bluetooth = stomp_transport::bluetooth_status(false);
         if bluetooth.available && bluetooth.state == stomp_transport::BluetoothState::Ready {
-            if let Ok(devices) = stomp_transport::scan_bluetooth(Duration::from_secs(3)) {
-                for found in devices {
-                    let target = Target::Ble {
-                        address: found.address.clone(),
-                    };
-                    match open_target(&target, password.as_deref()) {
-                        Ok((device, info)) => {
-                            self.last_password = if info.auth.authenticated {
-                                password
-                            } else {
-                                None
-                            };
-                            self.install(device, info.clone(), target);
-                            return Ok(info);
-                        }
-                        Err(error) => {
-                            last_error = Some(format!("BLE {} ({})", found.name, error.message));
+            match stomp_transport::scan_bluetooth(Duration::from_secs(3)) {
+                Ok(devices) => {
+                    for found in devices {
+                        let target = Target::Ble {
+                            address: found.address.clone(),
+                        };
+                        match open_target(&target, password.as_deref()) {
+                            Ok((device, info)) => {
+                                self.last_password = if info.auth.authenticated {
+                                    password
+                                } else {
+                                    None
+                                };
+                                self.install(device, info.clone(), target);
+                                return Ok(info);
+                            }
+                            Err(error) => {
+                                last_error =
+                                    Some(format!("BLE {} ({})", found.name, error.message));
+                            }
                         }
                     }
+                }
+                Err(error) => {
+                    last_error = Some(error.to_string());
                 }
             }
         }
@@ -953,16 +959,28 @@ impl Actor {
         let detail = last_error
             .map(|error| format!(" Last error: {error}."))
             .unwrap_or_default();
+        let bluetooth_available = bluetooth.available;
         let message = if cfg!(mobile) {
-            format!("No StompStation found over Wi-Fi or Bluetooth.{detail} Enter the pedal's Wi-Fi address.")
+            if bluetooth_available {
+                format!("No StompStation found over Wi-Fi or Bluetooth.{detail} Enter the pedal's Wi-Fi address.")
+            } else {
+                format!(
+                    "No StompStation found over Wi-Fi.{detail} Enter the pedal's Wi-Fi address."
+                )
+            }
         } else {
             let ports = if tried.is_empty() {
                 "no USB serial ports were found".to_string()
             } else {
                 format!("USB ports tried: {}.", tried.join(", "))
             };
+            let transports = if bluetooth_available {
+                "Wi-Fi, USB, or Bluetooth"
+            } else {
+                "Wi-Fi or USB"
+            };
             format!(
-                "No StompStation found over Wi-Fi, USB, or Bluetooth ({ports}).{detail} Connect manually, or launch with --demo for the simulator."
+                "No StompStation found over {transports} ({ports}).{detail} Connect manually, or launch with --demo for the simulator."
             )
         };
         self.last_error = Some(message.clone());

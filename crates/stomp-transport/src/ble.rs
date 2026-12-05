@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
+use btleplug::api::Manager as _;
 use serde::Serialize;
 use stomp_protocol::ProtocolError;
 use uuid::{uuid, Uuid};
@@ -35,6 +37,16 @@ pub struct BluetoothStatus {
     pub available: bool,
     pub state: BluetoothState,
     pub message: Option<String>,
+    pub settings_available: bool,
+}
+
+fn make_status(available: bool, state: BluetoothState, message: Option<String>) -> BluetoothStatus {
+    BluetoothStatus {
+        available,
+        state,
+        message,
+        settings_available: cfg!(any(target_os = "macos", target_os = "windows")),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,47 +57,52 @@ pub struct BleDeviceInfo {
 }
 
 fn status_permission_denied() -> BluetoothStatus {
-    BluetoothStatus {
-        available: true,
-        state: BluetoothState::PermissionDenied,
-        message: Some(
+    make_status(
+        true,
+        BluetoothState::PermissionDenied,
+        Some(
             "Bluetooth permission is required to scan for your pedal. Grant it and try again."
                 .into(),
         ),
-    }
+    )
+}
+
+fn status_no_adapter() -> BluetoothStatus {
+    make_status(
+        false,
+        BluetoothState::Unavailable,
+        Some("No Bluetooth adapter was found on this device.".into()),
+    )
 }
 
 fn status_for_adapter(state: blec::models::AdapterState) -> BluetoothStatus {
     match state {
-        blec::models::AdapterState::Off => BluetoothStatus {
-            available: true,
-            state: BluetoothState::Off,
-            message: Some("Bluetooth is off. Turn it on, then retry the scan.".into()),
-        },
-        blec::models::AdapterState::On => BluetoothStatus {
-            available: true,
-            state: BluetoothState::Ready,
-            message: None,
-        },
+        blec::models::AdapterState::Off => make_status(
+            true,
+            BluetoothState::Off,
+            Some("Bluetooth is off. Turn it on, then retry the scan.".into()),
+        ),
+        blec::models::AdapterState::On => make_status(true, BluetoothState::Ready, None),
         // Android returns Unknown when there is no BluetoothAdapter at all.
-        // Some desktop backends cannot report adapter power state, so they
-        // keep Bluetooth visible instead of hiding a working adapter.
+        // Desktop backends use Unknown for "adapter exists but state cannot
+        // be read", which on macOS commonly means denied authorization. Keep
+        // it visible with a retry path rather than hiding a working adapter.
         blec::models::AdapterState::Unknown => {
             #[cfg(target_os = "android")]
             {
-                BluetoothStatus {
-                    available: false,
-                    state: BluetoothState::Unavailable,
-                    message: Some("No Bluetooth adapter was found on this device.".into()),
-                }
+                status_no_adapter()
             }
             #[cfg(not(target_os = "android"))]
             {
-                BluetoothStatus {
-                    available: true,
-                    state: BluetoothState::Ready,
-                    message: None,
-                }
+                make_status(
+                    true,
+                    BluetoothState::Off,
+                    Some(
+                        "Bluetooth is off or access is blocked. Turn it on or allow Bluetooth \
+                         in system settings, then retry."
+                            .into(),
+                    ),
+                )
             }
         }
     }
@@ -93,21 +110,13 @@ fn status_for_adapter(state: blec::models::AdapterState) -> BluetoothStatus {
 
 fn status_for_error(error: ProtocolError) -> BluetoothStatus {
     match &error {
-        ProtocolError::Unsupported(_) => BluetoothStatus {
-            available: false,
-            state: BluetoothState::Unavailable,
-            message: Some(error.to_string()),
-        },
-        ProtocolError::Io(message) if message.contains("still starting") => BluetoothStatus {
-            available: true,
-            state: BluetoothState::Starting,
-            message: Some(message.clone()),
-        },
-        _ => BluetoothStatus {
-            available: false,
-            state: BluetoothState::Unavailable,
-            message: Some(error.to_string()),
-        },
+        ProtocolError::Unsupported(_) => {
+            make_status(false, BluetoothState::Unavailable, Some(error.to_string()))
+        }
+        ProtocolError::Io(message) if message.contains("still starting") => {
+            make_status(true, BluetoothState::Starting, Some(message.clone()))
+        }
+        _ => make_status(false, BluetoothState::Unavailable, Some(error.to_string())),
     }
 }
 
@@ -116,6 +125,11 @@ fn status_for_error(error: ProtocolError) -> BluetoothStatus {
 /// `ask` requests Android runtime permissions when they are missing. Off
 /// Android it is ignored.
 pub fn bluetooth_status(ask: bool) -> BluetoothStatus {
+    #[cfg(not(target_os = "android"))]
+    if !adapter_present() {
+        return status_no_adapter();
+    }
+
     let handler = match ensure_handler(Duration::from_secs(5)) {
         Ok(handler) => handler,
         Err(error) => return status_for_error(error),
@@ -136,6 +150,10 @@ pub fn bluetooth_status(ask: bool) -> BluetoothStatus {
 /// Scans for pedals advertising the Nordic UART Service, with a name-based
 /// fallback for firmware whose advertisement omits the service UUID.
 pub fn scan_bluetooth(timeout: Duration) -> Result<Vec<BleDeviceInfo>> {
+    static SCAN_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = SCAN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let handler = ensure_handler(Duration::from_secs(5))?;
     let found = scan_once(
         handler,
@@ -178,25 +196,12 @@ fn scan_once(
             break;
         }
         let remaining = deadline - now;
-        match runtime().block_on(tokio::time::timeout(remaining, rx.recv())) {
+        let received =
+            runtime().block_on(async { tokio::time::timeout(remaining, rx.recv()).await });
+        match received {
             Ok(Some(devices)) => {
                 for device in devices {
-                    found
-                        .entry(device.address.clone())
-                        .and_modify(|existing: &mut blec::models::BleDevice| {
-                            if existing.name.trim().is_empty() && !device.name.trim().is_empty() {
-                                existing.name = device.name.clone();
-                            }
-                            if device.rssi.is_some() {
-                                existing.rssi = device.rssi;
-                            }
-                            for service in &device.services {
-                                if !existing.services.contains(service) {
-                                    existing.services.push(*service);
-                                }
-                            }
-                        })
-                        .or_insert(device);
+                    merge_device(&mut found, device);
                 }
             }
             Ok(None) | Err(_) => break,
@@ -204,6 +209,28 @@ fn scan_once(
     }
     let _ = runtime().block_on(handler.stop_scan());
     Ok(found.into_values().collect())
+}
+
+fn merge_device(
+    found: &mut BTreeMap<String, blec::models::BleDevice>,
+    device: blec::models::BleDevice,
+) {
+    found
+        .entry(device.address.clone())
+        .and_modify(|existing| {
+            if existing.name.trim().is_empty() && !device.name.trim().is_empty() {
+                existing.name = device.name.clone();
+            }
+            if device.rssi.is_some() {
+                existing.rssi = device.rssi;
+            }
+            for service in &device.services {
+                if !existing.services.contains(service) {
+                    existing.services.push(*service);
+                }
+            }
+        })
+        .or_insert(device);
 }
 
 fn sort_devices(mut devices: Vec<blec::models::BleDevice>) -> Vec<BleDeviceInfo> {
@@ -314,7 +341,6 @@ impl Transport for BleTransport {
         if let Some(link) = self.link.as_mut() {
             link.disconnect();
         }
-        self.link = None;
         self.events = None;
         self.event_tx = None;
         self.pending.clear();
@@ -357,7 +383,7 @@ impl Transport for BleTransport {
 
 impl Drop for BleTransport {
     fn drop(&mut self) {
-        if self.link.is_some() {
+        if self.events.is_some() {
             self.close();
         }
     }
@@ -430,6 +456,20 @@ fn runtime() -> &'static tokio::runtime::Runtime {
             .enable_all()
             .build()
             .expect("BLE runtime")
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn adapter_present() -> bool {
+    runtime().block_on(async {
+        match btleplug::platform::Manager::new().await {
+            Ok(manager) => manager
+                .adapters()
+                .await
+                .map(|adapters| !adapters.is_empty())
+                .unwrap_or(false),
+            Err(_) => false,
+        }
     })
 }
 
@@ -611,6 +651,16 @@ mod tests {
     }
 
     #[test]
+    fn transport_can_reopen_after_close() {
+        let (mut transport, state) = transport_with(23);
+        transport.open().unwrap();
+        transport.close();
+        transport.open().unwrap();
+        transport.write_all(b"ok").unwrap();
+        assert_eq!(state.lock().unwrap().writes, vec![b"ok".to_vec()]);
+    }
+
+    #[test]
     fn no_adapter_maps_to_unavailable() {
         let status = status_for_error(ProtocolError::Unsupported("no Bluetooth adapter".into()));
         assert!(!status.available);
@@ -643,7 +693,68 @@ mod tests {
     fn unknown_adapter_state_stays_visible_off_android() {
         let status = status_for_adapter(blec::models::AdapterState::Unknown);
         assert!(status.available);
-        assert_eq!(status.state, BluetoothState::Ready);
+        assert_eq!(status.state, BluetoothState::Off);
+    }
+
+    #[test]
+    fn scan_bluetooth_works_from_plain_threads_and_concurrent_calls() {
+        use blec::mock::{DeviceSpec, MockWorld, ServiceSpec};
+        use btleplug::api::CharPropFlags;
+
+        let world = MockWorld::global();
+        let device = world.add_device(
+            DeviceSpec::new([0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x02])
+                .name("StompStation PRO")
+                .service(
+                    ServiceSpec::new(NUS_SERVICE).characteristic(NUS_NOTIFY, CharPropFlags::NOTIFY),
+                )
+                .advertised_services(vec![NUS_SERVICE]),
+        );
+        let expected = device.address_string();
+        let first = std::thread::spawn(|| scan_bluetooth(Duration::from_millis(150)));
+        let second = std::thread::spawn(|| scan_bluetooth(Duration::from_millis(150)));
+        for result in [first.join(), second.join()] {
+            let found = result.expect("scan thread panicked").expect("scan failed");
+            assert!(
+                found.iter().any(|candidate| candidate.address == expected),
+                "missing mock device in {found:?}"
+            );
+        }
+    }
+
+    fn mock_device(
+        address: &str,
+        name: &str,
+        rssi: Option<i16>,
+        services: Vec<Uuid>,
+    ) -> blec::models::BleDevice {
+        blec::models::BleDevice {
+            address: address.into(),
+            name: name.into(),
+            is_connected: false,
+            is_bonded: false,
+            manufacturer_data: Default::default(),
+            service_data: Default::default(),
+            services,
+            rssi,
+            tx_power_level: None,
+        }
+    }
+
+    #[test]
+    fn merge_keeps_names_and_unions_partial_advertisements() {
+        let other = Uuid::from_u128(0x1234);
+        let mut found = BTreeMap::new();
+        merge_device(
+            &mut found,
+            mock_device("AA:BB", "StompStation PRO", Some(-70), vec![NUS_SERVICE]),
+        );
+        merge_device(&mut found, mock_device("AA:BB", "", Some(-40), vec![other]));
+        let merged = found.get("AA:BB").expect("device");
+        assert_eq!(merged.name, "StompStation PRO");
+        assert_eq!(merged.rssi, Some(-40));
+        assert!(merged.services.contains(&NUS_SERVICE));
+        assert!(merged.services.contains(&other));
     }
 
     #[test]
