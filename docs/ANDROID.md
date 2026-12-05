@@ -39,6 +39,10 @@ the debug/release APKs; `dist/` is ignored.
   and gesture bars. At phone widths the header collapses its labels and action
   set to a two-row layout, keeping the page free of horizontal scroll; Settings
   hides the desktop-only USB transport and works over Wi-Fi.
+- Remembered device passwords and the TONE3000 session are encrypted with
+  Android Keystore AES-256-GCM and restored across app restarts. Only ciphertext
+  is written to private preferences, and that file is excluded from Android
+  backup and device transfer.
 - Wi-Fi discovery uses the same mDNS `_http._tcp` browse as desktop.
 - The generated `MainActivity` acquires an Android `MulticastLock` so mDNS
   replies are not filtered.

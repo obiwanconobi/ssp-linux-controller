@@ -13,9 +13,9 @@ Date: 2026-11-28.
 > **Implementation status (2026-12-05):** the live OAuth/API client is wired in
 > `crates/stomp-tone3000` and the Tauri commands. It activates when
 > `STOMPSTATION_TONE3000_CLIENT_ID` is set to a TONE3000 publishable key; without
-> a key the tab falls back to the demo catalog. Desktop refresh tokens use the OS
-> keyring; Android currently keeps the session in memory because the Keystore
-> bridge is not implemented yet.
+> a key the tab falls back to the demo catalog. Desktop refresh tokens use the
+> OS keyring; Android uses an in-house Android Keystore AES-GCM store for both
+> the refresh token and remembered device passwords.
 >
 > **Auth split:** the initial **Connect TONE3000** action uses the Standard OAuth
 > flow (no `prompt`) so login alone is enough to load the native popular list.
@@ -74,8 +74,9 @@ flow gives users the NAM catalog without building or maintaining that UI.
 - The API terms prohibit bulk download, mirroring, caching the catalog, and
   stripping creator/license metadata. One model per explicit user action is the
   safe pattern.
-- Android cannot currently persist secrets through the desktop `keyring` crate.
-  A Keystore-backed token store is needed.
+- Android does not use the desktop `keyring` crate. It persists secrets through
+  Android Keystore AES-GCM with ciphertext in private preferences, excluded from
+  backup and device transfer.
 - Android may be connected to a pedal Wi-Fi network without internet. Download
   and upload must be separable: download first, upload later.
 - TONE3000 requires branding, attribution, and design-requirements compliance.
@@ -309,7 +310,7 @@ the existing preflight/upload path, not add a second uploader.
 | Gap | Impact |
 | --- | --- |
 | No TONE3000 OAuth client | Need PKCE, loopback, token exchange/refresh |
-| No secure mobile token store | Need Android Keystore bridge or equivalent |
+| No secure mobile token store | Implemented: Android Keystore AES-GCM bridge |
 | No app-managed capture library with metadata | Need a download index/sidecars and UI |
 | No remote image CSP | Tone images/avatars will be blocked |
 | No TONE3000 branding/assets | Design-requirements non-compliance |
@@ -673,9 +674,9 @@ Tone images/avatars:
 
 **Android**
 
-- `keyring` is not implemented for Android in this app. Add a small
-  Keystore-backed token store (Android Keystore AES-GCM + private SharedPreferences,
-  or a reviewed Tauri secure-keystore plugin). Avoid plaintext preferences.
+- `keyring` is not used on Android. Credentials are encrypted with Android
+  Keystore AES-GCM and stored as ciphertext in private preferences excluded from
+  Android backup/transfer. The same store holds remembered device passwords.
 - The app already has `INTERNET`; no new network permission is needed for TONE3000.
 - Loopback is expected to work with Chrome/Custom Tabs; validate on a physical
   device. If the app is killed during the browser flow, the callback fails.
@@ -985,7 +986,7 @@ review/response time.
 | Rate limit is per app key and too low at scale | Medium | Downloads fail under load | Confirm with support; request production limit; 429 UX |
 | Many A2 models exceed the 1 MiB NAM slot | Medium | Users can't upload popular tones | Show compatibility; prefer lite/feather; offer save-only |
 | Loopback return UX on Android is awkward/killed | Medium | Auth failures/support load | Test early; add custom scheme if needed |
-| Android token storage is weak | Medium | Token theft on rooted/backed-up devices | Keystore bridge; no plaintext |
+| Android token storage is weak | Medium | Token theft on rooted/backed-up devices | Android Keystore AES-GCM; ciphertext excluded from backup; no plaintext |
 | `model_url`/auth behavior differs for private tones | Low–Medium | Download 401/403 | Spike with public/private/favorited tones; follow documented contract |
 | Architecture default hides A2/A1 tones | Medium | Catalog seems empty/outdated | Pass explicit architecture; test both; offer toggle |
 | Design copy/logo rejected | Low | Rework before launch | Get approval early; use official assets |

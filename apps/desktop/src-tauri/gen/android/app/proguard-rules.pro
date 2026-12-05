@@ -16,6 +16,9 @@
 # cannot see.
 -keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }
 
+# SecretStore is called from Rust through JNI by its binary name.
+-keep,includedescriptorclasses class pro.stompstation.desktop.SecretStore { *; }
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
