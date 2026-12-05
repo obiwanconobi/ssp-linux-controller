@@ -957,17 +957,17 @@ export const Tone3000View = () => {
         <div className="view-head__title">
           <span className="eyebrow">External library / NAM &amp; IR</span>
           <h1>TONE3000</h1>
-          <span className="view-head__meta">
-            {waitingForStatus
-              ? 'Checking TONE3000 session…'
-              : isLive
-                ? `Live catalog · ${tones.length} tones${status?.account ? ` · ${status.account}` : ''}`
+          {!isLive && (
+            <span className="view-head__meta">
+              {waitingForStatus
+                ? 'Checking TONE3000 session…'
                 : status?.configured === false
                   ? 'Demo catalog · TONE3000 client ID not configured'
                   : status && !status.connected
                     ? 'TONE3000 sign-in required'
                     : `Demo catalog · ${TONE3000_TONES.length} popular tones`}
-          </span>
+            </span>
+          )}
         </div>
         <div className="view-head__actions">
           {waitingForStatus ? (

@@ -94,3 +94,57 @@ describe('SettingsView updates card', () => {
     container.remove();
   });
 });
+
+describe('SettingsView connection transport default', () => {
+  const renderConnection = async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<SettingsView />));
+    return { container, root };
+  };
+
+  const pressedTransport = (container: HTMLElement) =>
+    [...container.querySelectorAll('.settings-transport button')]
+      .filter((button) => button.getAttribute('aria-pressed') === 'true')
+      .map((button) => button.textContent ?? '')
+      .join(' ');
+
+  it('selects the transport currently in use', async () => {
+    const current = useAppStore.getState().connection;
+    useAppStore.setState({
+      connection: {
+        ...current,
+        mode: 'device',
+        connected: true,
+        transport: 'BLE · Pedal',
+        address: 'ble:AA:BB:CC:DD:EE:FF',
+      },
+    });
+    const { container, root } = await renderConnection();
+
+    expect(pressedTransport(container)).toContain('Bluetooth');
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('shows the first transport when there is no connection', async () => {
+    const current = useAppStore.getState().connection;
+    useAppStore.setState({
+      connection: {
+        ...current,
+        mode: 'device',
+        connected: false,
+        transport: 'Not connected',
+        address: '',
+      },
+    });
+    const { container, root } = await renderConnection();
+
+    expect(pressedTransport(container)).toContain('USB');
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});

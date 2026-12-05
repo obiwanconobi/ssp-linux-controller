@@ -27,9 +27,26 @@ import { compareVersions, fetchLatestRelease, ISSUES_PAGE } from '../../lib/upda
 import type { LatestRelease } from '../../lib/updates';
 import { THEMES } from '../../theme/themes';
 import { useAppStore } from '../../stores/useAppStore';
-import type { Density, Motion } from '../../types';
+import type { ConnectionState, Density, Motion } from '../../types';
 
 type Section = 'connection' | 'audio' | 'appearance' | 'editor' | 'diagnostics' | 'about';
+type ConnectionTransport = 'usb' | 'network' | 'bluetooth';
+
+const defaultTransport = (
+  connection: ConnectionState,
+  mobile: boolean,
+): ConnectionTransport => {
+  if (connection.mode === 'device' && connection.connected) {
+    if (connection.address.startsWith('serial:')) return 'usb';
+    if (connection.address.startsWith('tcp:')) return 'network';
+    if (connection.address.startsWith('ble:')) return 'bluetooth';
+    const label = connection.transport.toLowerCase();
+    if (label.startsWith('ble')) return 'bluetooth';
+    if (label.startsWith('usb')) return 'usb';
+    if (label.startsWith('network') || label.startsWith('tcp')) return 'network';
+  }
+  return mobile ? 'network' : 'usb';
+};
 
 const SECTIONS: Array<{ id: Section; label: string; detail: string; icon: typeof Cable }> = [
   { id: 'connection', label: 'Connection', detail: 'transport & discovery', icon: Cable },
@@ -148,8 +165,8 @@ export const SettingsView = () => {
   const copyDiagnostics = useAppStore((state) => state.copyDiagnostics);
   const appVersion = useAppStore((state) => state.appVersion);
   const activity = useAppStore((state) => state.activity);
-  const [transport, setTransport] = useState<'usb' | 'network' | 'bluetooth'>(
-    mobile ? 'network' : 'usb',
+  const [transport, setTransport] = useState<ConnectionTransport>(() =>
+    defaultTransport(connection, mobile),
   );
   const [autoReconnect, setAutoReconnect] = useState(true);
   const [reconnectLaunch, setReconnectLaunch] = useState(true);

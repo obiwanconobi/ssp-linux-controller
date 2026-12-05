@@ -116,7 +116,7 @@ describe('Tone3000View live client', () => {
     await flush();
 
     expect(container.textContent).toContain('Amber Live');
-    expect(container.textContent).toContain('Live catalog');
+    expect(container.textContent).toContain('Connected');
     expect(container.querySelector('img.tone3000-card__image')?.getAttribute('src')).toBe(
       'https://assets.tone3000.com/tones/live-1.jpg',
     );
@@ -283,7 +283,7 @@ describe('Tone3000View live client', () => {
     });
     await flush();
 
-    expect(container.textContent).toContain('Live catalog');
+    expect(container.textContent).toContain('Connected');
     expect(container.textContent).toContain('@live');
     expect(container.textContent).not.toContain('Continue to browser');
 
