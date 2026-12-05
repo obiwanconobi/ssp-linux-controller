@@ -28,6 +28,8 @@ use stomp_protocol::{
     NAME_SIZE, NAM_DRIVE_PATH, NAM_PATH, PNAM_DRIVE_PATH, PNAM_PATH, PRESET_LIST_PATH, PRESET_PATH,
     VXAMP_PATH, VXAMP_SLOT_SIZE,
 };
+#[cfg(feature = "ble")]
+use stomp_transport::BleTransport;
 use stomp_transport::{ScriptedTransport, SerialTransport, TcpTransport, Transport};
 use stomp_upload::{
     decode_downloaded_model, decode_ir, encode_ir_wav, preflight, prepare_upload, validate_capture,
@@ -257,6 +259,14 @@ impl Device {
         } else {
             format!("tcp:{host}:{port}")
         };
+        device
+    }
+
+    #[cfg(feature = "ble")]
+    pub fn ble(address: impl Into<String>) -> Self {
+        let address = address.into();
+        let mut device = Self::new(BleTransport::new(address.clone(), None));
+        device.address = format!("ble:{address}");
         device
     }
 

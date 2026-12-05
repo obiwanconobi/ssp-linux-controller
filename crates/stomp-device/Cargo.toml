@@ -8,6 +8,7 @@ license.workspace = true
 [features]
 default = ["serial"]
 serial = ["stomp-transport/serial"]
+ble = ["stomp-transport/ble"]
 
 [dev-dependencies]
 flate2 = { workspace = true }

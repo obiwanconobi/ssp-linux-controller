@@ -386,6 +386,7 @@ impl Default for ActorHandle {
 enum Target {
     Serial { port: String, baud: u32 },
     Tcp { host: String, port: u16 },
+    Ble { address: String },
 }
 
 impl Target {
@@ -400,6 +401,16 @@ impl Target {
                 baud,
             });
         }
+        if let Some(text) = address.strip_prefix("ble:") {
+            if text.is_empty() {
+                return Err(IpcError::from(ProtocolError::InvalidRequest(
+                    "Bluetooth address is empty".to_string(),
+                )));
+            }
+            return Ok(Self::Ble {
+                address: text.to_string(),
+            });
+        }
         let address = address.strip_prefix("tcp:").unwrap_or(address);
         let (host, port) = parse_host_port(address).map_err(IpcError::from)?;
         Ok(Self::Tcp { host, port })
@@ -409,6 +420,7 @@ impl Target {
         match self {
             Self::Serial { port, baud } => Device::serial(port.clone(), *baud),
             Self::Tcp { host, port } => Device::tcp(host.clone(), *port),
+            Self::Ble { address } => Device::ble(address.clone()),
         }
     }
 
@@ -416,6 +428,7 @@ impl Target {
         match self {
             Self::Serial { port, baud } => format!("serial:{port}@{baud}"),
             Self::Tcp { host, port } => format!("tcp:{host}:{port}"),
+            Self::Ble { address } => format!("ble:{address}"),
         }
     }
 }
@@ -912,11 +925,36 @@ impl Actor {
             }
         }
 
+        let bluetooth = stomp_transport::bluetooth_status(false);
+        if bluetooth.available {
+            if let Ok(devices) = stomp_transport::scan_bluetooth(Duration::from_secs(3)) {
+                for found in devices {
+                    let target = Target::Ble {
+                        address: found.address.clone(),
+                    };
+                    match open_target(&target, password.as_deref()) {
+                        Ok((device, info)) => {
+                            self.last_password = if info.auth.authenticated {
+                                password
+                            } else {
+                                None
+                            };
+                            self.install(device, info.clone(), target);
+                            return Ok(info);
+                        }
+                        Err(error) => {
+                            last_error = Some(format!("BLE {} ({})", found.name, error.message));
+                        }
+                    }
+                }
+            }
+        }
+
         let detail = last_error
             .map(|error| format!(" Last error: {error}."))
             .unwrap_or_default();
         let message = if cfg!(mobile) {
-            format!("No StompStation found over Wi-Fi.{detail} Enter the pedal's Wi-Fi address.")
+            format!("No StompStation found over Wi-Fi or Bluetooth.{detail} Enter the pedal's Wi-Fi address.")
         } else {
             let ports = if tried.is_empty() {
                 "no USB serial ports were found".to_string()
@@ -924,7 +962,7 @@ impl Actor {
                 format!("USB ports tried: {}.", tried.join(", "))
             };
             format!(
-                "No StompStation found over Wi-Fi or USB ({ports}).{detail} Connect manually, or launch with --demo for the simulator."
+                "No StompStation found over Wi-Fi, USB, or Bluetooth ({ports}).{detail} Connect manually, or launch with --demo for the simulator."
             )
         };
         self.last_error = Some(message.clone());
@@ -1659,6 +1697,16 @@ mod tests {
             Target::Tcp { ref host, port }
                 if host == "192.168.1.97" && port == 8080
         ));
+    }
+
+    #[test]
+    fn parses_ble_targets() {
+        let ble = Target::parse("ble:AA:BB:CC:DD:EE:FF").unwrap();
+        assert!(matches!(
+            ble,
+            Target::Ble { ref address } if address == "AA:BB:CC:DD:EE:FF"
+        ));
+        assert_eq!(ble.label(), "ble:AA:BB:CC:DD:EE:FF");
     }
 
     #[test]
