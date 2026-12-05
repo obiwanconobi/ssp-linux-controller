@@ -78,6 +78,16 @@ try {
   );
   assert((await active(page)).id === 'nav-tab-amp', 'ArrowRight did not move focus to the tab');
   await page.keyboard.press('End');
+  await page.waitForSelector('.tone3000-card');
+  assert(
+    (await page.locator('#nav-tab-tone3000').getAttribute('aria-selected')) === 'true',
+    'End did not activate the TONE3000 tab',
+  );
+  assert(
+    (await active(page)).id === 'nav-tab-tone3000',
+    'End did not move focus to the last tab',
+  );
+  await page.keyboard.press('ArrowLeft');
   await page.waitForSelector('.stage-tile');
   assert((await active(page)).id === 'view-panel', 'entering stage did not focus the main view');
   await page.keyboard.press('Escape');
