@@ -62,11 +62,32 @@ fn status_for_adapter(state: blec::models::AdapterState) -> BluetoothStatus {
             state: BluetoothState::Off,
             message: Some("Bluetooth is off. Turn it on, then retry the scan.".into()),
         },
-        blec::models::AdapterState::On | blec::models::AdapterState::Unknown => BluetoothStatus {
+        blec::models::AdapterState::On => BluetoothStatus {
             available: true,
             state: BluetoothState::Ready,
             message: None,
         },
+        // Android returns Unknown when there is no BluetoothAdapter at all.
+        // Some desktop backends cannot report adapter power state, so they
+        // keep Bluetooth visible instead of hiding a working adapter.
+        blec::models::AdapterState::Unknown => {
+            #[cfg(target_os = "android")]
+            {
+                BluetoothStatus {
+                    available: false,
+                    state: BluetoothState::Unavailable,
+                    message: Some("No Bluetooth adapter was found on this device.".into()),
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                BluetoothStatus {
+                    available: true,
+                    state: BluetoothState::Ready,
+                    message: None,
+                }
+            }
+        }
     }
 }
 
@@ -160,7 +181,22 @@ fn scan_once(
         match runtime().block_on(tokio::time::timeout(remaining, rx.recv())) {
             Ok(Some(devices)) => {
                 for device in devices {
-                    found.insert(device.address.clone(), device);
+                    found
+                        .entry(device.address.clone())
+                        .and_modify(|existing: &mut blec::models::BleDevice| {
+                            if existing.name.trim().is_empty() && !device.name.trim().is_empty() {
+                                existing.name = device.name.clone();
+                            }
+                            if device.rssi.is_some() {
+                                existing.rssi = device.rssi;
+                            }
+                            for service in &device.services {
+                                if !existing.services.contains(service) {
+                                    existing.services.push(*service);
+                                }
+                            }
+                        })
+                        .or_insert(device);
                 }
             }
             Ok(None) | Err(_) => break,
@@ -598,6 +634,14 @@ mod tests {
     #[test]
     fn ready_adapter_is_ready() {
         let status = status_for_adapter(blec::models::AdapterState::On);
+        assert!(status.available);
+        assert_eq!(status.state, BluetoothState::Ready);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn unknown_adapter_state_stays_visible_off_android() {
+        let status = status_for_adapter(blec::models::AdapterState::Unknown);
         assert!(status.available);
         assert_eq!(status.state, BluetoothState::Ready);
     }
