@@ -55,7 +55,8 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "pro.stompstation.desktop"
-        minSdk = 24
+        // The BLE plugin's Kotlin module requires API 26 (Android 8.0).
+        minSdk = 26
         // Android 17 (SDK 37) enforces the runtime ACCESS_LOCAL_NETWORK
         // permission for LAN/mDNS. MainActivity requests it before discovery.
         targetSdk = 37

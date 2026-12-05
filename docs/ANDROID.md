@@ -1,8 +1,8 @@
 # Android APK
 
-The same React UI and Rust device core now build as an Android app. The mobile
-build is **Wi-Fi/TCP only**; Android does not expose a usable USB CDC-ACM
-serial port to this app, so the connection sheet hides USB and the serial
+The same React UI and Rust device core build as an Android app. The mobile build
+supports **Wi-Fi/TCP and Bluetooth LE**; Android does not expose a usable USB
+CDC-ACM serial port to this app, so the connection sheet hides USB and the serial
 transport returns a clear “unsupported” error if an address is forced.
 
 ## Status
@@ -10,12 +10,12 @@ transport returns a clear “unsupported” error if an address is forced.
 | Item | Value |
 | --- | --- |
 | Package | `pro.stompstation.desktop` |
-| Min SDK | 24 |
+| Min SDK | 26 (Android 8.0) — required by the BLE Kotlin module |
 | Compile SDK | 37 (Android 17) |
 | Target SDK | 37 (Android 17) — runtime local-network permission requested |
 | Rust targets | `aarch64-linux-android`, `x86_64-linux-android` |
 | Tested runtime | Pixel 10 Pro emulator, API 37, x86_64 |
-| Tested transport | TCP through `adb reverse` to the bundled simulator |
+| Tested transport | TCP through `adb reverse` to the bundled simulator; Bluetooth LE hardware pending |
 | UI tests | Playwright/CDP + Appium/UiAutomator2 debug-APK harness; CI emulator workflow |
 | APK signing | CI release key from GitHub Actions secrets; local builds use the debug key unless `STOMPSTATION_KEYSTORE` is set |
 | Artifacts | Local: `dist/android/stompstation-<arch>-<mode>.apk`, `…-release.aab`; CI: `StompStation_<version>_arm64-v8a.apk` |
@@ -44,6 +44,9 @@ the debug/release APKs; `dist/` is ignored.
   is written to private preferences, and that file is excluded from Android
   backup and device transfer.
 - Wi-Fi discovery uses the same mDNS `_http._tcp` browse as desktop.
+- Bluetooth LE uses the same Nordic UART node protocol as the other transports.
+  The Android manifest declares the Bluetooth runtime permissions and marks BLE
+  hardware as optional, so Wi-Fi-only devices still install the app.
 - The generated `MainActivity` acquires an Android `MulticastLock` so mDNS
   replies are not filtered.
 - Manual `host:port` connection is available when mDNS is blocked by the
@@ -312,6 +315,10 @@ Notes:
   Android builds set `default-features = false` for those crates; the serial
   transport is replaced by a compile-only stub that returns
   `Unsupported` if invoked.
+- Both targets enable `stomp-transport/ble` and `stomp-device/ble`. Desktop
+  initializes `blec` lazily from the transport; Android registers
+  `tauri-plugin-blec`, which supplies the Kotlin GATT module and runtime
+  permissions.
 - `stomp-transport` keeps mDNS enabled on Android.
 - `MainActivity.kt` acquires a `MulticastLock` before `super.onCreate` and
   releases it in `onDestroy`; the manifest declares

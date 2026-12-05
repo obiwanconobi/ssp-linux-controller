@@ -11,18 +11,19 @@
 
 Pedalboard-first controller for the **Sonulab StompStation PRO** guitar
 multi-effects pedal, built with Rust, Tauri, React, and TypeScript. It connects
-over Wi-Fi or USB, edits the signal chain and block parameters live, uploads
-NAM, Parametric NAM (`.pnam`), IR, and legacy VXAMP files, and keeps a live view
-of the pedal. The same Rust core and React UI also build as an Android app.
+over Wi-Fi, Bluetooth LE, or USB, edits the signal chain and block parameters
+live, uploads NAM, Parametric NAM (`.pnam`), IR, and legacy VXAMP files, and
+keeps a live view of the pedal. The same Rust core and React UI also build as an
+Android app.
 
 The original Python GTK client is preserved in [`Legacy/`](Legacy/README.md) as
 the protocol reference and fallback.
 
 ## Features
 
-- **Live pedalboard.** Connect over Wi-Fi with mDNS discovery, over USB serial,
-  or with a manual `host:port`; parameter and router edits reach the pedal
-  immediately.
+- **Live pedalboard.** Connect over Wi-Fi with mDNS discovery, over Bluetooth LE,
+  over USB serial, or with a manual `host:port`; parameter and router edits reach
+  the pedal immediately.
 - **Full chain editing.** Add, remove, replace, move, and link blocks, toggle
   bypass, and clear the chain. Fixed amp/delay/reverb slots stay protected.
 - **Amp room and tone tools.** Dual NAM lanes, standard and Parametric NAM
@@ -79,9 +80,9 @@ quarantine attribute) on first launch.
 
 ### Android
 
-The Android app requires Android 7.0+ on an arm64 device. It is **Wi-Fi/TCP
-only** — Android has no usable USB CDC-ACM path here — and shares the same UI
-and Rust core as the desktop app.
+The Android app requires Android 8.0+ on an arm64 device. It supports Wi-Fi/TCP
+and Bluetooth LE — Android has no usable USB CDC-ACM path here — and shares the
+same UI and Rust core as the desktop app.
 
 - **Direct APK:** download `StompStation_<version>_arm64-v8a.apk` from the
   [latest release](https://github.com/obiwanconobi/ssp-linux-controller/releases/latest).
@@ -104,13 +105,13 @@ for the Android toolchain and signing setup.
 ## Quick start
 
 1. Connect the pedal and your computer or phone to the same Wi-Fi network. On
-   desktop you can connect the pedal over USB instead; the Android app is
-   Wi-Fi/TCP only.
-2. Launch StompStation. On desktop it scans mDNS for a VoidX device first and
-   then probes USB serial ports; on Android it scans the network. If nothing is
-   found, the connection sheet opens.
-3. Choose the discovered device, pick the USB port (desktop), or enter a manual
-   `host:port` (the pedal's normal TCP service uses port `8080`).
+   desktop you can connect over USB instead; phones can use Bluetooth LE or
+   Wi-Fi.
+2. Launch StompStation. Desktop scans mDNS for a VoidX device first, then probes
+   USB serial ports, then scans Bluetooth; Android scans Wi-Fi and Bluetooth. If
+   nothing is found, the connection sheet opens.
+3. Choose the discovered device, pick the USB port or Bluetooth pedal, or enter
+   a manual `host:port` (the pedal's normal TCP service uses port `8080`).
 4. Edits apply to the pedal live. **Save** persists the live chain and
    parameters into the current preset; it stays disabled until something is
    dirty.
@@ -160,6 +161,7 @@ More troubleshooting and simulator instructions are in the
 | [Development guide](docs/DEVELOPMENT.md) | Architecture, project status, build, tests, simulator, release pipeline |
 | [Screenshots](docs/SCREENSHOTS.md) | Full gallery of interface and hardware surfaces |
 | [Android](docs/ANDROID.md) | Android build, install, signing, local-network notes |
+| [Bluetooth LE](docs/BLUETOOTH.md) | BLE protocol, platform setup, no-adapter behavior, hardware checklist |
 | [Android UI testing](docs/ANDROID_UI_TESTING.md) | Appium/CDP harness, selectors, extension recipes |
 | [Device safety](docs/DEVICE_SAFETY.md) | Read before any hardware write; recovery playbook |
 | [Hardware validation](docs/HARDWARE_VALIDATION.md) | Differential results and the hardware checklist |
