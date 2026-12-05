@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
+  Bluetooth,
   Bug,
   Cable,
   Check,
@@ -21,7 +22,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Knob } from '../../components/kit/Knob';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
-import type { DiscoveredDevice, PortInfo } from '../../ipc/client';
+import type { BleDevice, BluetoothStatus, DiscoveredDevice, PortInfo } from '../../ipc/client';
 import { compareVersions, fetchLatestRelease, ISSUES_PAGE } from '../../lib/updates';
 import type { LatestRelease } from '../../lib/updates';
 import { THEMES } from '../../theme/themes';
@@ -58,6 +59,16 @@ const DEMO_NETWORK: DiscoveredDevice[] = [
     mac: '88:A2:9E:9E:5D:7F',
     valid: true,
   },
+];
+
+const DEMO_BLUETOOTH: BluetoothStatus = {
+  available: true,
+  state: 'ready',
+  message: null,
+};
+
+const DEMO_BLE: BleDevice[] = [
+  { address: 'AA:BB:CC:DD:EE:FF', name: 'StompStation PRO', rssi: -48 },
 ];
 
 const Toggle = ({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }) => (
@@ -117,9 +128,10 @@ const MiniControl = ({
 
 export const SettingsView = () => {
   const [section, setSection] = useState<Section>('connection');
-  // Android (and iOS) builds have no USB serial transport; the connection
-  // sheet already hides it, so keep Settings on the Wi-Fi path too.
+  // Android (and iOS) builds have no USB serial transport; Wi-Fi and
+  // Bluetooth are the available paths there.
   const mobile = isMobileRuntime();
+  const tauri = isTauriRuntime();
   const theme = useAppStore((state) => state.theme);
   const density = useAppStore((state) => state.density);
   const motion = useAppStore((state) => state.motion);
@@ -136,7 +148,9 @@ export const SettingsView = () => {
   const copyDiagnostics = useAppStore((state) => state.copyDiagnostics);
   const appVersion = useAppStore((state) => state.appVersion);
   const activity = useAppStore((state) => state.activity);
-  const [transport, setTransport] = useState<'usb' | 'network'>(mobile ? 'network' : 'usb');
+  const [transport, setTransport] = useState<'usb' | 'network' | 'bluetooth'>(
+    mobile ? 'network' : 'usb',
+  );
   const [autoReconnect, setAutoReconnect] = useState(true);
   const [reconnectLaunch, setReconnectLaunch] = useState(true);
   const [alias, setAlias] = useState('Studio board');
@@ -144,12 +158,17 @@ export const SettingsView = () => {
   const [resetText, setResetText] = useState('');
   const connectReal = useAppStore((state) => state.connectReal);
   const disconnect = useAppStore((state) => state.disconnect);
-  const tauri = isTauriRuntime();
   const [ports, setPorts] = useState<PortInfo[]>(tauri ? [] : DEMO_PORTS);
   const [selectedPort, setSelectedPort] = useState(tauri ? '' : DEMO_PORTS[0].device);
   const [networkDevices, setNetworkDevices] = useState<DiscoveredDevice[]>(
     tauri ? [] : DEMO_NETWORK,
   );
+  const [bluetooth, setBluetooth] = useState<BluetoothStatus | null>(
+    tauri ? null : DEMO_BLUETOOTH,
+  );
+  const [bleDevices, setBleDevices] = useState<BleDevice[]>(tauri ? [] : DEMO_BLE);
+  const [bleAddress, setBleAddress] = useState(tauri ? '' : DEMO_BLE[0]?.address ?? '');
+  const [bleScanning, setBleScanning] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [manualAddress, setManualAddress] = useState('');
@@ -190,9 +209,10 @@ export const SettingsView = () => {
     }
     setScanning(true);
     try {
-      const [portResult, wifiResult] = await Promise.allSettled([
+      const [portResult, wifiResult, statusResult] = await Promise.allSettled([
         tauriClient.listPorts(),
         tauriClient.discoverWifi(),
+        tauriClient.bluetoothStatus(),
       ]);
       if (portResult.status === 'fulfilled') {
         const found = portResult.value;
@@ -202,14 +222,36 @@ export const SettingsView = () => {
         );
       }
       if (wifiResult.status === 'fulfilled') setNetworkDevices(wifiResult.value);
+
+      const status = statusResult.status === 'fulfilled' ? statusResult.value : null;
+      setBluetooth(status);
+      let foundBle: BleDevice[] = [];
+      if (status?.available && status.state === 'ready') {
+        setBleScanning(true);
+        try {
+          foundBle = await tauriClient.scanBluetooth();
+        } catch (error) {
+          if (announce) notify(ipcErrorMessage(error), 'warn');
+        } finally {
+          setBleScanning(false);
+        }
+      }
+      setBleDevices(foundBle);
+      setBleAddress((current) =>
+        foundBle.some((device) => device.address === current)
+          ? current
+          : foundBle[0]?.address ?? '',
+      );
+
       if (announce) {
         const usb = portResult.status === 'fulfilled' ? portResult.value.length : 0;
         const wifi = wifiResult.status === 'fulfilled' ? wifiResult.value.length : 0;
-        const total = usb + wifi;
+        const ble = foundBle.length;
+        const total = usb + wifi + ble;
         notify(
           total
-            ? `Discovery: ${wifi} Wi-Fi · ${usb} USB port${usb === 1 ? '' : 's'}`
-            : 'No pedal found over mDNS or USB',
+            ? `Discovery: ${wifi} Wi-Fi · ${usb} USB port${usb === 1 ? '' : 's'} · ${ble} Bluetooth`
+            : 'No pedal found over mDNS, USB, or Bluetooth',
           total ? 'good' : 'warn',
         );
       }
@@ -220,6 +262,30 @@ export const SettingsView = () => {
     }
   };
 
+  const refreshBluetooth = async (ask = false) => {
+    if (!tauri) return;
+    setBleScanning(true);
+    try {
+      const status = await tauriClient.bluetoothStatus(ask);
+      setBluetooth(status);
+      if (!status.available || status.state !== 'ready') {
+        setBleDevices([]);
+        return;
+      }
+      const found = await tauriClient.scanBluetooth();
+      setBleDevices(found);
+      setBleAddress((current) =>
+        found.some((device) => device.address === current)
+          ? current
+          : found[0]?.address ?? '',
+      );
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    } finally {
+      setBleScanning(false);
+    }
+  };
+
   useEffect(() => {
     if (section !== 'connection' || !tauri) return;
     void scanDevices(false);
@@ -227,6 +293,12 @@ export const SettingsView = () => {
     // not a dependency because it closes over notify only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, tauri]);
+
+  useEffect(() => {
+    if (bluetooth && !bluetooth.available && transport === 'bluetooth') {
+      setTransport(mobile ? 'network' : 'usb');
+    }
+  }, [bluetooth, mobile, transport]);
 
   useEffect(() => {
     if (section !== 'about' || updateChecked.current) return;
@@ -357,13 +429,23 @@ export const SettingsView = () => {
                     <h2>Connection</h2>
                     <p className="hint">Choose how the app reaches the pedal.</p>
                   </div>
-                  <span className="chip chip--good">{mobile ? 'Wi-Fi' : 'USB preferred'}</span>
+                  <span className="chip chip--good">
+                    {transport === 'bluetooth'
+                      ? 'Bluetooth'
+                      : transport === 'usb'
+                        ? 'USB preferred'
+                        : mobile
+                          ? 'Wi-Fi'
+                          : 'Network'}
+                  </span>
                 </header>
-                {!mobile && (
+                {(!mobile || bluetooth?.available) && (
                   <div className="segmented settings-transport" role="group" aria-label="Transport">
-                    <button type="button" aria-pressed={transport === 'usb'} onClick={() => setTransport('usb')}>
-                      <Usb size={12} /> USB
-                    </button>
+                    {!mobile && (
+                      <button type="button" aria-pressed={transport === 'usb'} onClick={() => setTransport('usb')}>
+                        <Usb size={12} /> USB
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-pressed={transport === 'network'}
@@ -371,6 +453,15 @@ export const SettingsView = () => {
                     >
                       <Wifi size={12} /> Network
                     </button>
+                    {bluetooth?.available && (
+                      <button
+                        type="button"
+                        aria-pressed={transport === 'bluetooth'}
+                        onClick={() => setTransport('bluetooth')}
+                      >
+                        <Bluetooth size={12} /> Bluetooth
+                      </button>
+                    )}
                   </div>
                 )}
                 {transport === 'usb' && !mobile ? (
@@ -431,6 +522,94 @@ export const SettingsView = () => {
                       <Toggle label="Enabled" value={reconnectLaunch} onChange={setReconnectLaunch} />
                     </div>
                   </div>
+                ) : transport === 'bluetooth' ? (
+                  <div className="settings-rows">
+                    {bluetooth?.state === 'ready' ? (
+                      <>
+                        <div className="settings-row">
+                          <div>
+                            <strong>Bluetooth LE</strong>
+                            <span className="hint">
+                              Nordic UART ·{' '}
+                              {bleScanning
+                                ? 'scanning…'
+                                : `${bleDevices.length} device${bleDevices.length === 1 ? '' : 's'} found`}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn--sm"
+                            onClick={() => void refreshBluetooth()}
+                            disabled={bleScanning || connecting}
+                          >
+                            <RefreshCw size={12} className={bleScanning ? 'spin' : undefined} />
+                            {bleScanning ? 'Scanning…' : 'Scan'}
+                          </button>
+                        </div>
+                        {bleDevices.length === 0 ? (
+                          <p className="settings-note">
+                            {bleScanning
+                              ? 'Scanning Bluetooth for your pedal…'
+                              : 'No Bluetooth pedal answered. Make sure the pedal is powered on, Bluetooth is enabled, and it is nearby.'}
+                          </p>
+                        ) : (
+                          bleDevices.map((device) => (
+                            <button
+                              key={device.address}
+                              type="button"
+                              className="discovered-device"
+                              disabled={connecting || connection.connected}
+                              onClick={() => {
+                                setBleAddress(device.address);
+                                void connectTarget(`ble:${device.address}`);
+                              }}
+                            >
+                              <span
+                                className={`led ${bleAddress === device.address ? 'led--on' : 'led--off'}`}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                <strong>{device.name}</strong>
+                                <small>
+                                  BLE · NUS
+                                  {device.rssi != null ? ` · ${device.rssi} dBm` : ''}
+                                </small>
+                              </span>
+                              <span className="mono">{device.address}</span>
+                            </button>
+                          ))
+                        )}
+                      </>
+                    ) : (
+                      <div className="settings-row settings-row--stack">
+                        <div>
+                          <strong>
+                            {bluetooth?.state === 'off'
+                              ? 'Bluetooth is off'
+                              : bluetooth?.state === 'permission_denied'
+                                ? 'Bluetooth permission needed'
+                                : 'Bluetooth is not ready'}
+                          </strong>
+                          <span className="hint">
+                            {bluetooth?.message ?? 'Checking Bluetooth…'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={() => void refreshBluetooth(true)}
+                          disabled={bleScanning}
+                        >
+                          <RefreshCw size={12} className={bleScanning ? 'spin' : undefined} />
+                          {bluetooth?.state === 'permission_denied'
+                            ? 'Grant permission'
+                            : bluetooth?.state === 'off'
+                              ? 'Turn on / retry'
+                              : 'Retry'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <div className="settings-rows">
                     <div className="settings-row">
@@ -452,7 +631,9 @@ export const SettingsView = () => {
                       <p className="settings-note">
                         {scanning
                           ? 'Scanning Wi-Fi for _http._tcp devices…'
-                          : 'No Wi-Fi pedal answered mDNS. Enter an address below, or connect over USB.'}
+                          : mobile
+                            ? 'No Wi-Fi pedal answered mDNS. Enter an address below or use Bluetooth.'
+                            : 'No Wi-Fi pedal answered mDNS. Enter an address below, or connect over USB/Bluetooth.'}
                       </p>
                     ) : (
                       networkDevices.map((device) => (

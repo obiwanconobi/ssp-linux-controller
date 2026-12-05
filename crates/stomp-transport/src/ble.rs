@@ -106,6 +106,9 @@ pub fn bluetooth_status(ask: bool) -> BluetoothStatus {
         return status_permission_denied();
     }
     let adapter = runtime().block_on(handler.get_adapter_state());
+    if ask && matches!(adapter, blec::models::AdapterState::Off) {
+        let _ = runtime().block_on(blec::enable_bluetooth());
+    }
     status_for_adapter(adapter)
 }
 
