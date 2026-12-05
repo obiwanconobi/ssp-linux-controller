@@ -265,7 +265,12 @@ impl Transport for BleTransport {
         self.mtu = mtu;
         self.event_tx = Some(tx);
         self.events = Some(rx);
-        link.subscribe()?;
+        if let Err(error) = link.subscribe() {
+            link.disconnect();
+            self.events = None;
+            self.event_tx = None;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -314,11 +319,18 @@ impl Transport for BleTransport {
     }
 }
 
+impl Drop for BleTransport {
+    fn drop(&mut self) {
+        if self.link.is_some() {
+            self.close();
+        }
+    }
+}
+
 struct BlecLink {
     address: String,
     events: Option<Sender<BleEvent>>,
 }
-
 impl BleLink for BlecLink {
     fn connect(&mut self, events: Sender<BleEvent>) -> Result<u16> {
         self.events = Some(events.clone());

@@ -926,7 +926,7 @@ impl Actor {
         }
 
         let bluetooth = stomp_transport::bluetooth_status(false);
-        if bluetooth.available {
+        if bluetooth.available && bluetooth.state == stomp_transport::BluetoothState::Ready {
             if let Ok(devices) = stomp_transport::scan_bluetooth(Duration::from_secs(3)) {
                 for found in devices {
                     let target = Target::Ble {
