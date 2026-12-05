@@ -286,6 +286,14 @@ export const SettingsView = () => {
     }
   };
 
+  const openBluetoothSettings = async () => {
+    try {
+      await tauriClient.openBluetoothSettings();
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    }
+  };
+
   useEffect(() => {
     if (section !== 'connection' || !tauri) return;
     void scanDevices(false);
@@ -594,19 +602,36 @@ export const SettingsView = () => {
                             {bluetooth?.message ?? 'Checking Bluetooth…'}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn--sm"
-                          onClick={() => void refreshBluetooth(true)}
-                          disabled={bleScanning}
-                        >
-                          <RefreshCw size={12} className={bleScanning ? 'spin' : undefined} />
-                          {bluetooth?.state === 'permission_denied'
-                            ? 'Grant permission'
-                            : bluetooth?.state === 'off'
-                              ? 'Turn on / retry'
-                              : 'Retry'}
-                        </button>
+                        <div className="settings-inline">
+                          <button
+                            type="button"
+                            className="btn btn--sm"
+                            onClick={() => void refreshBluetooth(true)}
+                            disabled={bleScanning}
+                          >
+                            <RefreshCw size={12} className={bleScanning ? 'spin' : undefined} />
+                            {bluetooth?.state === 'permission_denied'
+                              ? bluetooth?.settings_available
+                                ? 'Retry'
+                                : 'Grant permission'
+                              : bluetooth?.state === 'off'
+                                ? bluetooth?.settings_available
+                                  ? 'Retry'
+                                  : 'Turn on / retry'
+                                : 'Retry'}
+                          </button>
+                          {bluetooth?.settings_available &&
+                            (bluetooth.state === 'off' ||
+                              bluetooth.state === 'permission_denied') && (
+                              <button
+                                type="button"
+                                className="btn btn--sm"
+                                onClick={() => void openBluetoothSettings()}
+                              >
+                                Bluetooth settings
+                              </button>
+                            )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -632,7 +657,9 @@ export const SettingsView = () => {
                         {scanning
                           ? 'Scanning Wi-Fi for _http._tcp devices…'
                           : mobile
-                            ? 'No Wi-Fi pedal answered mDNS. Enter an address below or use Bluetooth.'
+                            ? bluetooth?.available
+                              ? 'No Wi-Fi pedal answered mDNS. Enter an address below or use Bluetooth.'
+                              : 'No Wi-Fi pedal answered mDNS. Enter an address below.'
                             : 'No Wi-Fi pedal answered mDNS. Enter an address below, or connect over USB/Bluetooth.'}
                       </p>
                     ) : (

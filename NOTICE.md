@@ -19,6 +19,10 @@ shipped binary free of copyleft obligations that have not been reviewed.
 | flate2 | MIT / Apache-2.0 |
 | hound | Apache-2.0 / MIT |
 | mdns-sd | MIT / Apache-2.0 |
+| blec | MIT / Apache-2.0 |
+| btleplug | MIT / Apache-2.0 / BSD-3-Clause |
+| tauri-plugin-blec | MIT / Apache-2.0 |
+| bluez-async | MIT / Apache-2.0 |
 
 No remote fonts, scripts, or styles are loaded by the application. Fonts ship
 as bundled woff2 subsets. The update check in Settings reads the public GitHub

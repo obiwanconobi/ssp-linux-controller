@@ -43,7 +43,11 @@ The connection sheet and Settings ask the Rust backend for a
   remain unchanged.
 - **Adapter off:** `available=true`, `state=off`; the UI keeps the entry visible
   and offers a turn-on/retry action. Android can raise the system enable
-  prompt.
+  prompt. macOS and Windows also offer a direct Bluetooth-settings button.
+- **macOS access blocked:** CoreBluetooth reports an unknown power state when
+  authorization is denied. The UI keeps Bluetooth visible with an
+  off/blocked message, a retry action, and the Bluetooth-settings button rather
+  than pretending the adapter is ready.
 - **Android permission missing:** `available=true`, `state=permission_denied`;
   the UI offers a grant action.
 - **Android plugin still starting:** `available=true`, `state=starting`; retry

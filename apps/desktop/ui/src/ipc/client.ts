@@ -368,6 +368,7 @@ export interface BluetoothStatus {
   available: boolean;
   state: BluetoothState;
   message: string | null;
+  settings_available?: boolean;
 }
 
 export interface BleDevice {
@@ -492,6 +493,7 @@ export const tauriClient = {
   bluetoothStatus: (ask = false) =>
     invoke<BluetoothStatus>('get_bluetooth_status', { ask }),
   scanBluetooth: () => invoke<BleDevice[]>('scan_bluetooth'),
+  openBluetoothSettings: () => invoke<void>('open_bluetooth_settings'),
   connect: (address: string, password?: string) =>
     invoke<ConnectionInfo>('connect', { address, password: password ?? null }),
   autoConnect: (password?: string) =>

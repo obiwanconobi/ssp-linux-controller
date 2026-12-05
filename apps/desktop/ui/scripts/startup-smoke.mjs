@@ -93,9 +93,24 @@ try {
             if (command === 'list_serial_ports') return [];
             if (command === 'discover_wifi') return [];
             if (command === 'get_bluetooth_status') {
-              return mode === 'bluetooth'
-                ? { available: true, state: 'ready', message: null }
-                : { available: false, state: 'unavailable', message: null };
+              if (mode === 'bluetooth') {
+                return { available: true, state: 'ready', message: null };
+              }
+              if (mode === 'bluetooth-off') {
+                return {
+                  available: true,
+                  state: 'off',
+                  message: 'Bluetooth is off. Turn it on, then retry the scan.',
+                };
+              }
+              if (mode === 'bluetooth-denied') {
+                return {
+                  available: true,
+                  state: 'permission_denied',
+                  message: 'Bluetooth permission is required to scan for your pedal.',
+                };
+              }
+              return { available: false, state: 'unavailable', message: null };
             }
             if (command === 'scan_bluetooth') {
               return mode === 'bluetooth'
@@ -103,9 +118,16 @@ try {
                 : [];
             }
             if (command === 'auto_connect') {
-              if (mode === 'none' || mode === 'bluetooth') {
+              if (
+                mode === 'none' ||
+                mode === 'bluetooth' ||
+                mode === 'bluetooth-off' ||
+                mode === 'bluetooth-denied'
+              ) {
+                const transports =
+                  mode === 'none' ? 'Wi-Fi or USB' : 'Wi-Fi, USB, or Bluetooth';
                 const error = new Error(
-                  'No StompStation found over Wi-Fi, USB, or Bluetooth (no USB serial ports were found). Connect manually, or launch with --demo for the simulator.',
+                  `No StompStation found over ${transports} (no USB serial ports were found). Connect manually, or launch with --demo for the simulator.`,
                 );
                 error.code = 'no_device';
                 throw error;
@@ -130,7 +152,7 @@ try {
     await page.waitForSelector('.connection-search--failed');
     const banner = await page.locator('.connection-search--failed').innerText();
     assert(banner.includes('No pedal found automatically'), 'missing automatic-discovery error title');
-    assert(banner.includes('Wi-Fi, USB, or Bluetooth'), 'missing discovery fallback detail');
+    assert(banner.includes('Wi-Fi or USB'), 'missing discovery fallback detail');
     assert((await page.locator('.signal-chain .pedal').count()) === 0, 'empty startup rendered pedals');
     assert(
       (await page.locator('.connection-sheet .btn', { hasText: 'Use simulator' }).count()) === 0,
@@ -160,6 +182,38 @@ try {
     const calls = await page.evaluate(() => window.__startupCalls.map((entry) => entry.command));
     assert(calls.includes('scan_bluetooth'), 'selecting Bluetooth did not scan');
     assert(errors.length === 0, `Bluetooth startup errors:\n${errors.join('\n')}`);
+    await page.close();
+  }
+
+  {
+    const { page, errors } = await openScenario('bluetooth-off');
+    await page.waitForSelector('.connection-search--failed');
+    const bluetoothButton = page.locator('.segmented button', { hasText: 'Bluetooth' });
+    await bluetoothButton.waitFor({ state: 'visible', timeout: 4_000 });
+    await bluetoothButton.click();
+    const section = await page.locator('.connection-section', { hasText: 'Bluetooth LE' }).innerText();
+    assert(section.includes('Bluetooth is off'), 'off adapter state is missing');
+    assert(
+      (await page.locator('.connection-section .btn', { hasText: 'Turn on / retry' }).count()) === 1,
+      'off adapter retry action is missing',
+    );
+    assert(errors.length === 0, `Bluetooth-off startup errors:\n${errors.join('\n')}`);
+    await page.close();
+  }
+
+  {
+    const { page, errors } = await openScenario('bluetooth-denied');
+    await page.waitForSelector('.connection-search--failed');
+    const bluetoothButton = page.locator('.segmented button', { hasText: 'Bluetooth' });
+    await bluetoothButton.waitFor({ state: 'visible', timeout: 4_000 });
+    await bluetoothButton.click();
+    const section = await page.locator('.connection-section', { hasText: 'Bluetooth LE' }).innerText();
+    assert(section.includes('Bluetooth permission is required'), 'permission state is missing');
+    assert(
+      (await page.locator('.connection-section .btn', { hasText: 'Grant permission' }).count()) === 1,
+      'permission grant action is missing',
+    );
+    assert(errors.length === 0, `Bluetooth-denied startup errors:\n${errors.join('\n')}`);
     await page.close();
   }
 

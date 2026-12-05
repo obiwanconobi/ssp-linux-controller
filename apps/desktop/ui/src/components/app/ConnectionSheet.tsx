@@ -86,8 +86,16 @@ export const ConnectionSheet = () => {
         setScanningNetwork(false);
       },
     );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tauri]);
+
+  useEffect(() => {
+    if (!open || !tauri || connection.autoSearch === 'searching') return;
+    let cancelled = false;
+    setScanningBluetooth(true);
     void (async () => {
-      setScanningBluetooth(true);
       try {
         const status = await tauriClient.bluetoothStatus();
         if (cancelled) return;
@@ -113,7 +121,7 @@ export const ConnectionSheet = () => {
     return () => {
       cancelled = true;
     };
-  }, [open, tauri]);
+  }, [open, tauri, connection.autoSearch]);
 
   const refreshBluetooth = async (ask = false) => {
     if (!tauri) return;
@@ -136,6 +144,14 @@ export const ConnectionSheet = () => {
       notify(ipcErrorMessage(error), 'bad');
     } finally {
       setScanningBluetooth(false);
+    }
+  };
+
+  const openBluetoothSettings = async () => {
+    try {
+      await tauriClient.openBluetoothSettings();
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
     }
   };
 
@@ -463,11 +479,26 @@ export const ConnectionSheet = () => {
                           className={scanningBluetooth ? 'spin' : undefined}
                         />
                         {bluetooth?.state === 'permission_denied'
-                          ? 'Grant permission'
+                          ? bluetooth?.settings_available
+                            ? 'Retry'
+                            : 'Grant permission'
                           : bluetooth?.state === 'off'
-                            ? 'Turn on / retry'
+                            ? bluetooth?.settings_available
+                              ? 'Retry'
+                              : 'Turn on / retry'
                             : 'Retry'}
                       </button>
+                      {bluetooth?.settings_available &&
+                        (bluetooth.state === 'off' ||
+                          bluetooth.state === 'permission_denied') && (
+                          <button
+                            type="button"
+                            className="btn btn--sm"
+                            onClick={() => void openBluetoothSettings()}
+                          >
+                            Bluetooth settings
+                          </button>
+                        )}
                     </div>
                   </>
                 )}

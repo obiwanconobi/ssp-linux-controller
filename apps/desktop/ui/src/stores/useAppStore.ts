@@ -3046,7 +3046,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         mode: 'device',
         transport: 'AUTO · searching',
         autoSearch: 'searching',
-        autoSearchMessage: 'Searching Wi-Fi, USB, and Bluetooth…',
+        autoSearchMessage: isMobileRuntime()
+          ? 'Searching Wi-Fi and Bluetooth…'
+          : 'Searching Wi-Fi, USB, and Bluetooth…',
         error: undefined,
       },
       connectionOpen: true,
