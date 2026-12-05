@@ -92,7 +92,7 @@ export const ConnectionSheet = () => {
   }, [open, tauri]);
 
   useEffect(() => {
-    if (!open || !tauri || connection.autoSearch === 'searching') return;
+    if (!open || !tauri || (connection.autoSearch === 'searching' && !mobile)) return;
     let cancelled = false;
     setScanningBluetooth(true);
     void (async () => {
@@ -121,7 +121,7 @@ export const ConnectionSheet = () => {
     return () => {
       cancelled = true;
     };
-  }, [open, tauri, connection.autoSearch]);
+  }, [open, tauri, connection.autoSearch, mobile]);
 
   const refreshBluetooth = async (ask = false) => {
     if (!tauri) return;
@@ -154,6 +154,14 @@ export const ConnectionSheet = () => {
       notify(ipcErrorMessage(error), 'bad');
     }
   };
+
+  useEffect(() => {
+    if (!open || !tauri || bluetooth?.state !== 'starting') return;
+    const timer = window.setTimeout(() => {
+      void refreshBluetooth();
+    }, 1_500);
+    return () => window.clearTimeout(timer);
+  }, [bluetooth, open, tauri]);
 
   useEffect(() => {
     if (bluetooth && !bluetooth.available && transport === 'bluetooth') {

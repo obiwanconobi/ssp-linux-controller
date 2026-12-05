@@ -295,6 +295,14 @@ export const SettingsView = () => {
   };
 
   useEffect(() => {
+    if (section !== 'connection' || !tauri || bluetooth?.state !== 'starting') return;
+    const timer = window.setTimeout(() => {
+      void refreshBluetooth();
+    }, 1_500);
+    return () => window.clearTimeout(timer);
+  }, [bluetooth, section, tauri]);
+
+  useEffect(() => {
     if (section !== 'connection' || !tauri) return;
     void scanDevices(false);
     // Re-scan when the connection panel opens; scanDevices is intentionally

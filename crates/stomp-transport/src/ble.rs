@@ -132,7 +132,15 @@ pub fn bluetooth_status(ask: bool) -> BluetoothStatus {
         return status_no_adapter();
     }
 
-    let handler = match ensure_handler(Duration::from_secs(5)) {
+    // On Android the Tauri plugin initializes `blec` after RunEvent::Ready.
+    // Return a fast `starting` status so the UI can show Bluetooth and poll,
+    // instead of blocking the connection sheet for five seconds.
+    let wait = if cfg!(target_os = "android") {
+        Duration::from_millis(1_200)
+    } else {
+        Duration::from_secs(5)
+    };
+    let handler = match ensure_handler(wait) {
         Ok(handler) => handler,
         Err(error) => return status_for_error(error),
     };
@@ -156,7 +164,7 @@ pub fn scan_bluetooth(timeout: Duration) -> Result<Vec<BleDeviceInfo>> {
     let _guard = SCAN_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let handler = ensure_handler(Duration::from_secs(5))?;
+    let handler = ensure_handler(Duration::from_secs(12))?;
     let found = scan_once(
         handler,
         timeout,
