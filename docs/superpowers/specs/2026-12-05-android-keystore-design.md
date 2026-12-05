@@ -1,7 +1,7 @@
 # Android Keystore credential storage — design
 
 Date: 2026-12-05
-Status: approved approach, implementation in progress
+Status: implemented and verified in Waydroid (debug and release), 2026-12-05
 
 ## Intent
 

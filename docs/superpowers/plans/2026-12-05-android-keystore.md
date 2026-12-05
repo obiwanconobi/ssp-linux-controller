@@ -47,7 +47,7 @@
   - `SecretStore.delete(context: Context, name: String): Boolean`
   - All static (`@JvmStatic`, `@Synchronized`) on `pro.stompstation.desktop.SecretStore`.
 
-- [ ] **Step 1: Add `SecretStore.kt` with the three static methods and AES-GCM helpers**
+- [x] **Step 1: Add `SecretStore.kt` with the three static methods and AES-GCM helpers**
 
 Implementation notes:
 - Alias `stompstation-credentials`; AES 256, GCM, no padding, randomized IV.
@@ -57,7 +57,7 @@ Implementation notes:
 - `load` returns null on missing/corrupt data and removes the corrupt entry.
 - Catch `GeneralSecurityException`; never log secret values.
 
-- [ ] **Step 2: Exclude the preferences file from backup**
+- [x] **Step 2: Exclude the preferences file from backup**
 
 `backup_rules.xml`:
 ```xml
@@ -68,19 +68,19 @@ Implementation notes:
 `data_extraction_rules.xml` excludes the same path under `<cloud-backup>` and
 `<device-transfer>`.
 
-- [ ] **Step 3: Wire the rules into the manifest**
+- [x] **Step 3: Wire the rules into the manifest**
 
 Add `android:fullBackupContent="@xml/backup_rules"` and
 `android:dataExtractionRules="@xml/data_extraction_rules"` to `<application>`.
 
-- [ ] **Step 4: Keep `SecretStore` for JNI**
+- [x] **Step 4: Keep `SecretStore` for JNI**
 
 Add to `proguard-rules.pro`:
 ```text
 -keep,includedescriptorclasses class pro.stompstation.desktop.SecretStore { *; }
 ```
 
-- [ ] **Step 5: Build the debug APK**
+- [x] **Step 5: Build the debug APK**
 
 Run:
 ```bash
@@ -89,7 +89,7 @@ Run:
 Expected: build succeeds and produces
 `dist/android/stompstation-x86_64-debug.apk`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add apps/desktop/src-tauri/gen/android
@@ -113,7 +113,7 @@ git commit -m "feat(android): add keystore-backed secret store"
   - `save_tone3000(token: &str) -> Result<(), String>`
   - `forget_tone3000() -> Result<(), String>`
 
-- [ ] **Step 1: Add an Android-only JNI helper module**
+- [x] **Step 1: Add an Android-only JNI helper module**
 
 Implementation notes:
 - Use `ndk_context::android_context()` and `JavaVM::from_raw`.
@@ -129,12 +129,12 @@ Implementation notes:
 - Keep the desktop `#[cfg(not(any(android, ios)))]` implementation and replace
   only the Android arm; leave iOS stubs memory-only.
 
-- [ ] **Step 2: Add the name mapping**
+- [x] **Step 2: Add the name mapping**
 
 - `tone3000` for T3K.
 - `device:<address>` for remembered device passwords.
 
-- [ ] **Step 3: Compile for Android**
+- [x] **Step 3: Compile for Android**
 
 Run:
 ```bash
@@ -142,7 +142,7 @@ cargo tauri android build --debug --apk --target x86_64
 ```
 Expected: Rust/JNI code compiles for `x86_64-linux-android`.
 
-- [ ] **Step 4: Verify device-password round trip in Waydroid**
+- [x] **Step 4: Verify device-password round trip in Waydroid**
 
 Use an x86_64 debug build with WebView debugging:
 1. Install and launch the debug APK.
@@ -154,7 +154,7 @@ Use an x86_64 debug build with WebView debugging:
 4. Force-stop the app, relaunch, invoke load again → still `s3cret`.
 5. Invoke `forget_device_password`; load → null.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/desktop/src-tauri/src/credentials.rs
@@ -172,24 +172,24 @@ git commit -m "feat(android): bridge credential storage to keystore"
 **Interfaces:**
 - Consumes: Android `save_tone3000` / `load_tone3000` / `forget_tone3000` from Task 2.
 
-- [ ] **Step 1: Verify T3K persistence**
+- [x] **Step 1: Verify T3K persistence**
 
 1. Sign into TONE3000 in the Waydroid app; confirm the tab goes LIVE.
 2. Force-stop the app and relaunch.
 3. Open TONE3000; confirm it loads the live catalog without a browser login.
 4. Press Disconnect; force-stop/relaunch; confirm it is signed out.
 
-- [ ] **Step 2: Verify token refresh persists**
+- [x] **Step 2: Verify token refresh persists**
 
 Wait for or force a token refresh (or restart after expiry) and confirm the new
 refresh token still restores the session after another restart.
 
-- [ ] **Step 3: Update documentation**
+- [x] **Step 3: Update documentation**
 
 Record that Android now uses Android Keystore-backed storage for the T3K refresh
 token and remembered device passwords, and note the no-backup behavior.
 
-- [ ] **Step 4: Run existing tests**
+- [x] **Step 4: Run existing tests**
 
 ```bash
 cargo test -p stompstation-desktop --lib
@@ -198,7 +198,7 @@ pnpm --dir apps/desktop/ui test
 ```
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add docs/ANDROID.md docs/TONE3000_INTEGRATION.md
@@ -211,18 +211,18 @@ git commit -m "docs: record Android keystore credential storage"
 
 **Files:** none.
 
-- [ ] **Step 1: Build the release x86_64 APK**
+- [x] **Step 1: Build the release x86_64 APK**
 
 ```bash
 ./scripts/build-android.sh x86_64 release
 ```
 
-- [ ] **Step 2: Verify the release flow**
+- [x] **Step 2: Verify the release flow**
 
 Repeat the T3K persistence test and device-password round trip on the release
 APK. This proves R8 kept `SecretStore` and the JNI method signatures.
 
-- [ ] **Step 3: Confirm no plaintext secrets in app data**
+- [x] **Step 3: Confirm no plaintext secrets in app data**
 
 Use adb root or the Waydroid data directory to confirm the preferences file
 contains only Base64 ciphertext, never the T3K token or password plaintext.
