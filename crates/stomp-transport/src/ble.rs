@@ -22,6 +22,8 @@ pub fn write_chunk_size(mtu: u16) -> usize {
     usize::from(mtu.saturating_sub(3)).max(20)
 }
 
+const BLUETOOTH_STARTING_MESSAGE: &str = "Bluetooth is still starting; retry in a moment";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BluetoothState {
@@ -113,7 +115,7 @@ fn status_for_error(error: ProtocolError) -> BluetoothStatus {
         ProtocolError::Unsupported(_) => {
             make_status(false, BluetoothState::Unavailable, Some(error.to_string()))
         }
-        ProtocolError::Io(message) if message.contains("still starting") => {
+        ProtocolError::Io(message) if message == BLUETOOTH_STARTING_MESSAGE => {
             make_status(true, BluetoothState::Starting, Some(message.clone()))
         }
         _ => make_status(false, BluetoothState::Unavailable, Some(error.to_string())),
@@ -493,9 +495,7 @@ fn ensure_handler(timeout: Duration) -> Result<&'static blec::Handler> {
                 return Ok(handler);
             }
             if Instant::now() >= deadline {
-                return Err(ProtocolError::Io(
-                    "Bluetooth is still starting; retry in a moment".into(),
-                ));
+                return Err(ProtocolError::Io(BLUETOOTH_STARTING_MESSAGE.into()));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -759,9 +759,7 @@ mod tests {
 
     #[test]
     fn starting_handler_is_visible_and_retryable() {
-        let status = status_for_error(ProtocolError::Io(
-            "Bluetooth is still starting; retry in a moment".into(),
-        ));
+        let status = status_for_error(ProtocolError::Io(BLUETOOTH_STARTING_MESSAGE.into()));
         assert!(status.available);
         assert_eq!(status.state, BluetoothState::Starting);
     }
