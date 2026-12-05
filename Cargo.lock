@@ -4395,8 +4395,11 @@ dependencies = [
 name = "stompstation-desktop"
 version = "0.8.0"
 dependencies = [
+ "jni 0.22.4",
  "keyring",
+ "ndk-context",
  "reqwest",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "stomp-device",

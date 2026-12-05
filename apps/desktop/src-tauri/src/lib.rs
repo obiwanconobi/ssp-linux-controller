@@ -7,6 +7,21 @@ mod tone3000;
 
 use state::AppState;
 
+#[cfg(target_os = "android")]
+fn init_android_certificate_verifier() {
+    use jni::{objects::JObject, JavaVM};
+
+    let context = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let context = unsafe { JObject::from_raw(env, context.context().cast()) };
+        rustls_platform_verifier::android::init_with_env(env, context)
+    });
+    if let Err(error) = result {
+        eprintln!("TONE3000 TLS verifier initialization failed: {error}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = AppState::default();
@@ -32,6 +47,8 @@ pub fn run() {
         )
         .manage(state)
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            init_android_certificate_verifier();
             let state = tauri::Manager::state::<AppState>(app);
             state.actor.attach_app(app.handle().clone());
             if let Some(window) = tauri::Manager::get_webview_window(app, "main") {

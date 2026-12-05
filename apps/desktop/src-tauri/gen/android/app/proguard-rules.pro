@@ -12,6 +12,10 @@
    @android.webkit.JavascriptInterface <methods>;
 }
 
+# rustls-platform-verifier reaches its Kotlin component through JNI, which R8
+# cannot see.
+-keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
