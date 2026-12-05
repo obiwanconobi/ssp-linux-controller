@@ -13,6 +13,10 @@
 # installed locally, not published. For a real release, set:
 #   STOMPSTATION_KEYSTORE, STOMPSTATION_KEY_ALIAS,
 #   STOMPSTATION_KEYSTORE_PASSWORD, STOMPSTATION_KEY_PASSWORD
+#
+# To embed the live TONE3000 client ID, set:
+#   STOMPSTATION_TONE3000_CLIENT_ID=t3k_pub_...
+# (CI passes this from the TONE3000_CLIENT_ID repository secret.)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,6 +24,17 @@ DESKTOP="$ROOT/apps/desktop"
 TARGET="${1:-aarch64}"
 MODE="${2:-release}"
 FORMAT="${3:-apk}"
+
+# Local build-time overrides, shared with scripts/install-local.sh.
+if [[ -f "$ROOT/.env.local" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT/.env.local"
+  set +a
+fi
+if [[ -z "${STOMPSTATION_TONE3000_CLIENT_ID:-}" && -n "${TONE3000_CLIENT_ID:-}" ]]; then
+  export STOMPSTATION_TONE3000_CLIENT_ID="$TONE3000_CLIENT_ID"
+fi
 
 if [[ "$MODE" != "debug" && "$MODE" != "release" ]]; then
   echo "Mode must be 'debug' or 'release' (got '$MODE')." >&2

@@ -1,5 +1,13 @@
 import type { KeyboardEvent } from 'react';
-import { AudioLines, LibraryBig, LayoutGrid, MonitorPlay, Settings2, Speaker } from 'lucide-react';
+import {
+  AudioLines,
+  CloudDownload,
+  LibraryBig,
+  LayoutGrid,
+  MonitorPlay,
+  Settings2,
+  Speaker,
+} from 'lucide-react';
 import { isMobileRuntime } from '../../ipc/client';
 import { useAppStore } from '../../stores/useAppStore';
 import type { ViewId } from '../../types';
@@ -17,6 +25,7 @@ const TABS: Array<{
   { id: 'library', label: 'Library', shortLabel: 'Library', icon: LibraryBig, key: '4' },
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings2, key: '5' },
   { id: 'stage', label: 'Stage mode', shortLabel: 'Stage', icon: MonitorPlay, key: '6' },
+  { id: 'tone3000', label: 'TONE3000', shortLabel: 'T3K', icon: CloudDownload, key: '7' },
 ];
 
 const tabId = (id: ViewId) => `nav-tab-${id}`;

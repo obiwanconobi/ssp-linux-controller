@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use crate::actor::ActorHandle;
+use crate::tone3000::Tone3000Service;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -11,6 +12,8 @@ pub struct AppState {
     /// The simulator/browser board is only auto-loaded when the app is started
     /// with `--demo` or `STOMPSTATION_DEMO=1`.
     pub demo_allowed: Arc<AtomicBool>,
+    /// TONE3000 OAuth session and download library.
+    pub tone3000: Arc<Tone3000Service>,
 }
 
 impl Default for AppState {
@@ -18,6 +21,7 @@ impl Default for AppState {
         Self {
             actor: ActorHandle::spawn(),
             demo_allowed: Arc::new(AtomicBool::new(false)),
+            tone3000: Arc::new(Tone3000Service::new()),
         }
     }
 }

@@ -239,6 +239,7 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STOMPSTATION_TONE3000_CLIENT_ID: ${{ secrets.TONE3000_CLIENT_ID }}
           # Ad-hoc sign the macOS bundles so the arm64 app launches on Apple
           # Silicon. Replace with a Developer ID identity and notarization
           # credentials before distributing publicly.
@@ -407,6 +408,7 @@ jobs:
       - name: Build signed release APK
         shell: bash
         env:
+          STOMPSTATION_TONE3000_CLIENT_ID: ${{ secrets.TONE3000_CLIENT_ID }}
           STOMPSTATION_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           STOMPSTATION_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           STOMPSTATION_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

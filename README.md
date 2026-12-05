@@ -117,8 +117,14 @@ for the Android toolchain and signing setup.
 
 To try the app without hardware, launch it with `--demo` (or
 `STOMPSTATION_DEMO=1`) to use the in-process simulator. In the browser preview,
-`Ctrl/⌘+K` opens the command palette, `1`–`6` switch views, `T` opens the
+`Ctrl/⌘+K` opens the command palette, `1`–`7` switch views, `T` opens the
 tuner, and `Space` bypasses the selected block.
+
+The live TONE3000 tab activates when `STOMPSTATION_TONE3000_CLIENT_ID` is set to
+a TONE3000 publishable key at build or launch time. Without a key the tab uses
+the built-in demo catalog; no TONE3000 request is made. For local installs, copy
+`.env.example` to `.env.local`; `scripts/install-local.sh` sources it before
+building.
 
 ## Hardware safety
 
@@ -159,6 +165,7 @@ More troubleshooting and simulator instructions are in the
 | [Hardware validation](docs/HARDWARE_VALIDATION.md) | Differential results and the hardware checklist |
 | [Remaining validation](docs/REMAINING_VALIDATION.md) | The step-by-step remaining hardware pass |
 | [Firmware 2.5.3](docs/FIRMWARE_2.5.3.md) | Firmware verification and client-side changes |
+| [TONE3000 integration](docs/TONE3000_INTEGRATION.md) | Research: API flows, .nam download options, security, and compliance findings |
 | [Legacy Python client](Legacy/README.md) | Original GTK client, protocol reference, and tests |
 | [Third-party notices](NOTICE.md) | Dependency licenses and privacy notes |
 
@@ -187,5 +194,5 @@ before opening a PR. Never run new writes against hardware without reading
 
 ## License
 
-StompStation is MIT licensed. Third-party dependency licenses and privacy notes
-are listed in [`NOTICE.md`](NOTICE.md).
+StompStation is [MIT licensed](LICENSE). Third-party dependency licenses and
+privacy notes are listed in [`NOTICE.md`](NOTICE.md).

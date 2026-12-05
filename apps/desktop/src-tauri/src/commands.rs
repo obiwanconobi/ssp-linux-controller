@@ -11,6 +11,7 @@ use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::{
     ProtocolError, TUNER_FREQ_PATH, TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH,
 };
+use stomp_tone3000::types::{DownloadRecord, ToneDto};
 use stomp_upload::{Preflight, UploadKind};
 
 use crate::actor::ActorCommand;
@@ -793,6 +794,157 @@ fn project_page_allowed(url: &str) -> bool {
         || url.starts_with(&format!("{issues}/"))
 }
 
+/// Open the app-managed TONE3000 downloads folder in the system file manager.
+/// The folder is created first so the button still works before the first
+/// download.
+#[tauri::command]
+pub fn open_tone3000_downloads_folder(app: AppHandle) -> IpcResult<()> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map(|root| root.join("tone3000"))
+        .map_err(|error| {
+            IpcError::internal(format!("could not resolve the app data folder: {error}"))
+        })?;
+    std::fs::create_dir_all(&directory).map_err(|error| {
+        IpcError::internal(format!(
+            "could not create the TONE3000 downloads folder: {error}"
+        ))
+    })?;
+    app.opener()
+        .open_path(directory.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|error| {
+            IpcError::internal(format!(
+                "could not open the TONE3000 downloads folder: {error}"
+            ))
+        })
+}
+
+/// Open a tone3000.com page in the user's default browser.
+#[tauri::command]
+pub fn open_tone3000_page(app: AppHandle, url: String) -> IpcResult<()> {
+    if !tone3000_page_allowed(&url) {
+        return Err(IpcError::from(ProtocolError::InvalidRequest(
+            "only tone3000.com pages can be opened".into(),
+        )));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| IpcError::internal(format!("could not open the TONE3000 page: {error}")))
+}
+
+fn tone3000_page_allowed(url: &str) -> bool {
+    const TONE3000: &str = "https://www.tone3000.com";
+    const TONE3000_BARE: &str = "https://tone3000.com";
+    url == TONE3000
+        || url.starts_with(&format!("{TONE3000}/"))
+        || url == TONE3000_BARE
+        || url.starts_with(&format!("{TONE3000_BARE}/"))
+}
+
+#[tauri::command]
+pub async fn tone3000_status(
+    state: State<'_, AppState>,
+) -> IpcResult<crate::tone3000::Tone3000Status> {
+    Ok(state.tone3000.status().await)
+}
+
+#[tauri::command]
+pub async fn tone3000_begin_select(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    gear: Option<String>,
+    format: Option<String>,
+    prompt: Option<String>,
+) -> IpcResult<()> {
+    state
+        .tone3000
+        .begin_select(&app, gear, format, prompt)
+        .await
+}
+
+#[tauri::command]
+pub async fn tone3000_cancel_flow(app: AppHandle, state: State<'_, AppState>) -> IpcResult<()> {
+    state.tone3000.cancel_flow(&app).await
+}
+
+#[tauri::command]
+pub async fn tone3000_list(
+    state: State<'_, AppState>,
+    kind: String,
+    gear: Option<String>,
+    page: Option<u32>,
+    page_size: Option<u32>,
+) -> IpcResult<Vec<ToneDto>> {
+    state
+        .tone3000
+        .list(kind, gear, page.unwrap_or(1), page_size.unwrap_or(24))
+        .await
+}
+
+#[tauri::command]
+pub async fn tone3000_get_tone(state: State<'_, AppState>, tone_id: String) -> IpcResult<ToneDto> {
+    state.tone3000.get_tone(tone_id).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn tone3000_download_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tone_id: String,
+    tone_title: String,
+    creator_handle: String,
+    license: String,
+    model_id: String,
+    target: Option<String>,
+    slot: Option<usize>,
+) -> IpcResult<crate::tone3000::Tone3000DownloadResult> {
+    state
+        .tone3000
+        .download_model(
+            &app,
+            tone_id,
+            tone_title,
+            creator_handle,
+            license,
+            model_id,
+            target,
+            slot,
+        )
+        .await
+}
+
+#[tauri::command]
+pub async fn tone3000_list_downloads(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> IpcResult<Vec<DownloadRecord>> {
+    state.tone3000.list_downloads(&app).await
+}
+
+#[tauri::command]
+pub async fn tone3000_delete_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> IpcResult<bool> {
+    state.tone3000.delete_download(&app, id).await
+}
+
+#[tauri::command]
+pub async fn tone3000_clear_downloads(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> IpcResult<usize> {
+    state.tone3000.clear_downloads(&app).await
+}
+
+#[tauri::command]
+pub async fn tone3000_sign_out(state: State<'_, AppState>) -> IpcResult<()> {
+    state.tone3000.sign_out().await
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LocalCapture {
     pub path: String,
@@ -1159,8 +1311,8 @@ pub fn open_block_presets_folder(app: AppHandle, block_key: String) -> IpcResult
 mod tests {
     use super::{
         delete_preset_from, project_page_allowed, read_presets_from, sanitize_file_stem,
-        save_preset_to, scan_captures_impl, tuner_note, tuner_view, validate_block_key,
-        BlockPreset,
+        save_preset_to, scan_captures_impl, tone3000_page_allowed, tuner_note, tuner_view,
+        validate_block_key, BlockPreset,
     };
     use serde_json::{json, Value};
     use std::path::PathBuf;
@@ -1203,7 +1355,9 @@ mod tests {
     fn only_allows_project_release_and_issue_pages() {
         let repository = "https://github.com/obiwanconobi/ssp-linux-controller";
         assert!(project_page_allowed(&format!("{repository}/releases")));
-        assert!(project_page_allowed(&format!("{repository}/releases/tag/v0.7.4")));
+        assert!(project_page_allowed(&format!(
+            "{repository}/releases/tag/v0.7.4"
+        )));
         assert!(project_page_allowed(&format!("{repository}/issues")));
         assert!(project_page_allowed(&format!("{repository}/issues/12")));
         assert!(!project_page_allowed(repository));
@@ -1211,6 +1365,23 @@ mod tests {
             "https://github.com/other/repo/issues"
         ));
         assert!(!project_page_allowed("https://evil.example/releases"));
+    }
+
+    #[test]
+    fn only_allows_tone3000_pages() {
+        assert!(tone3000_page_allowed("https://www.tone3000.com"));
+        assert!(tone3000_page_allowed(
+            "https://www.tone3000.com/tones/amber-ford"
+        ));
+        assert!(tone3000_page_allowed(
+            "https://tone3000.com/api/v1/tones/trending"
+        ));
+        assert!(!tone3000_page_allowed(
+            "https://example.com/tones/amber-ford"
+        ));
+        assert!(!tone3000_page_allowed(
+            "https://www.tone3000.com.evil.example/"
+        ));
     }
 
     #[test]

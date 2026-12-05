@@ -1,4 +1,11 @@
-export type ViewId = 'board' | 'amp' | 'eq' | 'library' | 'settings' | 'stage';
+export type ViewId =
+  | 'board'
+  | 'amp'
+  | 'eq'
+  | 'library'
+  | 'tone3000'
+  | 'settings'
+  | 'stage';
 export type ThemeId = 'studio' | 'cream' | 'british';
 export type Density = 'comfortable' | 'compact';
 export type Motion = 'full' | 'reduced';

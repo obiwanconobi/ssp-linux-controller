@@ -8,6 +8,11 @@ test-results/
 .DS_Store
 *.log
 
+# Local build-time overrides (TONE3000 client ID, signing, etc.)
+.env
+.env.*
+!.env.example
+
 # Android generated build outputs
 .gradle/
 **/.cxx/

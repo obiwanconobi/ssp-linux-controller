@@ -554,7 +554,7 @@ const buildDemoBlock = (
   };
 };
 
-const VIEWS: ViewId[] = ['board', 'amp', 'eq', 'library', 'settings', 'stage'];
+const VIEWS: ViewId[] = ['board', 'amp', 'eq', 'library', 'tone3000', 'settings', 'stage'];
 const initialView = (): ViewId => {
   const hash = window.location.hash.replace('#', '');
   const view = VIEWS.includes(hash as ViewId) ? (hash as ViewId) : 'board';

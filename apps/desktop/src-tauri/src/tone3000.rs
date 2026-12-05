@@ -1,0 +1,598 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use stomp_tone3000::auth::{self, authorize_url, parse_callback};
+use stomp_tone3000::loopback::LoopbackListener;
+use stomp_tone3000::store;
+use stomp_tone3000::types::{DownloadRecord, ToneDto, ToneListKind};
+use stomp_tone3000::{
+    Tone3000Client, Tone3000Error, API_BASE, AUTH_TIMEOUT, IR_MAX_BYTES, NAM_MAX_BYTES,
+};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::Mutex;
+
+use crate::credentials;
+use crate::error::IpcError;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tone3000Status {
+    pub configured: bool,
+    pub connected: bool,
+    pub account: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tone3000FlowEvent {
+    pub status: String,
+    pub tone_id: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tone3000DownloadResult {
+    pub path: String,
+    pub name: String,
+    pub size: usize,
+    pub kind: String,
+    pub record: DownloadRecord,
+}
+
+struct Session {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_at: Option<Instant>,
+    account: Option<String>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            access_token: None,
+            refresh_token: None,
+            expires_at: None,
+            account: None,
+        }
+    }
+}
+
+pub struct Tone3000Service {
+    client: Option<Tone3000Client>,
+    client_id: Option<String>,
+    session: Mutex<Session>,
+    refresh_lock: Mutex<()>,
+    flow: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    callback_received: AtomicBool,
+}
+
+impl Tone3000Service {
+    pub fn new() -> Self {
+        let client_id = std::env::var("STOMPSTATION_TONE3000_CLIENT_ID")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                option_env!("STOMPSTATION_TONE3000_CLIENT_ID")
+                    .map(str::to_string)
+                    .filter(|value| !value.trim().is_empty())
+            });
+        let refresh_token = credentials::load_tone3000();
+        Self {
+            client: Tone3000Client::new().ok(),
+            client_id,
+            session: Mutex::new(Session {
+                refresh_token,
+                ..Session::default()
+            }),
+            refresh_lock: Mutex::new(()),
+            flow: Mutex::new(None),
+            callback_received: AtomicBool::new(false),
+        }
+    }
+
+    fn client(&self) -> Result<&Tone3000Client, IpcError> {
+        self.client
+            .as_ref()
+            .ok_or_else(|| IpcError::internal("TONE3000 client could not be created"))
+    }
+
+    fn client_id(&self) -> Result<String, IpcError> {
+        self.client_id.clone().ok_or_else(|| {
+            IpcError::internal("TONE3000 is not configured: set STOMPSTATION_TONE3000_CLIENT_ID")
+        })
+    }
+
+    pub async fn status(&self) -> Tone3000Status {
+        let (connected, account) = {
+            let session = self.session.lock().await;
+            (
+                session.access_token.is_some() || session.refresh_token.is_some(),
+                session.account.clone(),
+            )
+        };
+        let account = if connected && account.is_none() {
+            self.restore_account().await
+        } else {
+            account
+        };
+        Tone3000Status {
+            configured: self.client_id.is_some() && self.client.is_some(),
+            connected,
+            account,
+            message: if self.client_id.is_none() {
+                Some(
+                    "Set STOMPSTATION_TONE3000_CLIENT_ID to enable the live TONE3000 client."
+                        .to_string(),
+                )
+            } else if connected {
+                None
+            } else {
+                Some("Connect a TONE3000 account to load the live catalog.".to_string())
+            },
+        }
+    }
+
+    /// Fetches the profile name for a session restored from the stored refresh
+    /// token, so the session card can show the account before any other request.
+    async fn restore_account(&self) -> Option<String> {
+        let fetch = async {
+            let token = self.access_token().await.ok()?;
+            self.fetch_account(&token).await
+        };
+        let account = match tokio::time::timeout(Duration::from_secs(5), fetch).await {
+            Ok(account) => account,
+            Err(_) => None,
+        };
+        if let Some(account) = &account {
+            self.session.lock().await.account = Some(account.clone());
+        }
+        account
+    }
+
+    pub async fn begin_select(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        gear: Option<String>,
+        format: Option<String>,
+        prompt: Option<String>,
+    ) -> Result<(), IpcError> {
+        let client_id = self.client_id()?;
+        let client = self.client()?;
+        let loopback = LoopbackListener::bind().await.map_err(ipc_error)?;
+        let redirect_uri = loopback.redirect_uri();
+        let pkce = auth::generate_pkce();
+        let state = auth::random_state();
+
+        if let Some(previous) = self.flow.lock().await.take() {
+            previous.abort();
+        }
+        self.callback_received.store(false, Ordering::SeqCst);
+
+        let url = authorize_url(
+            &client_id,
+            &redirect_uri,
+            &state,
+            &pkce.challenge,
+            gear.as_deref(),
+            format.as_deref(),
+            prompt.as_deref(),
+        );
+        app.opener().open_url(url, None::<&str>).map_err(|error| {
+            IpcError::internal(format!("could not open the TONE3000 sign-in page: {error}"))
+        })?;
+
+        let service = Arc::clone(self);
+        let app_handle = app.clone();
+        let http = client.http().clone();
+        let task = tokio::spawn(async move {
+            let result = run_select_flow(
+                service.clone(),
+                app_handle.clone(),
+                http,
+                loopback,
+                client_id,
+                state,
+                pkce.verifier,
+                redirect_uri,
+            )
+            .await;
+            if let Err(error) = result {
+                let _ = app_handle.emit(
+                    "tone3000://flow",
+                    Tone3000FlowEvent {
+                        status: "error".to_string(),
+                        tone_id: None,
+                        message: Some(error.to_string()),
+                    },
+                );
+            }
+            *service.flow.lock().await = None;
+        });
+        *self.flow.lock().await = Some(task);
+        Ok(())
+    }
+
+    pub async fn cancel_flow(self: &Arc<Self>, app: &AppHandle) -> Result<(), IpcError> {
+        if !self.cancel_pending_flow().await {
+            return Ok(());
+        }
+        let _ = app.emit(
+            "tone3000://flow",
+            Tone3000FlowEvent {
+                status: "cancelled".to_string(),
+                tone_id: None,
+                message: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Aborts a waiting flow unless the browser already delivered its callback,
+    /// in which case the token exchange is allowed to finish.
+    async fn cancel_pending_flow(&self) -> bool {
+        if self.callback_received.load(Ordering::SeqCst) {
+            return false;
+        }
+        if let Some(task) = self.flow.lock().await.take() {
+            task.abort();
+        }
+        true
+    }
+
+    pub async fn list(
+        &self,
+        kind: String,
+        gear: Option<String>,
+        page: u32,
+        page_size: u32,
+    ) -> Result<Vec<ToneDto>, IpcError> {
+        let kind = ToneListKind::parse(&kind)
+            .ok_or_else(|| IpcError::internal("unknown TONE3000 list"))?;
+        let client = self.client()?;
+        let gear = gear.filter(|value| !value.trim().is_empty());
+
+        let token = self.access_token().await?;
+        match client
+            .list_tones(&token, kind, gear.as_deref(), page, page_size)
+            .await
+        {
+            Ok(tones) => Ok(tones),
+            Err(Tone3000Error::Unauthorized) => {
+                self.force_refresh().await?;
+                let token = self.access_token().await?;
+                client
+                    .list_tones(&token, kind, gear.as_deref(), page, page_size)
+                    .await
+                    .map_err(ipc_error)
+            }
+            Err(error) => Err(ipc_error(error)),
+        }
+    }
+
+    pub async fn get_tone(&self, tone_id: String) -> Result<ToneDto, IpcError> {
+        let client = self.client()?;
+        let token = self.access_token().await?;
+        match client.get_tone(&token, &tone_id).await {
+            Ok(tone) => Ok(tone),
+            Err(Tone3000Error::Unauthorized) => {
+                self.force_refresh().await?;
+                let token = self.access_token().await?;
+                client.get_tone(&token, &tone_id).await.map_err(ipc_error)
+            }
+            Err(error) => Err(ipc_error(error)),
+        }
+    }
+
+    pub async fn download_model(
+        &self,
+        app: &AppHandle,
+        tone_id: String,
+        tone_title: String,
+        creator_handle: String,
+        license: String,
+        model_id: String,
+        target: Option<String>,
+        slot: Option<usize>,
+    ) -> Result<Tone3000DownloadResult, IpcError> {
+        let client = self.client()?;
+        let mut token = self.access_token().await?;
+
+        let model = match client.find_model(&token, &tone_id, &model_id).await {
+            Ok(model) => model,
+            Err(Tone3000Error::Unauthorized) => {
+                self.force_refresh().await?;
+                token = self.access_token().await?;
+                client
+                    .find_model(&token, &tone_id, &model_id)
+                    .await
+                    .map_err(ipc_error)?
+            }
+            Err(error) => return Err(ipc_error(error)),
+        };
+
+        let max_bytes = if model.format == "ir" {
+            IR_MAX_BYTES
+        } else {
+            NAM_MAX_BYTES
+        };
+        let bytes = match client.download_model(&token, &model, max_bytes).await {
+            Ok(bytes) => bytes,
+            Err(Tone3000Error::Unauthorized) => {
+                self.force_refresh().await?;
+                token = self.access_token().await?;
+                client
+                    .download_model(&token, &model, max_bytes)
+                    .await
+                    .map_err(ipc_error)?
+            }
+            Err(error) => return Err(ipc_error(error)),
+        };
+        stomp_tone3000::validate_download(&model.format, &bytes).map_err(ipc_error)?;
+
+        let root = app_data_root(app)?;
+        store::ensure_root(&root).map_err(ipc_error)?;
+        let record = DownloadRecord {
+            id: store::record_id(&tone_id, &model_id),
+            tone_id: tone_id.clone(),
+            model_id: model_id.clone(),
+            tone_title,
+            model_name: model.name.clone(),
+            creator_handle,
+            format: model.format.clone(),
+            target,
+            slot,
+            downloaded_at: store::display_time(),
+            path: String::new(),
+            bytes: bytes.len(),
+            license,
+        };
+        let path = store::save_model(&root, &record, &bytes).map_err(ipc_error)?;
+        let record = DownloadRecord {
+            path: path.to_string_lossy().to_string(),
+            ..record
+        };
+        Ok(Tone3000DownloadResult {
+            path: record.path.clone(),
+            name: record.model_name.clone(),
+            size: bytes.len(),
+            kind: record.format.clone(),
+            record,
+        })
+    }
+
+    pub async fn list_downloads(&self, app: &AppHandle) -> Result<Vec<DownloadRecord>, IpcError> {
+        let root = app_data_root(app)?;
+        store::list_downloads(&root).map_err(ipc_error)
+    }
+
+    pub async fn delete_download(&self, app: &AppHandle, id: String) -> Result<bool, IpcError> {
+        let root = app_data_root(app)?;
+        store::delete_download(&root, &id).map_err(ipc_error)
+    }
+
+    pub async fn clear_downloads(&self, app: &AppHandle) -> Result<usize, IpcError> {
+        let root = app_data_root(app)?;
+        store::clear_downloads(&root).map_err(ipc_error)
+    }
+
+    pub async fn sign_out(&self) -> Result<(), IpcError> {
+        {
+            let mut session = self.session.lock().await;
+            *session = Session::default();
+        }
+        credentials::forget_tone3000().map_err(IpcError::internal)?;
+        Ok(())
+    }
+
+    async fn access_token(&self) -> Result<String, IpcError> {
+        let client_id = self.client_id()?;
+        let client = self.client()?;
+        // Single-flight refresh: at most one token exchange runs at a time.
+        let _refresh_guard = self.refresh_lock.lock().await;
+        let session = self.session.lock().await;
+        let now = Instant::now();
+        if let (Some(access), Some(expires_at)) = (&session.access_token, session.expires_at) {
+            if expires_at > now + Duration::from_secs(30) {
+                return Ok(access.clone());
+            }
+        }
+        let refresh = session.refresh_token.clone().ok_or_else(|| IpcError {
+            code: "tone3000_auth_required".to_string(),
+            message: "TONE3000 sign-in is required".to_string(),
+            retryable: false,
+        })?;
+        drop(session);
+
+        let token = auth::refresh_token(client.http(), API_BASE, &client_id, &refresh)
+            .await
+            .map_err(ipc_error)?;
+        let mut session = self.session.lock().await;
+        session.access_token = Some(token.access_token.clone());
+        session.expires_at =
+            Some(Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(60).max(30)));
+        if let Some(refresh) = token.refresh_token.clone() {
+            session.refresh_token = Some(refresh.clone());
+            if let Err(error) = credentials::save_tone3000(&refresh) {
+                eprintln!("TONE3000 token save failed: {error}");
+            }
+        }
+        Ok(token.access_token)
+    }
+
+    async fn force_refresh(&self) -> Result<(), IpcError> {
+        {
+            let mut session = self.session.lock().await;
+            session.access_token = None;
+            session.expires_at = None;
+        }
+        self.access_token().await.map(|_| ())
+    }
+
+    async fn fetch_account(&self, token: &str) -> Option<String> {
+        let client = self.client().ok()?;
+        let profile = client.get_user(token).await.ok()?;
+        profile.username.or(profile.display_name)
+    }
+}
+
+async fn run_select_flow(
+    service: Arc<Tone3000Service>,
+    app: AppHandle,
+    http: reqwest::Client,
+    loopback: LoopbackListener,
+    client_id: String,
+    expected_state: String,
+    verifier: String,
+    redirect_uri: String,
+) -> Result<(), Tone3000Error> {
+    let query = loopback.wait_for_callback(AUTH_TIMEOUT).await?;
+    service.callback_received.store(true, Ordering::SeqCst);
+    let params = parse_callback(&query);
+    if let Some(error) = params.error {
+        let message = params.error_description.unwrap_or(error);
+        return Err(Tone3000Error::Api(message));
+    }
+    if params.state.as_deref() != Some(expected_state.as_str()) {
+        return Err(Tone3000Error::StateMismatch);
+    }
+    if params.canceled && params.code.is_none() {
+        let _ = app.emit(
+            "tone3000://flow",
+            Tone3000FlowEvent {
+                status: "cancelled".to_string(),
+                tone_id: None,
+                message: None,
+            },
+        );
+        return Ok(());
+    }
+    let Some(code) = params.code else {
+        let _ = app.emit(
+            "tone3000://flow",
+            Tone3000FlowEvent {
+                status: "cancelled".to_string(),
+                tone_id: None,
+                message: None,
+            },
+        );
+        return Ok(());
+    };
+
+    let token =
+        auth::exchange_code(&http, API_BASE, &client_id, &code, &verifier, &redirect_uri).await?;
+    {
+        let mut session = service.session.lock().await;
+        session.access_token = Some(token.access_token.clone());
+        session.expires_at =
+            Some(Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(60).max(30)));
+        if let Some(refresh) = token.refresh_token.clone() {
+            session.refresh_token = Some(refresh.clone());
+            if let Err(error) = credentials::save_tone3000(&refresh) {
+                eprintln!("TONE3000 token save failed: {error}");
+            }
+        }
+    }
+    let account = service.fetch_account(&token.access_token).await;
+    service.session.lock().await.account = account;
+    let _ = app.emit(
+        "tone3000://flow",
+        Tone3000FlowEvent {
+            status: "complete".to_string(),
+            tone_id: params.tone_id,
+            message: None,
+        },
+    );
+    Ok(())
+}
+
+fn app_data_root(app: &AppHandle) -> Result<std::path::PathBuf, IpcError> {
+    app.path()
+        .app_data_dir()
+        .map(|directory| directory.join("tone3000"))
+        .map_err(|error| {
+            IpcError::internal(format!("could not resolve the app data folder: {error}"))
+        })
+}
+
+fn ipc_error(error: Tone3000Error) -> IpcError {
+    IpcError {
+        code: error.code().to_string(),
+        message: error.to_string(),
+        retryable: error.retryable(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn mock_user_server() -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 4096];
+            let count = socket.read(&mut buffer).await.unwrap();
+            let request = String::from_utf8_lossy(&buffer[..count]).to_string();
+            let body = br#"{"username":"nightowl"}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.write_all(body).await.unwrap();
+            socket.shutdown().await.unwrap();
+            request
+        });
+        (base, server)
+    }
+
+    fn restored_service(base: &str) -> Tone3000Service {
+        Tone3000Service {
+            client: Some(Tone3000Client::with_bases(base, base).unwrap()),
+            client_id: Some("client-id".to_string()),
+            session: Mutex::new(Session {
+                access_token: Some("access-token".to_string()),
+                refresh_token: Some("refresh-token".to_string()),
+                expires_at: Some(Instant::now() + Duration::from_secs(3600)),
+                account: None,
+            }),
+            refresh_lock: Mutex::new(()),
+            flow: Mutex::new(None),
+            callback_received: AtomicBool::new(false),
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn keeps_a_flow_that_already_received_the_browser_callback() {
+        let service = restored_service("http://127.0.0.1:1");
+        assert!(service.cancel_pending_flow().await);
+
+        service.callback_received.store(true, Ordering::SeqCst);
+        assert!(!service.cancel_pending_flow().await);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn restores_the_account_name_for_a_stored_session() {
+        let (base, server) = mock_user_server().await;
+        let service = restored_service(&base);
+
+        let status = service.status().await;
+
+        assert!(status.connected);
+        assert_eq!(status.account.as_deref(), Some("nightowl"));
+        let request = server.await.unwrap();
+        assert!(request.starts_with("GET /user "));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer access-token"));
+    }
+}

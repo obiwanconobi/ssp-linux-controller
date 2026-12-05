@@ -3,6 +3,7 @@ mod commands;
 mod credentials;
 mod error;
 mod state;
+mod tone3000;
 
 use state::AppState;
 
@@ -83,6 +84,18 @@ pub fn run() {
             commands::tuner_close,
             commands::copy_diagnostics,
             commands::open_project_page,
+            commands::open_tone3000_page,
+            commands::open_tone3000_downloads_folder,
+            commands::tone3000_status,
+            commands::tone3000_begin_select,
+            commands::tone3000_cancel_flow,
+            commands::tone3000_list,
+            commands::tone3000_get_tone,
+            commands::tone3000_download_model,
+            commands::tone3000_list_downloads,
+            commands::tone3000_delete_download,
+            commands::tone3000_clear_downloads,
+            commands::tone3000_sign_out,
             commands::scan_captures,
             commands::list_block_presets,
             commands::save_block_preset,

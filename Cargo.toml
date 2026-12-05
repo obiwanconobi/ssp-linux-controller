@@ -7,13 +7,14 @@ members = [
     "crates/stomp-upload",
     "crates/stomp-eq",
     "crates/stomp-preset-bundle",
+    "crates/stomp-tone3000",
     "crates/stomp-sim",
     "crates/stomp-cli",
     "apps/desktop/src-tauri",
 ]
 
 [workspace.package]
-version = "0.7.3"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"

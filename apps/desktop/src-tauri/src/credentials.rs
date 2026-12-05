@@ -7,6 +7,7 @@
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const SERVICE: &str = "StompStation";
+const TONE3000_ACCOUNT: &str = "tone3000";
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn load(address: &str) -> Option<String> {
@@ -40,9 +41,56 @@ pub fn forget(address: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn load_tone3000() -> Option<String> {
+    let entry = keyring::Entry::new(SERVICE, TONE3000_ACCOUNT).ok()?;
+    match entry.get_password() {
+        Ok(token) => Some(token),
+        Err(keyring::Error::NoEntry) => None,
+        Err(error) => {
+            eprintln!("keyring TONE3000 token lookup failed: {error}");
+            None
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn save_tone3000(token: &str) -> Result<(), String> {
+    let entry = keyring::Entry::new(SERVICE, TONE3000_ACCOUNT)
+        .map_err(|error| format!("keyring unavailable: {error}"))?;
+    entry
+        .set_password(token)
+        .map_err(|error| format!("could not save the TONE3000 session: {error}"))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn forget_tone3000() -> Result<(), String> {
+    let entry = keyring::Entry::new(SERVICE, TONE3000_ACCOUNT)
+        .map_err(|error| format!("keyring unavailable: {error}"))?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(format!("could not remove the TONE3000 session: {error}")),
+    }
+}
+
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn load(_address: &str) -> Option<String> {
     None
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn load_tone3000() -> Option<String> {
+    None
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn save_tone3000(_token: &str) -> Result<(), String> {
+    Err("secure TONE3000 token storage is not available on this platform yet".into())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn forget_tone3000() -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]

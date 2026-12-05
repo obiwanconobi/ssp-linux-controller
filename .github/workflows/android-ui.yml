@@ -102,6 +102,8 @@ jobs:
 
       - name: Build debug APK and simulator
         shell: bash
+        env:
+          STOMPSTATION_TONE3000_CLIENT_ID: ${{ secrets.TONE3000_CLIENT_ID }}
         run: |
           ./scripts/build-android.sh x86_64 debug
           cargo build -p stomp-sim

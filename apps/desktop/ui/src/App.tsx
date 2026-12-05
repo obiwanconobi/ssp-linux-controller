@@ -27,6 +27,9 @@ const EqView = lazy(() =>
 const LibraryView = lazy(() =>
   import('./features/library/LibraryView').then((module) => ({ default: module.LibraryView })),
 );
+const Tone3000View = lazy(() =>
+  import('./features/tone3000/Tone3000View').then((module) => ({ default: module.Tone3000View })),
+);
 const SettingsView = lazy(() =>
   import('./features/settings/SettingsView').then((module) => ({ default: module.SettingsView })),
 );
@@ -41,6 +44,7 @@ const VIEW_KEYS: Record<string, ViewId> = {
   '4': 'library',
   '5': 'settings',
   '6': 'stage',
+  '7': 'tone3000',
 };
 
 const isTyping = (target: EventTarget | null) => {
@@ -384,6 +388,7 @@ export const App = () => {
           {view === 'amp' && <AmpRoomView />}
           {view === 'eq' && <EqView />}
           {view === 'library' && <LibraryView />}
+          {view === 'tone3000' && <Tone3000View />}
           {view === 'settings' && <SettingsView />}
           {view === 'stage' && <StageView />}
         </Suspense>

@@ -330,6 +330,21 @@ try {
     'EQ graph drag did not update the band card',
   );
 
+  await page.locator('.nav-tab', { hasText: 'TONE3000' }).click();
+  await page.waitForSelector('.tone3000-card');
+  assert((await page.locator('.tone3000-card').count()) === 6, 'TONE3000 did not show six popular tones');
+  assert(
+    (await page.locator('.tone3000-toolbar').innerText()).includes('Popular Tones'),
+    'TONE3000 native list is not labelled Popular Tones',
+  );
+  await page.locator('.tone3000-card', { hasText: 'Amber Ford' }).getByRole('button', { name: /Download/ }).click();
+  await page.waitForSelector('.tone3000-slot-dialog');
+  assert(
+    (await page.locator('.tone3000-slot-dialog').innerText()).includes('Amp models'),
+    'TONE3000 download did not ask for a NAM slot',
+  );
+  await page.keyboard.press('Escape');
+
   await page.locator('.nav-tab', { hasText: 'Library' }).click();
   await page.waitForSelector('.library-scope');
   assert(

@@ -40,6 +40,7 @@ const views = [
   { id: 'amp', label: 'Amp room', selector: '.amp-lane' },
   { id: 'eq', label: 'Global EQ', selector: '.eq-band-card' },
   { id: 'library', label: 'Library', selector: '.library-scope' },
+  { id: 'tone3000', label: 'TONE3000', selector: '.tone3000-card' },
   { id: 'settings', label: 'Settings', selector: '.settings-nav__item' },
   { id: 'stage', label: 'Stage mode', selector: '.stage-tile' },
 ];

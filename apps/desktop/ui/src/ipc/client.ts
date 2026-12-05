@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { Tone3000Download, Tone3000Tone } from '../data/tone3000';
 import type { BlockPreset } from '../types';
 
 export interface RustControlValue {
@@ -76,6 +77,27 @@ export interface RustEq {
   on_path: string;
   enabled: boolean;
   bands: RustEqBand[];
+}
+
+export interface Tone3000Status {
+  configured: boolean;
+  connected: boolean;
+  account: string | null;
+  message: string | null;
+}
+
+export interface Tone3000FlowEvent {
+  status: 'waiting' | 'complete' | 'cancelled' | 'error';
+  toneId: string | null;
+  message: string | null;
+}
+
+export interface Tone3000DownloadResult {
+  path: string;
+  name: string;
+  size: number;
+  kind: string;
+  record: Tone3000Download;
 }
 
 export interface RustLibrarySlot {
@@ -486,6 +508,58 @@ export const tauriClient = {
   tunerClose: () => invoke('tuner_close'),
   copyDiagnostics: () => invoke<string>('copy_diagnostics'),
   openProjectPage: (url: string) => invoke<void>('open_project_page', { url }),
+  openTone3000Page: (url: string) => invoke<void>('open_tone3000_page', { url }),
+  openTone3000DownloadsFolder: () =>
+    invoke<void>('open_tone3000_downloads_folder'),
+  tone3000Status: () => invoke<Tone3000Status>('tone3000_status'),
+  tone3000BeginSelect: (
+    gear?: string | null,
+    format?: string | null,
+    prompt?: 'select_tone' | null,
+  ) =>
+    invoke<void>('tone3000_begin_select', {
+      gear: gear ?? null,
+      format: format ?? null,
+      prompt: prompt ?? null,
+    }),
+  tone3000CancelFlow: () => invoke<void>('tone3000_cancel_flow'),
+  tone3000List: (
+    kind: string,
+    gear?: string | null,
+    page = 1,
+    pageSize = 24,
+  ) =>
+    invoke<Tone3000Tone[]>('tone3000_list', {
+      kind,
+      gear: gear ?? null,
+      page,
+      pageSize,
+    }),
+  tone3000GetTone: (toneId: string) =>
+    invoke<Tone3000Tone>('tone3000_get_tone', { toneId }),
+  tone3000DownloadModel: (args: {
+    toneId: string;
+    toneTitle: string;
+    creatorHandle: string;
+    license: string;
+    modelId: string;
+    target?: string | null;
+    slot?: number | null;
+  }) =>
+    invoke<Tone3000DownloadResult>('tone3000_download_model', {
+      toneId: args.toneId,
+      toneTitle: args.toneTitle,
+      creatorHandle: args.creatorHandle,
+      license: args.license,
+      modelId: args.modelId,
+      target: args.target ?? null,
+      slot: args.slot ?? null,
+    }),
+  tone3000ListDownloads: () => invoke<Tone3000Download[]>('tone3000_list_downloads'),
+  tone3000DeleteDownload: (id: string) =>
+    invoke<boolean>('tone3000_delete_download', { id }),
+  tone3000ClearDownloads: () => invoke<number>('tone3000_clear_downloads'),
+  tone3000SignOut: () => invoke<void>('tone3000_sign_out'),
   listBlockPresets: (blockKey: string) =>
     invoke<RustBlockPreset[]>('list_block_presets', { blockKey }),
   saveBlockPreset: (preset: RustBlockPreset) =>
