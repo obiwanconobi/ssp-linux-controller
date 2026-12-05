@@ -87,6 +87,14 @@ if [[ ! -d "$DESKTOP/src-tauri/gen/android" ]]; then
   (cd "$DESKTOP" && cargo tauri android init --ci)
 fi
 
+# The BLE Kotlin module requires API 26. `cargo tauri android init` regenerates
+# the project with the Tauri default (24), so patch a fresh project before
+# Gradle merges the library manifest.
+GRADLE="$DESKTOP/src-tauri/gen/android/app/build.gradle.kts"
+if [[ -f "$GRADLE" ]] && grep -q "minSdk = 24" "$GRADLE"; then
+  sed -i 's/minSdk = 24/minSdk = 26/' "$GRADLE"
+fi
+
 echo "== building $TARGET $MODE ${FORMAT^^} =="
 BUILD_ARGS=(--target "$TARGET")
 if [[ "$FORMAT" == "apk" ]]; then
