@@ -3,7 +3,10 @@
 #[cfg(feature = "ble")]
 pub mod ble;
 #[cfg(feature = "ble")]
-pub use ble::{BleTransport, NUS_NOTIFY, NUS_SERVICE, NUS_WRITE};
+pub use ble::{
+    bluetooth_status, scan_bluetooth, BleDeviceInfo, BleTransport, BluetoothState, BluetoothStatus,
+    NUS_NOTIFY, NUS_SERVICE, NUS_WRITE,
+};
 pub mod discovery;
 pub mod scripted;
 #[cfg(feature = "serial")]

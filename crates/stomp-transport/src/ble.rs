@@ -1,12 +1,11 @@
 //! Bluetooth LE transport over the pedal's Nordic UART Service.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
-use std::time::Duration;
-#[cfg(target_os = "android")]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use stomp_protocol::ProtocolError;
 use uuid::{uuid, Uuid};
 
@@ -19,6 +18,174 @@ pub const NUS_NOTIFY: Uuid = uuid!("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
 /// ATT writes carry a 3-byte header; the BLE minimum payload is 20 bytes.
 pub fn write_chunk_size(mtu: u16) -> usize {
     usize::from(mtu.saturating_sub(3)).max(20)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BluetoothState {
+    Ready,
+    Off,
+    PermissionDenied,
+    Starting,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BluetoothStatus {
+    pub available: bool,
+    pub state: BluetoothState,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BleDeviceInfo {
+    pub address: String,
+    pub name: String,
+    pub rssi: Option<i16>,
+}
+
+fn status_permission_denied() -> BluetoothStatus {
+    BluetoothStatus {
+        available: true,
+        state: BluetoothState::PermissionDenied,
+        message: Some(
+            "Bluetooth permission is required to scan for your pedal. Grant it and try again."
+                .into(),
+        ),
+    }
+}
+
+fn status_for_adapter(state: blec::models::AdapterState) -> BluetoothStatus {
+    match state {
+        blec::models::AdapterState::Off => BluetoothStatus {
+            available: true,
+            state: BluetoothState::Off,
+            message: Some("Bluetooth is off. Turn it on, then retry the scan.".into()),
+        },
+        blec::models::AdapterState::On | blec::models::AdapterState::Unknown => BluetoothStatus {
+            available: true,
+            state: BluetoothState::Ready,
+            message: None,
+        },
+    }
+}
+
+fn status_for_error(error: ProtocolError) -> BluetoothStatus {
+    match &error {
+        ProtocolError::Unsupported(_) => BluetoothStatus {
+            available: false,
+            state: BluetoothState::Unavailable,
+            message: Some(error.to_string()),
+        },
+        ProtocolError::Io(message) if message.contains("still starting") => BluetoothStatus {
+            available: true,
+            state: BluetoothState::Starting,
+            message: Some(message.clone()),
+        },
+        _ => BluetoothStatus {
+            available: false,
+            state: BluetoothState::Unavailable,
+            message: Some(error.to_string()),
+        },
+    }
+}
+
+/// Reports whether Bluetooth should appear in the UI and whether it can scan now.
+///
+/// `ask` requests Android runtime permissions when they are missing. Off
+/// Android it is ignored.
+pub fn bluetooth_status(ask: bool) -> BluetoothStatus {
+    let handler = match ensure_handler(Duration::from_secs(5)) {
+        Ok(handler) => handler,
+        Err(error) => return status_for_error(error),
+    };
+    let permitted = runtime()
+        .block_on(blec::check_permissions(ask))
+        .unwrap_or(false);
+    if !permitted {
+        return status_permission_denied();
+    }
+    let adapter = runtime().block_on(handler.get_adapter_state());
+    status_for_adapter(adapter)
+}
+
+/// Scans for pedals advertising the Nordic UART Service, with a name-based
+/// fallback for firmware whose advertisement omits the service UUID.
+pub fn scan_bluetooth(timeout: Duration) -> Result<Vec<BleDeviceInfo>> {
+    let handler = ensure_handler(Duration::from_secs(5))?;
+    let found = scan_once(
+        handler,
+        timeout,
+        blec::models::ScanFilter::AnyService(vec![NUS_SERVICE]),
+    )?;
+    if !found.is_empty() {
+        return Ok(sort_devices(found));
+    }
+
+    let fallback = scan_once(handler, timeout, blec::models::ScanFilter::None)?;
+    let filtered = fallback
+        .into_iter()
+        .filter(|device| {
+            device.services.contains(&NUS_SERVICE)
+                || device.name.to_ascii_lowercase().contains("stomp")
+        })
+        .collect();
+    Ok(sort_devices(filtered))
+}
+
+fn scan_once(
+    handler: &'static blec::Handler,
+    timeout: Duration,
+    filter: blec::models::ScanFilter,
+) -> Result<Vec<blec::models::BleDevice>> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let duration_ms = timeout.as_millis() as u64;
+    let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        runtime().block_on(handler.discover(Some(tx), duration_ms, filter, false))
+    }))
+    .map_err(|_| ProtocolError::Io("Bluetooth scan failed".into()))?;
+    started.map_err(map_blec_error)?;
+
+    let deadline = Instant::now() + timeout + Duration::from_millis(600);
+    let mut found = BTreeMap::new();
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let remaining = deadline - now;
+        match runtime().block_on(tokio::time::timeout(remaining, rx.recv())) {
+            Ok(Some(devices)) => {
+                for device in devices {
+                    found.insert(device.address.clone(), device);
+                }
+            }
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let _ = runtime().block_on(handler.stop_scan());
+    Ok(found.into_values().collect())
+}
+
+fn sort_devices(mut devices: Vec<blec::models::BleDevice>) -> Vec<BleDeviceInfo> {
+    devices.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+            .then_with(|| a.address.cmp(&b.address))
+    });
+    devices
+        .into_iter()
+        .map(|device| BleDeviceInfo {
+            address: device.address,
+            name: if device.name.trim().is_empty() {
+                "BLE device".to_string()
+            } else {
+                device.name
+            },
+            rssi: device.rssi,
+        })
+        .collect()
 }
 
 /// Events delivered by the platform BLE callback.
@@ -61,6 +228,7 @@ impl BleTransport {
         }
     }
 
+    #[cfg(test)]
     fn with_link(link: Box<dyn BleLink>, address: String, name: Option<String>) -> Self {
         Self {
             address,
@@ -389,5 +557,42 @@ mod tests {
     fn description_prefers_the_device_name() {
         let (transport, _state) = transport_with(247);
         assert_eq!(transport.description(), "BLE · Pedal");
+    }
+
+    #[test]
+    fn no_adapter_maps_to_unavailable() {
+        let status = status_for_error(ProtocolError::Unsupported("no Bluetooth adapter".into()));
+        assert!(!status.available);
+        assert_eq!(status.state, BluetoothState::Unavailable);
+    }
+
+    #[test]
+    fn denied_permission_keeps_bluetooth_visible() {
+        let status = status_permission_denied();
+        assert!(status.available);
+        assert_eq!(status.state, BluetoothState::PermissionDenied);
+    }
+
+    #[test]
+    fn powered_off_adapter_keeps_bluetooth_visible() {
+        let status = status_for_adapter(blec::models::AdapterState::Off);
+        assert!(status.available);
+        assert_eq!(status.state, BluetoothState::Off);
+    }
+
+    #[test]
+    fn ready_adapter_is_ready() {
+        let status = status_for_adapter(blec::models::AdapterState::On);
+        assert!(status.available);
+        assert_eq!(status.state, BluetoothState::Ready);
+    }
+
+    #[test]
+    fn starting_handler_is_visible_and_retryable() {
+        let status = status_for_error(ProtocolError::Io(
+            "Bluetooth is still starting; retry in a moment".into(),
+        ));
+        assert!(status.available);
+        assert_eq!(status.state, BluetoothState::Starting);
     }
 }
