@@ -129,7 +129,7 @@ prioritized plan for the remaining work is in [`REMAINING_WORK.md`](REMAINING_WO
   sudo apt update
   sudo apt install -y \
     libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-    libgtk-3-dev libudev-dev libssl-dev libxdo-dev pkg-config
+    libgtk-3-dev libudev-dev libdbus-1-dev libssl-dev libxdo-dev pkg-config
   ```
 
   `libudev-dev` is required by the Rust `serialport` crate used for USB pedal

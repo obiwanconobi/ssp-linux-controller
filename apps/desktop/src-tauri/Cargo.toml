@@ -46,3 +46,4 @@ stomp-device = { path = "../../../crates/stomp-device", default-features = false
 jni = "0.22"
 ndk-context = "0.1"
 rustls-platform-verifier = "0.7"
+tauri-plugin-blec = "0.20"

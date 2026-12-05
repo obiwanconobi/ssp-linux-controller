@@ -38,13 +38,16 @@ pub fn run() {
         .demo_allowed
         .store(demo, std::sync::atomic::Ordering::SeqCst);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
                 .build(),
-        )
+        );
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_blec::init());
+    builder
         .manage(state)
         .setup(|app| {
             #[cfg(target_os = "android")]
@@ -63,6 +66,8 @@ pub fn run() {
             commands::get_bootstrap,
             commands::list_serial_ports,
             commands::discover_wifi,
+            commands::get_bluetooth_status,
+            commands::scan_bluetooth,
             commands::connect,
             commands::auto_connect,
             commands::set_password,

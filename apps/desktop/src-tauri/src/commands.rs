@@ -223,6 +223,29 @@ pub async fn discover_wifi() -> IpcResult<Vec<stomp_transport::DiscoveredDevice>
 }
 
 #[tauri::command]
+pub async fn get_bluetooth_status(ask: Option<bool>) -> stomp_transport::BluetoothStatus {
+    tauri::async_runtime::spawn_blocking(move || {
+        stomp_transport::bluetooth_status(ask.unwrap_or(false))
+    })
+    .await
+    .unwrap_or_else(|error| stomp_transport::BluetoothStatus {
+        available: false,
+        state: stomp_transport::BluetoothState::Unavailable,
+        message: Some(format!("Bluetooth status worker failed: {error}")),
+    })
+}
+
+#[tauri::command]
+pub async fn scan_bluetooth() -> IpcResult<Vec<stomp_transport::BleDeviceInfo>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        stomp_transport::scan_bluetooth(std::time::Duration::from_secs(4))
+    })
+    .await
+    .map_err(|error| IpcError::internal(format!("Bluetooth scan worker failed: {error}")))?
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
 pub async fn disconnect(state: State<'_, AppState>) -> IpcResult<()> {
     state
         .actor
