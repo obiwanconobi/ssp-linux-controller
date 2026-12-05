@@ -974,15 +974,11 @@ export const Tone3000View = () => {
             <span className="chip">
               <LoaderCircle className="spin" size={11} /> Checking
             </span>
-          ) : isLive ? (
-            <span className="chip chip--good">
-              <span className="led" /> Live
-            </span>
-          ) : (
+          ) : !isLive ? (
             <span className="chip chip--warn">
               <CloudDownload size={11} /> {status?.configured ? 'Sign-in required' : 'Demo catalog'}
             </span>
-          )}
+          ) : null}
           {loading && (
             <span className="chip">
               <LoaderCircle className="spin" size={11} /> Loading
