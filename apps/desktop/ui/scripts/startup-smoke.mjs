@@ -101,6 +101,7 @@ try {
                   available: true,
                   state: 'off',
                   message: 'Bluetooth is off. Turn it on, then retry the scan.',
+                  settings_available: true,
                 };
               }
               if (mode === 'bluetooth-denied') {
@@ -194,8 +195,12 @@ try {
     const section = await page.locator('.connection-section', { hasText: 'Bluetooth LE' }).innerText();
     assert(section.includes('Bluetooth is off'), 'off adapter state is missing');
     assert(
-      (await page.locator('.connection-section .btn', { hasText: 'Turn on / retry' }).count()) === 1,
+      (await page.locator('.connection-section .btn', { hasText: 'Retry' }).count()) === 1,
       'off adapter retry action is missing',
+    );
+    assert(
+      (await page.locator('.connection-section .btn', { hasText: 'Bluetooth settings' }).count()) === 1,
+      'off adapter settings action is missing',
     );
     assert(errors.length === 0, `Bluetooth-off startup errors:\n${errors.join('\n')}`);
     await page.close();
@@ -244,6 +249,10 @@ try {
     await page.waitForSelector('.connection-sheet', { state: 'detached' });
     const calls = await page.evaluate(() => window.__startupCalls.map((entry) => entry.command));
     assert(calls.includes('auto_connect'), 'USB startup did not run automatic discovery');
+    assert(
+      !calls.includes('get_bluetooth_status'),
+      'Wi-Fi/USB startup probed Bluetooth before it was needed',
+    );
     assert(
       calls.filter((command) => command === 'select_block').length === 9,
       'auto-connected board did not load every block editor',
