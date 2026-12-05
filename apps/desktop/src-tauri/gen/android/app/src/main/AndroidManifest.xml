@@ -9,11 +9,20 @@
 
     <!-- The app works over Wi-Fi without Bluetooth hardware. The BLE plugin's
          library manifest marks LE as required; override it so devices without
-         a Bluetooth adapter can still install and use Wi-Fi. -->
+         a Bluetooth adapter can still install and use Wi-Fi. The legacy
+         BLUETOOTH permissions also imply android.hardware.bluetooth and the
+         scanner permissions imply android.hardware.location; keep both
+         optional for the same reason. -->
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="false"
         tools:replace="android:required" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location"
+        android:required="false" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
