@@ -45,6 +45,7 @@ describe('Tone3000View', () => {
     const { container, root } = await render();
 
     expect(container.textContent).toContain('Popular Tones');
+    expect(container.textContent).toContain('Disconnected');
     expect(container.textContent).toContain('Amber Ford — Lead');
     expect(container.textContent).toContain('Matchless Brave — Clean');
     expect(container.textContent).toContain('4×12 V30 — SM57');

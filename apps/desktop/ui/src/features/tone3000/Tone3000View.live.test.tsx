@@ -127,6 +127,38 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
+  it('shows a loading indicator and Connected session while the native list loads', async () => {
+    let resolveList!: (tones: Tone3000Tone[]) => void;
+    list.mockImplementationOnce(
+      () =>
+        new Promise<Tone3000Tone[]>((resolve) => {
+          resolveList = resolve;
+        }),
+    );
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    expect(container.textContent).toContain('Loading tones…');
+    expect(container.textContent).toContain('Connected');
+    expect(container.textContent).not.toContain('Disconnected');
+
+    await act(async () => {
+      resolveList([liveTone]);
+    });
+    await flush();
+
+    expect(container.textContent).toContain('Amber Live');
+    expect(container.textContent).not.toContain('Loading tones…');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
   it('shows the download count before the downloads tab is opened', async () => {
     listDownloads.mockResolvedValueOnce([
       {

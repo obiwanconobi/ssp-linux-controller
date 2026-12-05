@@ -442,7 +442,9 @@ export const Tone3000View = () => {
   const [live, setLive] = useState(false);
   const [flow, setFlow] = useState<'idle' | 'waiting' | 'error'>('idle');
   const [flowMessage, setFlowMessage] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [downloadsLoading, setDownloadsLoading] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
+  const loading = downloadsLoading || listLoading;
   const [detailLoading, setDetailLoading] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -643,7 +645,7 @@ export const Tone3000View = () => {
   useEffect(() => {
     if (!tauri || !live) return;
     let cancelled = false;
-    setLoading(true);
+    setDownloadsLoading(true);
     void tauriClient
       .tone3000ListDownloads()
       .then((list) => {
@@ -653,7 +655,7 @@ export const Tone3000View = () => {
         if (!cancelled) handleListError(error);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setDownloadsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -672,12 +674,12 @@ export const Tone3000View = () => {
       const cached = readTone3000Cache(cacheKey);
       if (cached) {
         setTones(cached);
-        setLoading(false);
+        setListLoading(false);
         return;
       }
     }
 
-    setLoading(true);
+    setListLoading(true);
     void tauriClient
       .tone3000List(kind)
       .then((list) => {
@@ -689,7 +691,7 @@ export const Tone3000View = () => {
         if (!cancelled) handleListError(error);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setListLoading(false);
       });
     return () => {
       cancelled = true;
@@ -1075,33 +1077,43 @@ export const Tone3000View = () => {
             </div>
 
             {tab === 'downloads' ? (
-              <div className="tone3000-downloads">
-                {downloads.length === 0 ? (
-                  <div className="tone3000-empty">
-                    <CloudDownload size={22} />
-                    <p>No TONE3000 downloads yet.</p>
-                    <span className="hint">Download a model from Popular Tones or Latest to see it here.</span>
-                  </div>
-                ) : (
-                  downloads.map((download) => (
-                    <div key={download.id} className="tone3000-download-row">
-                      <span className={`tone3000-download-row__icon tone3000-download-row__icon--${download.format}`}>
-                        {download.format === 'ir' ? 'IR' : 'NAM'}
-                      </span>
-                      <div className="tone3000-download-row__main">
-                        <strong>{download.modelName}</strong>
-                        <span>
-                          {download.creatorHandle} · {targetLabel(lists, download.target)}
-                          {download.slot != null ? ` · slot ${download.slot + 1}` : ''}
+              downloadsLoading && downloads.length === 0 ? (
+                <div className="tone3000-loading">
+                  <LoaderCircle className="spin" size={18} /> Loading downloads…
+                </div>
+              ) : (
+                <div className="tone3000-downloads">
+                  {downloads.length === 0 ? (
+                    <div className="tone3000-empty">
+                      <CloudDownload size={22} />
+                      <p>No TONE3000 downloads yet.</p>
+                      <span className="hint">Download a model from Popular Tones or Latest to see it here.</span>
+                    </div>
+                  ) : (
+                    downloads.map((download) => (
+                      <div key={download.id} className="tone3000-download-row">
+                        <span className={`tone3000-download-row__icon tone3000-download-row__icon--${download.format}`}>
+                          {download.format === 'ir' ? 'IR' : 'NAM'}
+                        </span>
+                        <div className="tone3000-download-row__main">
+                          <strong>{download.modelName}</strong>
+                          <span>
+                            {download.creatorHandle} · {targetLabel(lists, download.target)}
+                            {download.slot != null ? ` · slot ${download.slot + 1}` : ''}
+                          </span>
+                        </div>
+                        <span className="chip">{download.format === 'ir' ? 'WAV' : 'NAM'}</span>
+                        <span className="tone3000-download-row__date mono">
+                          {tone3000Date(download.downloadedAt)}
                         </span>
                       </div>
-                      <span className="chip">{download.format === 'ir' ? 'WAV' : 'NAM'}</span>
-                      <span className="tone3000-download-row__date mono">
-                        {tone3000Date(download.downloadedAt)}
-                      </span>
-                    </div>
-                  ))
-                )}
+                    ))
+                  )}
+                </div>
+              )
+            ) : listLoading && tones.length === 0 ? (
+              <div className="tone3000-loading">
+                <LoaderCircle className="spin" size={18} /> Loading tones…
               </div>
             ) : (
               <div className="tone3000-grid">
@@ -1133,14 +1145,14 @@ export const Tone3000View = () => {
                 <Tone3000Mark />
                 <h2>TONE3000 session</h2>
                 <span className={`chip ${isLive ? 'chip--good' : 'chip--warn'}`}>
-                  {isLive ? 'Live' : status?.configured ? 'Sign-in' : 'Demo'}
+                  {isLive ? 'Connected' : 'Disconnected'}
                 </span>
               </header>
               {isLive ? (
                 <div className="tone3000-session">
                   <div>
                     <strong>{status?.account ?? 'TONE3000 account'}</strong>
-                    <span>Live session · token stored locally</span>
+                    <span>Connected session · token stored locally</span>
                   </div>
                 </div>
               ) : (
