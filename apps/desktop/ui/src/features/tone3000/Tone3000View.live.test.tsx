@@ -227,6 +227,39 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
+  it('refreshes the session when Android resumes the app', async () => {
+    statusValue = { ...status, connected: false };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    const connect = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Continue to browser'),
+    );
+    await act(async () => {
+      connect?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+
+    // The browser finished sign-in while the WebView was paused, so the
+    // completion event was missed. The native resume bridge must re-sync.
+    statusValue = status;
+    await act(async () => {
+      window.dispatchEvent(new Event('stomp:app-resume'));
+    });
+    await flush();
+
+    expect(container.textContent).toContain('Live catalog');
+    expect(container.textContent).toContain('@live');
+    expect(container.textContent).not.toContain('Continue to browser');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
   it('clears the browser-open chip when it is clicked', async () => {
     const container = document.createElement('div');
     document.body.append(container);

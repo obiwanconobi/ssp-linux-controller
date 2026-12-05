@@ -206,6 +206,7 @@ export const App = () => {
     };
     const target = window as AndroidWindow;
     target.__stompOnResume = () => {
+      window.dispatchEvent(new Event('stomp:app-resume'));
       const state = useAppStore.getState();
       if (state.connection.mode !== 'device' || state.connection.connecting) {
         return false;
