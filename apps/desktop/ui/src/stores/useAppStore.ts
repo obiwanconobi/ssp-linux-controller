@@ -58,6 +58,7 @@ import {
 } from '../ipc/client';
 import type {
   ConnectionInfo,
+  MidiPcMapApplyResult,
   RustBlockEditor,
   RustImportReport,
   RustSnapshot,
@@ -93,6 +94,7 @@ import type {
   MasterField,
   MasterState,
   MeterState,
+  MidiScope,
   MidiState,
   Motion,
   PresetState,
@@ -132,6 +134,9 @@ interface AppStore {
   lists: LibraryList[];
   meters: MeterState;
   midi: MidiState;
+  midiControllersOpen: boolean;
+  midiPcOpen: boolean;
+  midiScope?: MidiScope;
   activity: ActivityEntry[];
   uploads: UploadTask[];
   recentUpload: { target: string; slot: number; name: string } | null;
@@ -209,6 +214,21 @@ interface AppStore {
   setTunerOpen: (open: boolean) => void;
   setActivityOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
+  setMidiChannel: (value: number) => void;
+  setControllerSource: (path: string, source: string) => void;
+  setControllerAddress: (path: string, value: number) => void;
+  setControllerLearn: (path: string, on: boolean) => void;
+  setControllerLink: (path: string, slot: number, target: string | null) => void;
+  setControllerRange: (path: string, slot: number, min: number, max: number) => void;
+  applyMidiPcMap: (
+    entries: number[],
+    expectedBase: number[] | null,
+    force?: boolean,
+  ) => Promise<MidiPcMapApplyResult | null>;
+  openMidiControllers: (scope?: MidiScope) => void;
+  openMidiPcMap: () => void;
+  setMidiControllersOpen: (open: boolean) => void;
+  setMidiPcOpen: (open: boolean) => void;
   connectDemo: () => void;
   connectAuto: (password?: string, rememberPassword?: boolean) => Promise<void>;
   connectReal: (
@@ -332,6 +352,9 @@ const demoBoot = () => ({
   })) as LibraryList[],
   meters: { input: [...INITIAL_METERS.input], output: [...INITIAL_METERS.output] } as MeterState,
   midi: cloneMidi(DEMO_MIDI),
+  midiControllersOpen: false,
+  midiPcOpen: false,
+  midiScope: undefined as MidiScope | undefined,
   activity: INITIAL_ACTIVITY.map((entry) => ({ ...entry })) as ActivityEntry[],
   uploads: INITIAL_UPLOADS.map((upload) => ({ ...upload })) as UploadTask[],
   recentUpload: null as { target: string; slot: number; name: string } | null,
@@ -394,6 +417,9 @@ const emptyBoot = () => ({
   lists: [] as LibraryList[],
   meters: { input: [-60, -60], output: [-60, -60] } as MeterState,
   midi: cloneMidi(INITIAL_MIDI),
+  midiControllersOpen: false,
+  midiPcOpen: false,
+  midiScope: undefined as MidiScope | undefined,
   activity: [] as ActivityEntry[],
   uploads: [] as UploadTask[],
   recentUpload: null as { target: string; slot: number; name: string } | null,
@@ -617,6 +643,14 @@ const pendingBlockWrites = new Map<string, { on: boolean; until: number }>();
 /// conflict system. Track the optimistic value briefly so a poll cannot
 /// rewind a knob while its coalesced write is in flight.
 const pendingInputWrites = new Map<string, { value: number; until: number }>();
+
+/// Transient learn tracking. `lrn` is not preset data: it is never written to
+/// the stored `.pst` and toggling it must not dirty the preset by itself. We
+/// remember each controller's address at the moment learn started and compare
+/// it when a polled snapshot reports `lrn` turned off, marking the preset
+/// edited only if the address actually changed on a preset-scope controller.
+const midiLearnStarts = new Map<string, number | null>();
+const midiLearnTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 type PendingWriteKind = 'control' | 'model' | 'master' | 'eq';
 interface PendingDeviceWrite {
@@ -1119,12 +1153,17 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     get().addActivity('Preset loaded', `${name} · slot ${index + 1}`, 'neutral');
     get().notify(`Loaded ${name}`, 'good');
     if (get().connection.mode === 'device') {
-      tauriClient
-        .setPreset(name)
-        // The write only updates the preset node. Force a fresh browse so the
-        // new router/chain tree arrives without waiting for the 2 s poll.
-        .then(() => get().refreshDevice(true))
-        .catch((error) => get().notify(ipcErrorMessage(error), 'bad'));
+      // Stop any in-flight learn before switching presets so the ON flag never
+      // leaks into the edit buffer the new preset is loaded from.
+      void (async () => {
+        await stopMidiLearn();
+        tauriClient
+          .setPreset(name)
+          // The write only updates the preset node. Force a fresh browse so the
+          // new router/chain tree arrives without waiting for the 2 s poll.
+          .then(() => get().refreshDevice(true))
+          .catch((error) => get().notify(ipcErrorMessage(error), 'bad'));
+      })();
     }
   },
 
@@ -1134,6 +1173,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     set({ save: { ...save, saving: true } });
     if (connection.mode === 'device') {
       void (async () => {
+        // Stop any active learn before saving so an ON flag cannot enter the
+        // save path and a freshly learned address is flushed to the buffer.
+        await stopMidiLearn();
         // Never let the save command overtake a coalesced knob/model write.
         await flushCoalesced((message) => get().notify(message, 'bad'));
         try {
@@ -1196,6 +1238,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
     if (connection.mode === 'device') {
       void (async () => {
+        // Stop any active learn before saving so an ON flag cannot enter the
+        // save path and a freshly learned address is flushed to the buffer.
+        await stopMidiLearn();
         // Never let the save command overtake a coalesced knob/model write.
         await flushCoalesced((message) => get().notify(message, 'bad'));
         try {
@@ -3104,6 +3149,247 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   setActivityOpen: (activityOpen) => set({ activityOpen }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
 
+  setMidiChannel: (value) => {
+    const state = get();
+    set((current) => ({
+      midi: current.midi.channel
+        ? { ...current.midi, channel: { ...current.midi.channel, value } }
+        : current.midi,
+    }));
+    if (state.connection.mode !== 'device') return;
+    coalesce(
+      'midi.channel',
+      () => tauriClient.setMidiChannel(value),
+      (message) => {
+        get().notify(message, 'bad');
+        void get().refreshDevice();
+      },
+    );
+  },
+
+  setControllerSource: (path, source) => {
+    const state = get();
+    const controller = state.midi.controllers.find((item) => item.path === path);
+    if (!controller) return;
+    const presetScope = controller.scope === 'preset';
+    if (controller.learn) void stopLearnForPath(path);
+    set((current) => ({
+      midi: {
+        ...current.midi,
+        controllers: current.midi.controllers.map((item) =>
+          item.path === path ? { ...item, source } : item,
+        ),
+      },
+      ...(presetScope ? { save: { ...current.save, edited: true } } : {}),
+    }));
+    if (state.connection.mode !== 'device') return;
+    tauriClient.setControllerSource(path, source).catch((error) => {
+      get().notify(ipcErrorMessage(error), 'bad');
+      void get().refreshDevice();
+    });
+  },
+
+  setControllerAddress: (path, value) => {
+    const state = get();
+    const controller = state.midi.controllers.find((item) => item.path === path);
+    if (!controller) return;
+    const presetScope = controller.scope === 'preset';
+    set((current) => ({
+      midi: {
+        ...current.midi,
+        controllers: current.midi.controllers.map((item) =>
+          item.path === path
+            ? {
+                ...item,
+                address: item.address ? { ...item.address, value } : item.address,
+                addressSet: true,
+              }
+            : item,
+        ),
+      },
+      ...(presetScope ? { save: { ...current.save, edited: true } } : {}),
+    }));
+    if (state.connection.mode !== 'device') return;
+    coalesce(
+      `midi.address.${path}`,
+      () => tauriClient.setControllerAddress(path, value),
+      (message) => {
+        get().notify(message, 'bad');
+        void get().refreshDevice();
+      },
+    );
+  },
+
+  setControllerLearn: (path, on) => {
+    const state = get();
+    const controller = state.midi.controllers.find((item) => item.path === path);
+    if (!controller) return;
+    const mode = state.connection.mode;
+    if (on) {
+      // Remember the address so a later learn-end can tell whether it changed.
+      const startValue = controller.address?.value;
+      midiLearnStarts.set(path, typeof startValue === 'number' ? startValue : null);
+      // Starting learn here stops any other in-flight learn.
+      for (const other of [...midiLearnStarts.keys()]) {
+        if (other !== path) void stopLearnForPath(other);
+      }
+      set((current) => ({
+        midi: {
+          ...current.midi,
+          controllers: current.midi.controllers.map((item) =>
+            item.path === path ? { ...item, learn: true } : item,
+          ),
+        },
+      }));
+      if (mode !== 'device') return;
+      const timer = setTimeout(() => {
+        midiLearnTimers.delete(path);
+        void stopLearnForPath(path);
+      }, 60_000);
+      midiLearnTimers.set(path, timer);
+      tauriClient.setControllerLearn(path, true).catch((error) => {
+        midiLearnStarts.delete(path);
+        const pending = midiLearnTimers.get(path);
+        if (pending) {
+          clearTimeout(pending);
+          midiLearnTimers.delete(path);
+        }
+        set((current) => ({
+          midi: {
+            ...current.midi,
+            controllers: current.midi.controllers.map((item) =>
+              item.path === path ? { ...item, learn: false } : item,
+            ),
+          },
+        }));
+        get().notify(ipcErrorMessage(error), 'bad');
+        void get().refreshDevice();
+      });
+      return;
+    }
+    const timer = midiLearnTimers.get(path);
+    if (timer) {
+      clearTimeout(timer);
+      midiLearnTimers.delete(path);
+    }
+    set((current) => ({
+      midi: {
+        ...current.midi,
+        controllers: current.midi.controllers.map((item) =>
+          item.path === path ? { ...item, learn: false } : item,
+        ),
+      },
+    }));
+    if (mode !== 'device') {
+      midiLearnStarts.delete(path);
+      return;
+    }
+    // Keep the learn-start entry until a snapshot confirms `lrn` is off so the
+    // address change can still mark a preset edited.
+    tauriClient
+      .setControllerLearn(path, false)
+      .then((snapshot) => detectLearnEnds(snapshot))
+      .catch((error) => {
+        get().notify(ipcErrorMessage(error), 'bad');
+        void get().refreshDevice();
+      });
+  },
+
+  setControllerLink: (path, slot, target) => {
+    const state = get();
+    const controller = state.midi.controllers.find((item) => item.path === path);
+    if (!controller) return;
+    const presetScope = controller.scope === 'preset';
+    set((current) => ({
+      midi: {
+        ...current.midi,
+        controllers: current.midi.controllers.map((item) =>
+          item.path === path
+            ? {
+                ...item,
+                links: item.links.map((link) =>
+                  link.slot === slot
+                    ? {
+                        ...link,
+                        path: target,
+                        target:
+                          current.midi.linkTargets.find((entry) => entry.path === target) ??
+                          null,
+                      }
+                    : link,
+                ),
+              }
+            : item,
+        ),
+      },
+      ...(presetScope ? { save: { ...current.save, edited: true } } : {}),
+    }));
+    if (state.connection.mode !== 'device') return;
+    tauriClient.setControllerLink(path, slot, target).catch((error) => {
+      get().notify(ipcErrorMessage(error), 'bad');
+      void get().refreshDevice();
+    });
+  },
+
+  setControllerRange: (path, slot, min, max) => {
+    const state = get();
+    const controller = state.midi.controllers.find((item) => item.path === path);
+    if (!controller) return;
+    const presetScope = controller.scope === 'preset';
+    set((current) => ({
+      midi: {
+        ...current.midi,
+        controllers: current.midi.controllers.map((item) =>
+          item.path === path
+            ? {
+                ...item,
+                links: item.links.map((link) =>
+                  link.slot === slot ? { ...link, min, max } : link,
+                ),
+              }
+            : item,
+        ),
+      },
+      ...(presetScope ? { save: { ...current.save, edited: true } } : {}),
+    }));
+    if (state.connection.mode !== 'device') return;
+    coalesce(
+      `midi.range.${path}.${slot}`,
+      () => tauriClient.setControllerRange(path, slot, min, max),
+      (message) => {
+        get().notify(message, 'bad');
+        void get().refreshDevice();
+      },
+    );
+  },
+
+  applyMidiPcMap: async (entries, expectedBase, force = false) => {
+    const state = get();
+    if (state.connection.mode !== 'device') {
+      set((current) => ({
+        midi: current.midi.pcMap
+          ? { ...current.midi, pcMap: { ...current.midi.pcMap, entries: [...entries] } }
+          : current.midi,
+      }));
+      return null;
+    }
+    try {
+      const result = await tauriClient.setMidiPcMap(entries, expectedBase, force);
+      get().applyDeviceSnapshot(result.snapshot);
+      return result;
+    } catch (error) {
+      get().notify(ipcErrorMessage(error), 'bad');
+      void get().refreshDevice();
+      return null;
+    }
+  },
+
+  openMidiControllers: (scope) =>
+    set({ midiControllersOpen: true, ...(scope ? { midiScope: scope } : {}) }),
+  openMidiPcMap: () => set({ midiPcOpen: true }),
+  setMidiControllersOpen: (open) => set({ midiControllersOpen: open }),
+  setMidiPcOpen: (open) => set({ midiPcOpen: open }),
+
   setDemoAllowed: (allowed) => set({ demoAllowed: allowed }),
   setAppVersion: (appVersion) => set({ appVersion }),
 
@@ -3116,6 +3402,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
     recentLocalBlockWrites.clear();
+    resetMidiLearnTracking();
     lastDeviceSnapshot = null;
     const boot = demoBoot();
     set((state) => ({
@@ -3156,6 +3443,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
     recentLocalBlockWrites.clear();
+    resetMidiLearnTracking();
     set((state) => ({
       conflicts: [],
       deviceUndoStack: [],
@@ -3267,6 +3555,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
     recentLocalBlockWrites.clear();
+    resetMidiLearnTracking();
     set((state) => ({
       conflicts: [],
       deviceUndoStack: [],
@@ -3685,6 +3974,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     if (snapshot.revision < state.save.revision) return;
     lastDeviceSnapshot = snapshot;
 
+    // Detect controllers whose learn just ended so a changed address can mark
+    // the preset edited.
+    detectLearnEnds(snapshot);
+
     const incoming = snapshot.chain.blocks;
     const sameChain =
       incoming.length === state.blocks.length &&
@@ -3947,6 +4240,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
     recentLocalBlockWrites.clear();
+    resetMidiLearnTracking();
     lastDeviceSnapshot = null;
     if (get().connection.mode === 'device') {
       tauriClient.disconnect().catch((error) => get().notify(ipcErrorMessage(error), 'bad'));
@@ -4413,6 +4707,102 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 }));
 
 const scheduledBlockRefreshes = new Set<string>();
+
+/** Clear transient learn tracking without writing to the device. */
+function resetMidiLearnTracking(): void {
+  for (const timer of midiLearnTimers.values()) clearTimeout(timer);
+  midiLearnTimers.clear();
+  midiLearnStarts.clear();
+}
+
+/**
+ * Stop learn on one controller: clear its tracking, mark it not learning
+ * locally, and (on a device) write `lrn=OFF`.
+ */
+async function stopLearnForPath(path: string): Promise<void> {
+  midiLearnStarts.delete(path);
+  const timer = midiLearnTimers.get(path);
+  if (timer) {
+    clearTimeout(timer);
+    midiLearnTimers.delete(path);
+  }
+  useAppStore.setState((state) => ({
+    midi: {
+      ...state.midi,
+      controllers: state.midi.controllers.map((controller) =>
+        controller.path === path ? { ...controller, learn: false } : controller,
+      ),
+    },
+  }));
+  if (useAppStore.getState().connection.mode === 'device') {
+    await tauriClient.setControllerLearn(path, false).catch((error) => {
+      useAppStore.getState().notify(ipcErrorMessage(error), 'bad');
+      void useAppStore.getState().refreshDevice();
+    });
+  }
+}
+
+/**
+ * Stop every in-flight learn and await the OFF writes. Used before a save or a
+ * preset change so the ON flag is never part of what gets persisted or carried
+ * into the next preset.
+ */
+async function stopMidiLearn(): Promise<void> {
+  const paths = [...midiLearnStarts.keys()];
+  if (paths.length === 0) return;
+  for (const path of paths) {
+    midiLearnStarts.delete(path);
+    const timer = midiLearnTimers.get(path);
+    if (timer) {
+      clearTimeout(timer);
+      midiLearnTimers.delete(path);
+    }
+  }
+  useAppStore.setState((state) => ({
+    midi: {
+      ...state.midi,
+      controllers: state.midi.controllers.map((controller) =>
+        paths.includes(controller.path) ? { ...controller, learn: false } : controller,
+      ),
+    },
+  }));
+  if (useAppStore.getState().connection.mode === 'device') {
+    await Promise.all(
+      paths.map((path) =>
+        tauriClient.setControllerLearn(path, false).catch((error) => {
+          useAppStore.getState().notify(ipcErrorMessage(error), 'bad');
+        }),
+      ),
+    );
+  }
+}
+
+/**
+ * Watch a fresh snapshot for controllers whose learn just ended and mark the
+ * preset edited only when the address changed on a preset-scope controller.
+ */
+function detectLearnEnds(snapshot: RustSnapshot): void {
+  if (midiLearnStarts.size === 0) return;
+  const controllers = snapshot.midi?.controllers ?? [];
+  let presetEdited = false;
+  for (const [path, start] of [...midiLearnStarts.entries()]) {
+    const controller = controllers.find((candidate) => candidate.path === path);
+    if (!controller || controller.learn) continue;
+    midiLearnStarts.delete(path);
+    const timer = midiLearnTimers.get(path);
+    if (timer) {
+      clearTimeout(timer);
+      midiLearnTimers.delete(path);
+    }
+    const ended = controller.address?.value ?? null;
+    if (ended !== start && controller.scope === 'preset') {
+      presetEdited = true;
+    }
+  }
+  if (presetEdited) {
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: true } }));
+  }
+}
 
 async function refreshBlockFromDevice(blockId: string): Promise<void> {
   const snapshot = lastDeviceSnapshot;

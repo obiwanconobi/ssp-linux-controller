@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureBlockPreset } from '../lib/blockPresets';
 import { captureEqPreset } from '../lib/eqPresets';
 import type {
+  MidiPcMapApplyResult,
   RustBlockEditor,
+  RustMidi,
+  RustMidiController,
+  RustMidiTarget,
   RustSnapshot,
   RustUploadCompletion,
 } from '../ipc/client';
@@ -95,6 +99,15 @@ const client = {
   })),
   renameListItem: vi.fn(async () => fixture.snapshot),
   deleteListItem: vi.fn(async () => fixture.snapshot),
+  setMidiChannel: vi.fn(async () => fixture.snapshot),
+  setControllerSource: vi.fn(async () => fixture.snapshot),
+  setControllerAddress: vi.fn(async () => fixture.snapshot),
+  setControllerLearn: vi.fn(async () => fixture.snapshot),
+  setControllerLink: vi.fn(async () => fixture.snapshot),
+  setControllerRange: vi.fn(async () => fixture.snapshot),
+  setMidiPcMap: vi.fn(
+    async (): Promise<MidiPcMapApplyResult> => ({ status: 'applied', snapshot: fixture.snapshot }),
+  ),
 };
 
 vi.mock('../ipc/client', () => ({
@@ -1238,5 +1251,248 @@ describe('device connection integration', () => {
     expect(midi.controllers[0].links[0].state).toBe('active');
     expect(midi.fixedCc).toHaveLength(1);
     expect(midi.clock?.active).toBe(true);
+  });
+});
+
+describe('MIDI store actions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const PRESET = 'root\\app\\output\\pst\\ctl1';
+  const GLOBAL = 'root\\settings\\misc\\ctl3';
+
+  const driveTarget = (): RustMidiTarget => ({
+    path: 'root\\app\\drive\\gain',
+    block: 'Drive',
+    label: 'Gain',
+    kind: 'float',
+    unit: '',
+    min: 0,
+    max: 10,
+    active: true,
+    linkable: true,
+  });
+
+  const presetController = (
+    overrides: Partial<RustMidiController> = {},
+  ): RustMidiController => ({
+    path: PRESET,
+    label: 'Controller 1',
+    scope: 'preset',
+    index: 1,
+    source: 'MIDI CC',
+    source_options: ['Ctrl', 'MIDI CC'],
+    address: {
+      id: `${PRESET}\\opt1_address`,
+      label: 'Address',
+      value: 42,
+      min: 32,
+      max: 127,
+      step: 1,
+      unit: '',
+    },
+    address_set: true,
+    learn: false,
+    position: 66.5,
+    links: [
+      {
+        slot: 1,
+        path: 'root\\app\\drive\\gain',
+        target: driveTarget(),
+        min: 0,
+        max: 100,
+        state: 'active',
+        detail: null,
+      },
+      { slot: 2, path: null, target: null, min: 0, max: 100, state: null, detail: null },
+      { slot: 3, path: null, target: null, min: 0, max: 100, state: null, detail: null },
+    ],
+    ...overrides,
+  });
+
+  const globalController = (
+    overrides: Partial<RustMidiController> = {},
+  ): RustMidiController =>
+    presetController({
+      path: GLOBAL,
+      label: 'Global Controller 1',
+      scope: 'global',
+      ...overrides,
+    });
+
+  const midiView = (overrides: Partial<RustMidi> = {}): RustMidi => ({
+    channel: { path: 'root\\settings\\misc\\midi_a', value: 4, min: 0, max: 15 },
+    pc_map: {
+      path: 'root\\cpst',
+      entries: Array.from({ length: 60 }, (_, index) => index),
+      preset_count: 60,
+    },
+    controllers: [presetController(), globalController()],
+    link_targets: [driveTarget()],
+    fixed_cc: [],
+    clock: null,
+    ...overrides,
+  });
+
+  const applyMidi = (midi: RustMidi) => {
+    const snapshot = structuredClone(fixture.snapshot);
+    snapshot.midi = midi;
+    snapshot.revision = fixture.snapshot.revision;
+    useAppStore.getState().applyDeviceSnapshot(snapshot);
+  };
+
+  const connect = async () => {
+    client.getSnapshot.mockResolvedValue(fixture.snapshot);
+    client.selectBlock.mockImplementation(async (path: string) => fixture.editors[path]);
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+  };
+
+  it('preset controller edits mark the preset edited', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+
+    useAppStore.getState().setControllerSource(PRESET, 'Ctrl');
+    expect(client.setControllerSource).toHaveBeenCalledWith(PRESET, 'Ctrl');
+    expect(useAppStore.getState().save.edited).toBe(true);
+
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+    useAppStore.getState().setControllerAddress(PRESET, 55);
+    expect(client.setControllerAddress).toHaveBeenCalledWith(PRESET, 55);
+    expect(useAppStore.getState().save.edited).toBe(true);
+
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+    useAppStore.getState().setControllerLink(PRESET, 2, 'root\\app\\drive\\gain');
+    expect(client.setControllerLink).toHaveBeenCalledWith(PRESET, 2, 'root\\app\\drive\\gain');
+    expect(useAppStore.getState().save.edited).toBe(true);
+
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+    useAppStore.getState().setControllerRange(PRESET, 1, 10, 90);
+    expect(client.setControllerRange).toHaveBeenCalledWith(PRESET, 1, 10, 90);
+    expect(useAppStore.getState().save.edited).toBe(true);
+  });
+
+  it('global controller and channel edits do not mark the preset edited', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+
+    useAppStore.getState().setControllerSource(GLOBAL, 'MIDI CC');
+    useAppStore.getState().setControllerAddress(GLOBAL, 60);
+    useAppStore.getState().setControllerLink(GLOBAL, 1, 'root\\app\\drive\\gain');
+    useAppStore.getState().setControllerRange(GLOBAL, 1, 5, 95);
+    useAppStore.getState().setMidiChannel(7);
+
+    expect(client.setControllerSource).toHaveBeenCalledWith(GLOBAL, 'MIDI CC');
+    expect(client.setControllerAddress).toHaveBeenCalledWith(GLOBAL, 60);
+    expect(client.setControllerLink).toHaveBeenCalledWith(GLOBAL, 1, 'root\\app\\drive\\gain');
+    expect(client.setControllerRange).toHaveBeenCalledWith(GLOBAL, 1, 5, 95);
+    expect(client.setMidiChannel).toHaveBeenCalledWith(7);
+    expect(useAppStore.getState().save.edited).toBe(false);
+  });
+
+  it('learn toggle without an address change does not dirty the preset', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+
+    useAppStore.getState().setControllerLearn(PRESET, true);
+    expect(client.setControllerLearn).toHaveBeenCalledWith(PRESET, true);
+    expect(useAppStore.getState().save.edited).toBe(false);
+
+    applyMidi(midiView({ controllers: [presetController({ learn: false }), globalController()] }));
+    expect(useAppStore.getState().save.edited).toBe(false);
+  });
+
+  it('learned address change marks a preset controller edited', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+
+    useAppStore.getState().setControllerLearn(PRESET, true);
+
+    const learned = presetController({
+      learn: false,
+      address: { ...presetController().address!, value: 43 },
+    });
+    applyMidi(midiView({ controllers: [learned, globalController()] }));
+    expect(useAppStore.getState().save.edited).toBe(true);
+  });
+
+  it('save stops learn before calling save', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.getState().setControllerLearn(PRESET, true);
+    client.setControllerLearn.mockClear();
+    client.savePreset.mockClear();
+
+    let resolveOff!: (value: RustSnapshot) => void;
+    client.setControllerLearn.mockImplementationOnce(
+      () => new Promise<RustSnapshot>((resolve) => {
+        resolveOff = resolve;
+      }),
+    );
+
+    useAppStore.getState().savePreset();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.setControllerLearn).toHaveBeenCalledWith(PRESET, false);
+    expect(client.savePreset).not.toHaveBeenCalled();
+
+    resolveOff(fixture.snapshot);
+    await vi.waitFor(() => expect(client.savePreset).toHaveBeenCalled());
+  });
+
+  it('preset change stops learn before switching', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.getState().setControllerLearn(PRESET, true);
+    client.setControllerLearn.mockClear();
+    client.setPreset.mockClear();
+
+    let resolveOff!: (value: RustSnapshot) => void;
+    client.setControllerLearn.mockImplementationOnce(
+      () => new Promise<RustSnapshot>((resolve) => {
+        resolveOff = resolve;
+      }),
+    );
+
+    const preset = useAppStore.getState().preset;
+    const index = preset.names.findIndex((name) => name.trim().length > 0);
+    useAppStore.getState().setPreset(index);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.setControllerLearn).toHaveBeenCalledWith(PRESET, false);
+    expect(client.setPreset).not.toHaveBeenCalled();
+
+    resolveOff(fixture.snapshot);
+    await vi.waitFor(() =>
+      expect(client.setPreset).toHaveBeenCalledWith(preset.names[index]),
+    );
+  });
+
+  it('pc map conflict keeps the draft and does not apply', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+
+    const original = Array.from({ length: 60 }, (_, index) => index);
+    const conflictSnapshot = structuredClone(fixture.snapshot);
+    conflictSnapshot.midi = midiView();
+    conflictSnapshot.revision = fixture.snapshot.revision + 1;
+    client.setMidiPcMap.mockResolvedValueOnce({
+      status: 'conflict',
+      current: original,
+      snapshot: conflictSnapshot,
+    });
+
+    const draft = Array.from({ length: 60 }, (_, index) => (index + 1) % 60);
+    const result = await useAppStore.getState().applyMidiPcMap(draft, original, false);
+
+    expect(client.setMidiPcMap).toHaveBeenCalledWith(draft, original, false);
+    expect(result?.status).toBe('conflict');
+    expect(useAppStore.getState().midi.pcMap?.entries).toEqual(original);
+    expect(useAppStore.getState().save.edited).toBe(false);
   });
 });

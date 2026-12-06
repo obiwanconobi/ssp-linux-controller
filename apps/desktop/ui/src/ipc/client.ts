@@ -612,6 +612,19 @@ export const tauriClient = {
     invoke<RustSnapshot>('set_eq_type', { index, value }),
   setEqEnabled: (enabled: boolean) => invoke<RustSnapshot>('set_eq_enabled', { enabled }),
   setAlias: (alias: string) => invoke<RustSnapshot>('set_alias', { alias }),
+  setMidiChannel: (value: number) => invoke<RustSnapshot>('set_midi_channel', { value }),
+  setControllerSource: (controllerPath: string, source: string) =>
+    invoke<RustSnapshot>('set_controller_source', { controllerPath, source }),
+  setControllerAddress: (controllerPath: string, value: number) =>
+    invoke<RustSnapshot>('set_controller_address', { controllerPath, value }),
+  setControllerLearn: (controllerPath: string, on: boolean) =>
+    invoke<RustSnapshot>('set_controller_learn', { controllerPath, on }),
+  setControllerLink: (controllerPath: string, slot: number, target: string | null) =>
+    invoke<RustSnapshot>('set_controller_link', { controllerPath, slot, target }),
+  setControllerRange: (controllerPath: string, slot: number, min: number, max: number) =>
+    invoke<RustSnapshot>('set_controller_range', { controllerPath, slot, min, max }),
+  setMidiPcMap: (entries: number[], expectedBase: number[] | null, force: boolean) =>
+    invoke<MidiPcMapApplyResult>('set_midi_pc_map', { entries, expectedBase, force }),
   tunerOpen: () => invoke<RustTunerView>('tuner_open'),
   tunerPoll: () => invoke<RustTunerView>('tuner_poll'),
   tunerClose: () => invoke('tuner_close'),
