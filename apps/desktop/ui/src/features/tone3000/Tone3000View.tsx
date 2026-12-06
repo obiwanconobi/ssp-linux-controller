@@ -449,10 +449,14 @@ export const Tone3000View = () => {
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const forceRefreshRef = useRef(false);
+  const flowRef = useRef(flow);
   const flowPendingRef = useRef(false);
-  const flowKindRef = useRef<'sign_in' | 'select_tone' | null>(null);
   const resumeSyncRef = useRef(false);
   const appBlurredRef = useRef(false);
+
+  useEffect(() => {
+    flowRef.current = flow;
+  }, [flow]);
 
   const cancelFlow = useCallback(async () => {
     try {
@@ -462,67 +466,7 @@ export const Tone3000View = () => {
     }
     setFlow('idle');
     setFlowMessage('');
-    flowPendingRef.current = false;
-    flowKindRef.current = null;
   }, [notify]);
-
-  const handleFlowEvent = useCallback(
-    (payload: Tone3000FlowEvent) => {
-      flowPendingRef.current = false;
-      if (payload.status === 'complete') {
-        flowKindRef.current = null;
-        setFlow('idle');
-        setFlowMessage('');
-        setStatus((current) => (current ? { ...current, connected: true } : current));
-        setLive(true);
-        clearTone3000Cache();
-        void tauriClient
-          .tone3000Status()
-          .then((next) => {
-            setStatus(next);
-            setLive(next.connected);
-            setTones([]);
-            setDownloads([]);
-            setRefreshTick((current) => current + 1);
-          })
-          .catch(() => undefined);
-        if (payload.toneId) {
-          void tauriClient
-            .tone3000GetTone(payload.toneId)
-            .then((tone) => setSelectedTone(tone))
-            .catch((error) => notify(ipcErrorMessage(error), 'bad'));
-        }
-        notify('TONE3000 connected', 'good');
-      } else if (payload.status === 'error') {
-        flowKindRef.current = null;
-        setFlow('error');
-        setFlowMessage(payload.message ?? 'TONE3000 sign-in failed');
-        notify(payload.message ?? 'TONE3000 sign-in failed', 'bad');
-      } else if (payload.status === 'cancelled') {
-        flowKindRef.current = null;
-        setFlow('idle');
-        setFlowMessage('');
-      }
-    },
-    [notify],
-  );
-
-  // If Android recreated the WebView while the browser was open, the native
-  // resume event can fire before this view mounts. Pick up any saved result
-  // when the view appears.
-  useEffect(() => {
-    if (!tauri) return;
-    let cancelled = false;
-    void tauriClient
-      .tone3000TakeFlow()
-      .then((result) => {
-        if (!cancelled && result) handleFlowEvent(result);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [tauri, handleFlowEvent]);
 
   useEffect(() => {
     if (!tauri) return;
@@ -533,6 +477,7 @@ export const Tone3000View = () => {
       if (!appBlurredRef.current) return;
       appBlurredRef.current = false;
       window.dispatchEvent(new Event('stomp:app-resume'));
+      if (flowRef.current === 'waiting') void cancelFlow();
     };
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
@@ -540,7 +485,7 @@ export const Tone3000View = () => {
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
     };
-  }, [tauri]);
+  }, [tauri, cancelFlow]);
 
   // Android pauses the WebView while the system browser is open, so the
   // `tone3000://flow` completion event can be missed. When the native resume
@@ -556,34 +501,6 @@ export const Tone3000View = () => {
 
     const sync = async (attempt: number) => {
       if (cancelled) return;
-      let result: Tone3000FlowEvent | null = null;
-      try {
-        result = await tauriClient.tone3000TakeFlow();
-      } catch {
-        // An older backend or a transient IPC failure must not block the
-        // session poll below; that is the original login path.
-      }
-      if (cancelled) return;
-      if (result) {
-        handleFlowEvent(result);
-        finish();
-        return;
-      }
-      if (!flowPendingRef.current) {
-        // A reloaded WebView loses the local pending flag. Still pick up a
-        // session that completed while it was gone.
-        try {
-          const next = await tauriClient.tone3000Status();
-          if (!cancelled) {
-            setStatus(next);
-            setLive(next.configured && next.connected);
-          }
-        } catch {
-          // Keep the existing state if the status probe fails.
-        }
-        finish();
-        return;
-      }
       try {
         const next = await tauriClient.tone3000Status();
         if (cancelled) return;
@@ -593,11 +510,7 @@ export const Tone3000View = () => {
           finish();
           return;
         }
-        if (!flowPendingRef.current) {
-          finish();
-          return;
-        }
-        if (next.connected && flowKindRef.current !== 'select_tone') {
+        if (next.connected) {
           finish();
           setFlow('idle');
           setFlowMessage('');
@@ -607,28 +520,17 @@ export const Tone3000View = () => {
           return;
         }
       } catch {
-        // Keep polling; the flow event reports real failures.
+        // The flow event reports real failures; keep polling the session.
       }
-      if (attempt >= 15) {
+      if (attempt >= 9) {
         finish();
-        setFlow('idle');
-        setFlowMessage('');
-        if (flowKindRef.current === 'select_tone') {
-          notify(
-            'TONE3000 did not return a selected tone. Try Browse full catalog again.',
-            'warn',
-          );
-        } else if (flowKindRef.current === 'sign_in') {
-          notify('TONE3000 sign-in was not completed. Try again.', 'warn');
-        }
-        flowKindRef.current = null;
         return;
       }
       timer = window.setTimeout(() => void sync(attempt + 1), 800);
     };
 
     const onResume = () => {
-      if (resumeSyncRef.current) return;
+      if (!flowPendingRef.current || resumeSyncRef.current) return;
       resumeSyncRef.current = true;
       void sync(0);
     };
@@ -640,7 +542,7 @@ export const Tone3000View = () => {
       resumeSyncRef.current = false;
       window.removeEventListener('stomp:app-resume', onResume);
     };
-  }, [tauri, handleFlowEvent, notify]);
+  }, [tauri]);
 
   const handleListError = useCallback(
     (error: unknown) => {
@@ -699,16 +601,46 @@ export const Tone3000View = () => {
     if (!tauri) return;
     let unlisten: (() => void) | undefined;
     void listen<Tone3000FlowEvent>('tone3000://flow', (event) => {
-      handleFlowEvent(event.payload);
-      // Consume the Rust-side copy so a later resume cannot replay it.
-      void tauriClient.tone3000TakeFlow().catch(() => undefined);
+      const payload = event.payload;
+      if (payload.status === 'complete') {
+        flowPendingRef.current = false;
+        setFlow('idle');
+        setFlowMessage('');
+        clearTone3000Cache();
+        void tauriClient
+          .tone3000Status()
+          .then((next) => {
+            setStatus(next);
+            setLive(next.connected);
+            setTones([]);
+            setDownloads([]);
+            setRefreshTick((current) => current + 1);
+          })
+          .catch(() => undefined);
+        if (payload.toneId) {
+          void tauriClient
+            .tone3000GetTone(payload.toneId)
+            .then((tone) => setSelectedTone(tone))
+            .catch((error) => notify(ipcErrorMessage(error), 'bad'));
+        }
+        notify('TONE3000 connected', 'good');
+      } else if (payload.status === 'error') {
+        flowPendingRef.current = false;
+        setFlow('error');
+        setFlowMessage(payload.message ?? 'TONE3000 sign-in failed');
+        notify(payload.message ?? 'TONE3000 sign-in failed', 'bad');
+      } else if (payload.status === 'cancelled') {
+        flowPendingRef.current = false;
+        setFlow('idle');
+        setFlowMessage('');
+      }
     })
       .then((stop) => {
         unlisten = stop;
       })
       .catch((error) => notify(ipcErrorMessage(error), 'bad'));
     return () => unlisten?.();
-  }, [tauri, handleFlowEvent, notify]);
+  }, [tauri, notify]);
 
   useEffect(() => {
     if (!tauri || !live) return;
@@ -804,7 +736,6 @@ export const Tone3000View = () => {
   ) => {
     if (!tauri || !status?.configured) return;
     flowPendingRef.current = true;
-    flowKindRef.current = prompt === 'select_tone' ? 'select_tone' : 'sign_in';
     setFlow('waiting');
     setFlowMessage('');
     notify(message, 'neutral');
@@ -812,7 +743,6 @@ export const Tone3000View = () => {
       await tauriClient.tone3000BeginSelect(null, null, prompt);
     } catch (error) {
       flowPendingRef.current = false;
-      flowKindRef.current = null;
       const nextMessage = ipcErrorMessage(error);
       setFlow('error');
       setFlowMessage(nextMessage);
