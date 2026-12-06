@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>MIDI controller configuration mockup</title>
+<style>
+  @font-face {
+    font-family: 'InterMock';
+    src: url('fonts/inter.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: block;
+  }
+  @font-face {
+    font-family: 'JBMock';
+    src: url('fonts/jetbrains-mono.woff2') format('woff2');
+    font-weight: 100 800;
+    font-display: block;
+  }
+  :root {
+    --font-ui: 'InterMock', 'DejaVu Sans', sans-serif;
+    --font-mono: 'JBMock', 'DejaVu Sans Mono', monospace;
+    --bg: #100e0c;
+    --surface: #171411;
+    --raised: #211d19;
+    --panel: #1b1815;
+    --panel-2: #241f1a;
+    --hairline: #3a332c;
+    --hairline-soft: #2b2621;
+    --text: #f2e9df;
+    --text-2: #c9bfb2;
+    --muted: #8d8173;
+    --accent: #ef8548;
+    --accent-soft: rgba(239,133,72,.16);
+    --accent-line: rgba(239,133,72,.38);
+    --led: #6fd79b;
+    --warn: #f0c15c;
+    --bad: #e8705f;
+    --info: #7fb6e8;
+    --drive: #b76b3b;
+    --mod: #8b6bb5;
+    --delay: #4f8fa8;
+    --reverb: #6f9c7e;
+    --cab: #a88950;
+    --utility: #6c655c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #080706; }
+  body { font-family: var(--font-ui); color: var(--text); padding: 24px; }
+  .screen {
+    width: 1440px;
+    height: 900px;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(1100px 500px at 15% -10%, rgba(239,133,72,.06), transparent 70%),
+      var(--bg);
+    border: 1px solid #302a24;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    margin: 0 0 34px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.45);
+  }
+  .mono { font-family: var(--font-mono); }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0; }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .titlebar {
+    height: 58px;
+    flex: 0 0 58px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--hairline);
+    background: linear-gradient(180deg, rgba(255,255,255,.03), transparent 70%), var(--surface);
+    position: relative;
+    z-index: 3;
+  }
+  .titlebar::after {
+    content: '';
+    position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(239,133,72,.25), transparent);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; width: 200px; }
+  .brand__glyph {
+    width: 28px; height: 28px; border-radius: 7px;
+    display: grid; place-items: center;
+    background: linear-gradient(145deg, #3a3027, #191511);
+    border: 1px solid #5b4a37;
+    color: var(--accent);
+    font: 800 10px var(--font-mono);
+  }
+  .brand__name { font: 700 12px var(--font-mono); letter-spacing: .18em; }
+  .preset-nav { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .preset-nav__name { font-size: 14px; font-weight: 650; }
+  .preset-nav__meta { display: block; text-align: center; color: var(--muted); font-size: 9px; }
+  .titlebar__state { display: flex; align-items: center; gap: 7px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 24px; padding: 0 9px; border-radius: 999px;
+    border: 1px solid var(--hairline); background: var(--raised);
+    color: var(--text-2); font: 9px var(--font-mono); letter-spacing: .06em;
+    text-transform: uppercase; white-space: nowrap;
+  }
+  .chip--good { color: var(--led); border-color: rgba(111,215,155,.3); }
+  .chip--warn { color: var(--warn); border-color: rgba(240,193,92,.34); }
+  .chip--accent { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+  .chip--info { color: var(--info); border-color: rgba(127,182,232,.32); }
+  .icon-btn {
+    width: 28px; height: 28px; border: 1px solid var(--hairline); border-radius: 7px;
+    display: grid; place-items: center; color: var(--muted); background: var(--raised);
+    font: 12px var(--font-ui);
+  }
+  .btn {
+    height: 30px; padding: 0 12px; border-radius: 7px;
+    border: 1px solid var(--hairline);
+    background: linear-gradient(180deg, #332e27, #24201b);
+    color: var(--text-2);
+    font: 600 11px var(--font-ui);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    white-space: nowrap;
+  }
+  .btn--sm { height: 26px; padding: 0 9px; font-size: 10px; }
+  .btn--accent { background: linear-gradient(180deg, #e98447, #c5652d); color: #1b120d; border-color: #f2a36e; }
+  .btn--ghost { background: transparent; }
+  .kbd {
+    font: 8px var(--font-mono); padding: 2px 4px; border-radius: 3px;
+    border: 1px solid var(--hairline); background: #13100d; color: var(--muted);
+  }
+  .nav-tabs {
+    height: 44px; flex: 0 0 44px;
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 16px; border-bottom: 1px solid var(--hairline);
+    background: #14110e; position: relative; z-index: 2;
+  }
+  .tab {
+    height: 30px; padding: 0 11px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 7px;
+    color: var(--muted); font: 600 11px var(--font-ui);
+    border: 1px solid transparent;
+  }
+  .tab--active { color: var(--text); background: var(--raised); border-color: var(--hairline); }
+  .tab__key { font: 8px var(--font-mono); color: #6f655a; }
+  .nav-context { margin-left: auto; display: flex; align-items: baseline; gap: 8px; }
+  .nav-context strong { font-size: 11px; }
+  .nav-context span { color: var(--muted); font: 9px var(--font-mono); }
+  .content { flex: 1; min-height: 0; position: relative; }
+  .panel {
+    background: linear-gradient(180deg, rgba(255,255,255,.018), transparent 60%), var(--panel);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+  }
+  .panel-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 12px; }
+  .panel-head h2 { margin: 0; font-size: 15px; letter-spacing: -.01em; }
+  .panel-head p { margin-top: 3px; }
+  .panel-body { padding: 0 18px 18px; }
+  .master-strip {
+    height: 86px; flex: 0 0 86px;
+    border-top: 1px solid var(--hairline);
+    background: linear-gradient(180deg, #1d1915, #15120f);
+    display: flex; align-items: center; gap: 20px; padding: 0 20px;
+    position: relative; z-index: 2;
+  }
+  .master-title { width: 74px; }
+  .master-title strong { display: block; font-size: 12px; }
+  .master-title span { font: 8px var(--font-mono); color: var(--muted); text-transform: uppercase; }
+  .master-knob {
+    width: 50px; height: 50px; border-radius: 50%;
+    background: radial-gradient(circle at 38% 30%, #40382f, #17130f 68%);
+    border: 1px solid #5a4a3b;
+    box-shadow: inset 0 1px rgba(255,255,255,.12), 0 2px 5px rgba(0,0,0,.5);
+    display: grid; place-items: center; font: 9px var(--font-mono); color: var(--text-2);
+  }
+  .master-group { display: flex; flex-direction: column; gap: 4px; }
+  .master-group strong { font-size: 10px; color: var(--text-2); }
+  .master-group span { font: 8px var(--font-mono); color: var(--muted); }
+  .master-btn { margin-left: auto; }
+  .master-divider { width: 1px; height: 42px; background: var(--hairline-soft); }
+
+  /* ---------- settings ---------- */
+  .settings-layout { display: grid; grid-template-columns: 232px 1fr; height: 100%; min-height: 0; }
+  .settings-nav { border-right: 1px solid var(--hairline); background: #14110e; padding: 18px 12px; }
+  .settings-nav__head { padding: 0 10px 14px; }
+  .settings-nav__head h2 { margin: 0; font-size: 16px; }
+  .settings-nav__list { display: flex; flex-direction: column; gap: 3px; }
+  .settings-nav__item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    border-radius: 7px; color: var(--text-2); border: 1px solid transparent;
+  }
+  .settings-nav__item small { display: block; color: var(--muted); font-size: 9px; margin-top: 1px; }
+  .settings-nav__item strong { display: block; font-size: 11px; font-weight: 600; }
+  .settings-nav__item--active { background: var(--raised); border-color: var(--hairline); color: var(--text); }
+  .settings-nav__icon {
+    width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center;
+    background: #2a241e; border: 1px solid var(--hairline); color: var(--accent);
+    font: 10px var(--font-mono);
+  }
+  .settings-main { padding: 16px 22px 14px; overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
+  .settings-head { display: flex; align-items: flex-start; justify-content: space-between; }
+  .settings-head h1 { margin: 0; font-size: 21px; letter-spacing: -.02em; }
+  .settings-head p { margin-top: 4px; }
+  .settings-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 12px; }
+  .settings-card { padding: 12px 16px; }
+  .settings-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .settings-card__head h2 { margin: 0; font-size: 14px; }
+  .settings-card__head p { margin-top: 2px; }
+  .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--hairline-soft); }
+  .settings-row:first-of-type { border-top: 0; padding-top: 0; }
+  .settings-row strong { display: block; font-size: 11px; font-weight: 600; }
+  .settings-row .hint { font-size: 10px; }
+  .select-mock {
+    height: 32px; min-width: 140px; padding: 0 30px 0 10px; border-radius: 7px;
+    border: 1px solid var(--hairline); background: var(--raised); color: var(--text);
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 12px;
+    font: 11px var(--font-ui); position: relative;
+  }
+  .select-mock::after { content: '⌄'; color: var(--muted); font-size: 12px; }
+  .stat-strip { display: flex; gap: 8px; flex-wrap: wrap; }
+  .stat {
+    padding: 8px 10px; border-radius: 7px; background: #171411;
+    border: 1px solid var(--hairline-soft); min-width: 96px;
+  }
+  .stat strong { display: block; font-size: 16px; letter-spacing: -.02em; }
+  .stat span { font: 8px var(--font-mono); color: var(--muted); text-transform: uppercase; }
+  .ref-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+  .ref-table th {
+    text-align: left; color: var(--muted); font: 8px var(--font-mono);
+    text-transform: uppercase; letter-spacing: .09em; padding: 0 8px 6px;
+  }
+  .ref-table td { padding: 4px 8px; border-top: 1px solid var(--hairline-soft); color: var(--text-2); }
+  .ref-table td:first-child { font-family: var(--font-mono); color: var(--accent); width: 42px; }
+  .cc-badge { font: 8px var(--font-mono); color: var(--muted); }
+  .split-row { display: flex; gap: 10px; align-items: center; }
+  .muted-line { height: 1px; background: var(--hairline-soft); margin: 12px 0; }
+
+  /* ---------- board backdrop ---------- */
+  .board-wrap { height: 100%; padding: 14px 16px; display: grid; grid-template-columns: 210px 1fr 230px; gap: 12px; }
+  .chain-panel { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .chain-panel h2 { margin: 0 0 4px; font-size: 14px; }
+  .chain-block {
+    border: 1px solid var(--hairline); border-radius: 8px; padding: 8px 10px;
+    background: var(--raised); display: flex; align-items: center; gap: 8px;
+  }
+  .chain-block__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--led); }
+  .chain-block strong { display: block; font-size: 10px; }
+  .chain-block span { font: 8px var(--font-mono); color: var(--muted); }
+  .inspector-panel { padding: 14px; }
+  .inspector-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .inspector-head h2 { margin: 0; font-size: 17px; }
+  .control-row {
+    display: grid; grid-template-columns: 90px 1fr 58px 28px;
+    align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--hairline-soft);
+  }
+  .control-row:first-of-type { border-top: 0; }
+  .control-row label { font-size: 10px; color: var(--text-2); }
+  .slider { height: 4px; border-radius: 99px; background: #332c25; position: relative; }
+  .slider__fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: var(--accent); }
+  .slider__thumb { position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; margin-left: -6px; border-radius: 50%; background: #f3c39e; border: 1px solid #8d5e3d; box-shadow: 0 1px 3px #000; }
+  .control-val { font: 9px var(--font-mono); color: var(--text-2); text-align: right; }
+  .linked-badge {
+    display: inline-flex; align-items: center; gap: 3px; height: 17px; padding: 0 5px;
+    border-radius: 4px; background: var(--accent-soft); border: 1px solid var(--accent-line);
+    color: var(--accent); font: 8px var(--font-mono);
+  }
+  .mini-menu {
+    position: absolute; right: 0; top: 0; width: 294px;
+    background: #241f1a; border: 1px solid #4a4036; border-radius: 9px;
+    box-shadow: 0 18px 48px rgba(0,0,0,.65); padding: 6px; z-index: 20;
+  }
+  .menu-label { padding: 7px 9px 4px; font: 8px var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: .12em; }
+  .menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 9px; border-radius: 6px; }
+  .menu-item strong { display: block; font-size: 10px; font-weight: 600; }
+  .menu-item small { display: block; color: var(--muted); font-size: 9px; margin-top: 1px; }
+  .menu-item--disabled { opacity: .38; }
+  .menu-item--accent { background: var(--accent-soft); }
+  .menu-sep { height: 1px; background: var(--hairline-soft); margin: 5px 4px; }
+  .menu-check { color: var(--led); font: 10px var(--font-mono); }
+
+  /* ---------- drawer ---------- */
+  .scrim { position: absolute; inset: 0; background: rgba(5,4,3,.58); z-index: 5; }
+  .drawer {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 650px;
+    background: #181410; border-left: 1px solid #4a4036;
+    box-shadow: -24px 0 70px rgba(0,0,0,.5);
+    display: flex; flex-direction: column; z-index: 6;
+  }
+  .drawer-head { padding: 18px 20px 12px; border-bottom: 1px solid var(--hairline); }
+  .drawer-head__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .drawer-head h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+  .drawer-head p { margin-top: 3px; }
+  .drawer-tabs { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--hairline); }
+  .drawer-tab { padding: 8px 10px 10px; color: var(--muted); font: 600 11px var(--font-ui); border-bottom: 2px solid transparent; }
+  .drawer-tab--active { color: var(--text); border-bottom-color: var(--accent); }
+  .drawer-tab span { margin-left: 5px; color: var(--muted); font: 8px var(--font-mono); }
+  .drawer-body { flex: 1; overflow: hidden; padding: 14px 20px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .scope-banner {
+    display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 7px;
+    border: 1px solid rgba(240,193,92,.24); background: rgba(240,193,92,.06);
+    color: var(--warn); font-size: 10px;
+  }
+  .controller-card {
+    border: 1px solid var(--hairline); border-radius: 9px; background: var(--panel);
+    overflow: hidden;
+  }
+  .controller-card--active { border-color: #5b4a3b; }
+  .controller-head { display: flex; align-items: center; gap: 10px; padding: 11px 13px; background: #211c17; border-bottom: 1px solid var(--hairline-soft); }
+  .controller-head strong { font-size: 12px; }
+  .controller-head .chip { margin-left: auto; }
+  .controller-body { padding: 12px 13px 13px; display: flex; flex-direction: column; gap: 12px; }
+  .controller-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field > label { font: 8px var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .segmented { display: flex; padding: 2px; border-radius: 6px; background: #14110e; border: 1px solid var(--hairline-soft); }
+  .segmented span { flex: 1; text-align: center; padding: 5px 8px; border-radius: 4px; font-size: 10px; color: var(--muted); }
+  .segmented span.on { background: #332b23; color: var(--text); box-shadow: 0 1px 0 #000 inset; }
+  .address-row { display: flex; align-items: center; gap: 6px; }
+  .stepper { display: flex; align-items: center; border: 1px solid var(--hairline); border-radius: 6px; overflow: hidden; background: #14110e; }
+  .stepper button { width: 27px; height: 30px; border: 0; background: #26211c; color: var(--text-2); font: 14px var(--font-ui); }
+  .stepper span { width: 46px; text-align: center; font: 12px var(--font-mono); }
+  .learn-btn { height: 30px; padding: 0 11px; border-radius: 6px; border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent); font: 700 9px var(--font-mono); letter-spacing: .08em; }
+  .learn-btn--stop { border-color: rgba(232,112,95,.4); background: rgba(232,112,95,.1); color: var(--bad); }
+  .live-meter { display: flex; align-items: center; gap: 8px; }
+  .live-meter__track { flex: 1; height: 5px; border-radius: 99px; background: #302922; overflow: hidden; }
+  .live-meter__fill { width: 42%; height: 100%; background: linear-gradient(90deg, #b96b3e, var(--accent)); }
+  .live-meter span { font: 8px var(--font-mono); color: var(--muted); }
+  .links-head { display: flex; align-items: center; justify-content: space-between; }
+  .links-head strong { font-size: 10px; }
+  .links-head span { font: 8px var(--font-mono); color: var(--muted); }
+  .link-row { display: grid; grid-template-columns: 1fr 160px 24px; gap: 10px; align-items: center; padding: 8px 9px; border-radius: 6px; background: #171411; border: 1px solid var(--hairline-soft); }
+  .link-row strong { display: block; font-size: 10px; }
+  .link-row .path { font: 8px var(--font-mono); color: var(--muted); margin-top: 2px; }
+  .range { display: flex; flex-direction: column; gap: 4px; }
+  .range__labels { display: flex; justify-content: space-between; font: 8px var(--font-mono); color: var(--muted); }
+  .range__bar { height: 4px; border-radius: 99px; background: #302922; position: relative; }
+  .range__bar i { position: absolute; top: 0; bottom: 0; border-radius: 99px; background: #8b6b4d; }
+  .link-x { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--hairline); background: transparent; color: var(--muted); display: grid; place-items: center; font-size: 11px; }
+  .add-link { border: 1px dashed #4a4036; border-radius: 6px; padding: 8px; text-align: center; color: var(--muted); font: 9px var(--font-mono); }
+  .collapsed-card { border: 1px solid var(--hairline-soft); border-radius: 8px; background: #1a1612; padding: 10px 12px; display: flex; align-items: center; gap: 9px; }
+  .collapsed-card strong { font-size: 10px; }
+  .collapsed-card .chip { margin-left: auto; }
+  .drawer-foot { padding: 10px 20px 14px; border-top: 1px solid var(--hairline); color: var(--muted); font: 9px var(--font-mono); }
+
+  /* ---------- PC dialog ---------- */
+  .modal-scrim { position: absolute; inset: 0; background: rgba(5,4,3,.68); z-index: 8; display: grid; place-items: center; }
+  .modal {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 1180px; height: 790px; background: #181410; border: 1px solid #4a4036;
+    border-radius: 12px; box-shadow: 0 30px 90px rgba(0,0,0,.7);
+    display: flex; flex-direction: column; overflow: hidden; z-index: 9;
+  }
+  .modal-head { padding: 17px 20px 13px; border-bottom: 1px solid var(--hairline); display: flex; align-items: flex-start; justify-content: space-between; }
+  .modal-head h2 { margin: 0; font-size: 20px; }
+  .modal-head p { margin-top: 3px; }
+  .modal-toolbar { padding: 10px 20px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--hairline-soft); background: #1b1713; }
+  .modal-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 250px; }
+  .pc-grid-wrap { padding: 14px 16px 14px 20px; overflow: hidden; }
+  .pc-grid { display: grid; grid-template-columns: 64px repeat(3, 1fr); gap: 8px 10px; }
+  .pc-cell {
+    border: 1px solid var(--hairline-soft); border-radius: 7px; background: #171411;
+    padding: 8px 9px; min-height: 56px; position: relative;
+  }
+  .pc-cell--active { border-color: var(--accent-line); background: var(--accent-soft); }
+  .pc-cell__top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .pc-cell__pc { font: 8px var(--font-mono); color: var(--accent); }
+  .pc-cell strong { display: block; font-size: 10px; margin-top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc-cell small { display: block; color: var(--muted); font: 8px var(--font-mono); margin-top: 2px; }
+  .bank-label { font: 9px var(--font-mono); color: var(--muted); padding: 8px 0 0 2px; }
+  .pc-side { border-left: 1px solid var(--hairline); padding: 16px; display: flex; flex-direction: column; gap: 13px; background: #15120f; }
+  .side-card { border: 1px solid var(--hairline-soft); border-radius: 8px; padding: 10px 11px; background: #1a1612; }
+  .side-card h3 { margin: 0 0 6px; font-size: 10px; }
+  .side-card p { font-size: 9px; }
+  .preset-picker {
+    position: absolute; left: 0; top: 48px; width: 260px; background: #241f1a;
+    border: 1px solid #4a4036; border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,.65);
+    padding: 5px; z-index: 12;
+  }
+  .picker-row { display: flex; align-items: center; justify-content: space-between; padding: 7px 8px; border-radius: 5px; font-size: 10px; color: var(--text-2); }
+  .picker-row--active { background: var(--accent-soft); color: var(--accent); }
+  .picker-row span { font: 8px var(--font-mono); color: var(--muted); }
+  .modal-foot { padding: 12px 20px; border-top: 1px solid var(--hairline); display: flex; align-items: center; gap: 8px; background: #1b1713; }
+  .modal-foot .hint { margin-right: auto; }
+
+  /* ---------- states ---------- */
+  .states-wrap { padding: 16px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-content: start; height: 100%; }
+  .state-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .state-card__head { display: flex; align-items: center; gap: 8px; }
+  .state-card__head h3 { margin: 0; font-size: 12px; }
+  .state-card__head .chip { margin-left: auto; }
+  .state-note { border: 1px solid var(--hairline-soft); border-radius: 7px; background: #171411; padding: 9px 10px; font-size: 10px; color: var(--text-2); }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 5px rgba(239,133,72,.12); }
+  .broken { color: var(--bad); }
+  .small-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; }
+  .small-row span { color: var(--muted); font: 8px var(--font-mono); }
+  .empty-state { border: 1px dashed #4a4036; border-radius: 7px; padding: 13px; text-align: center; color: var(--muted); font-size: 10px; }
+  .footnote { margin-top: 5px; color: var(--muted); font: 7px var(--font-mono); }
+</style>
+</head>
+<body>
+
+<!-- ===================== 1. SETTINGS → MIDI ===================== -->
+<section class="screen" id="screen-settings">
+  <header class="titlebar">
+    <div class="brand"><span class="brand__glyph">SS</span><span class="brand__name">STOMPSTATION</span></div>
+    <div class="preset-nav">
+      <span class="icon-btn">‹</span>
+      <div><div class="preset-nav__name">SLO</div><div class="preset-nav__meta mono">SLOT 15 / 60</div></div>
+      <span class="icon-btn">›</span>
+    </div>
+    <div class="titlebar__state">
+      <span class="chip chip--good">Saved</span>
+      <span class="icon-btn">↶</span><span class="icon-btn">↷</span>
+      <span class="btn btn--sm">Save <span class="kbd">⌘S</span></span>
+      <span class="btn btn--sm btn--ghost">Patches</span>
+      <span class="btn btn--sm btn--ghost">TUNER</span>
+      <span class="chip chip--good">USB · LINKED</span>
+      <span class="icon-btn">◎</span>
+    </div>
+  </header>
+  <nav class="nav-tabs">
+    <span class="tab">▦ Board <span class="tab__key">1</span></span>
+    <span class="tab">◉ Amp room <span class="tab__key">2</span></span>
+    <span class="tab">≋ Global EQ <span class="tab__key">3</span></span>
+    <span class="tab">▤ Library <span class="tab__key">4</span></span>
+    <span class="tab tab--active">⚙ Settings <span class="tab__key">5</span></span>
+    <span class="tab">▷ Stage mode <span class="tab__key">6</span></span>
+    <span class="tab">☁ TONE3000 <span class="tab__key">7</span></span>
+    <div class="nav-context"><strong>SLO</strong><span>15 PATCHES · SYNCED</span></div>
+  </nav>
+  <div class="content">
+    <div class="settings-layout">
+      <aside class="settings-nav">
+        <div class="settings-nav__head"><span class="eyebrow">Settings</span><h2>Device &amp; app</h2></div>
+        <div class="settings-nav__list">
+          <div class="settings-nav__item"><span class="settings-nav__icon">⌁</span><span><strong>Connection</strong><small>transport &amp; discovery</small></span></div>
+          <div class="settings-nav__item"><span class="settings-nav__icon">◉</span><span><strong>Audio &amp; pedal</strong><small>input, CTRL, USB</small></span></div>
+          <div class="settings-nav__item settings-nav__item--active"><span class="settings-nav__icon">◇</span><span><strong>MIDI</strong><small>channel, controllers, PC</small></span></div>
+          <div class="settings-nav__item"><span class="settings-nav__icon">◐</span><span><strong>Appearance</strong><small>theme, density, motion</small></span></div>
+          <div class="settings-nav__item"><span class="settings-nav__icon">≡</span><span><strong>Editor</strong><small>knobs, links, save state</small></span></div>
+          <div class="settings-nav__item"><span class="settings-nav__icon">☁</span><span><strong>TONE3000</strong><small>account, downloads</small></span></div>
+          <div class="settings-nav__item"><span class="settings-nav__icon">⌘</span><span><strong>Diagnostics</strong><small>USB, logs, support</small></span></div>
+          <div class="settings-nav__item"><span class="settings-nav__icon">i</span><span><strong>About</strong><small>version, licenses</small></span></div>
+        </div>
+      </aside>
+      <main class="settings-main">
+        <div class="settings-head">
+          <div><span class="eyebrow">Device settings</span><h1>MIDI</h1><p class="hint">Program changes, fixed CCs, and the six assignable controllers. Changes write to the pedal immediately.</p></div>
+          <span class="chip chip--good">Live · firmware 2.5.3</span>
+        </div>
+        <div class="settings-grid">
+          <section class="panel settings-card">
+            <div class="settings-card__head">
+              <div><h2>MIDI input</h2><p class="hint">One global address for PC, fixed CC, and controller messages.</p></div>
+              <span class="chip">Global</span>
+            </div>
+            <div class="settings-row">
+              <div><strong>MIDI address</strong><span class="hint">0–15 · the same channel must be set on the controller</span></div>
+              <span class="select-mock">0 · Channel 1</span>
+            </div>
+            <div class="settings-row">
+              <div><strong>MIDI clock</strong><span class="hint">Read-only · tempo follows incoming clock when present</span></div>
+              <span class="chip chip--warn">No clock</span>
+            </div>
+            <div class="settings-row">
+              <div><strong>Fixed CC reference</strong><span class="hint">Firmware-assigned CCs for the common on/off targets</span></div>
+              <span class="btn btn--sm btn--ghost">View table ↓</span>
+            </div>
+          </section>
+          <section class="panel settings-card">
+            <div class="settings-card__head">
+              <div><h2>Controllers</h2><p class="hint">Three saved with each preset, three global.</p></div>
+              <span class="chip chip--accent">2 active links</span>
+            </div>
+            <div class="stat-strip">
+              <div class="stat"><strong>3</strong><span>Preset</span></div>
+              <div class="stat"><strong>3</strong><span>Global</span></div>
+              <div class="stat"><strong>2</strong><span>Links</span></div>
+            </div>
+            <div class="muted-line"></div>
+            <div class="settings-row">
+              <div><strong>Controller sources</strong><span class="hint">MIDI CC 32–127, LEARN, or the CTRL expression pedal</span></div>
+              <span class="btn btn--sm btn--accent">Manage controllers</span>
+            </div>
+            <p class="hint" style="margin-top:8px">Preset controller edits mark “SLO” as edited; global controller edits do not.</p>
+          </section>
+        </div>
+        <section class="panel settings-card">
+          <div class="settings-card__head">
+            <div><h2>Program change map</h2><p class="hint">60 PCs · 20 banks of 3. This unit maps PC 0–29 to the first 30 presets; PC 30–59 currently recall Brave.</p></div>
+            <div class="split-row"><span class="chip chip--warn">30 PCs fall back</span><span class="btn btn--sm btn--accent">Edit PC map</span></div>
+          </div>
+          <div class="settings-row">
+            <div><strong>PC 0 → 01A · Brave</strong><span class="hint">PC 1 → 01B · LC · PC 2 → 01C · Purple Plexi · …</span></div>
+            <div><strong class="mono" style="font-size:10px;color:var(--muted)">PC 59 → 20C</strong></div>
+          </div>
+        </section>
+        <section class="panel settings-card" style="flex:1">
+          <div class="settings-card__head">
+            <div><h2>Fixed MIDI CC</h2><p class="hint">Read-only assignment. Use the controllers for parameters without a dedicated CC.</p></div>
+            <span class="chip">20 CCs</span>
+          </div>
+          <table class="ref-table">
+            <thead><tr><th>CC</th><th>Target</th><th>Behavior</th><th>Path</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>Drive — enable</td><td>0–63 off · 64–127 on</td><td class="mono">root\app\drive\on_off</td></tr>
+              <tr><td>3</td><td>Amp (NAM 1) — enable</td><td>0–63 off · 64–127 on</td><td class="mono">root\app\amp\on_off</td></tr>
+              <tr><td>11</td><td>Tuner — enable</td><td>0–63 off · 64–127 on</td><td class="mono">root\settings\tuner\on_off</td></tr>
+              <tr><td>20</td><td>Global volume</td><td>continuous 0–127</td><td class="mono">root\app\output\vol</td></tr>
+              <tr><td>21</td><td>Preset up</td><td>trigger</td><td class="mono">root\pst_up</td></tr>
+              <tr><td>22</td><td>Preset down</td><td>trigger</td><td class="mono">root\pst_down</td></tr>
+            </tbody>
+          </table>
+          <p class="footnote">Showing 6 of 20 · derived from root\_cc1 … root\_cc22</p>
+        </section>
+      </main>
+    </div>
+  </div>
+  <footer class="master-strip">
+    <div class="master-title"><strong>Master</strong><span>Output</span></div>
+    <div class="master-knob">72</div>
+    <div class="master-group"><strong>Preset level</strong><span>−3.0 dB</span></div>
+    <div class="master-divider"></div>
+    <div class="master-group"><strong>Tempo</strong><span>118 BPM</span></div>
+    <div class="master-divider"></div>
+    <div class="master-group"><strong>Input</strong><span>−12 dB</span></div>
+    <div class="master-btn"><span class="btn btn--sm"><span style="color:var(--accent)">◇</span> Controllers <span class="kbd">2</span></span></div>
+    <span class="chip chip--good">Saved</span>
+  </footer>
+</section>
+
+<!-- ===================== 2. CONTROLLERS DRAWER ===================== -->
+<section class="screen" id="screen-drawer">
+  <header class="titlebar">
+    <div class="brand"><span class="brand__glyph">SS</span><span class="brand__name">STOMPSTATION</span></div>
+    <div class="preset-nav"><span class="icon-btn">‹</span><div><div class="preset-nav__name">SLO</div><div class="preset-nav__meta mono">SLOT 15 / 60</div></div><span class="icon-btn">›</span></div>
+    <div class="titlebar__state"><span class="chip chip--warn">Edited</span><span class="icon-btn">↶</span><span class="icon-btn">↷</span><span class="btn btn--sm btn--accent">Save <span class="kbd">⌘S</span></span><span class="btn btn--sm btn--ghost">Patches</span><span class="chip chip--good">USB · LINKED</span><span class="icon-btn">◎</span></div>
+  </header>
+  <nav class="nav-tabs">
+    <span class="tab tab--active">▦ Board <span class="tab__key">1</span></span><span class="tab">◉ Amp room</span><span class="tab">≋ Global EQ</span><span class="tab">▤ Library</span><span class="tab">⚙ Settings</span><span class="tab">▷ Stage mode</span><span class="tab">☁ TONE3000</span>
+    <div class="nav-context"><strong>SLO</strong><span>15 PATCHES · SYNCED</span></div>
+  </nav>
+  <div class="content">
+    <div class="board-wrap">
+      <section class="panel chain-panel">
+        <span class="eyebrow">Board / signal path</span><h2>Signal chain</h2>
+        <div class="chain-block"><span class="chain-block__dot"></span><div><strong>Gate</strong><span>root\app\gate</span></div></div>
+        <div class="chain-block"><span class="chain-block__dot"></span><div><strong>Drive</strong><span>Fortin Grind</span></div></div>
+        <div class="chain-block" style="border-color:#5b4a3b;background:#2a2119"><span class="chain-block__dot"></span><div><strong>Amp</strong><span>SLO · NAM</span></div></div>
+        <div class="chain-block"><span class="chain-block__dot"></span><div><strong>Cab</strong><span>MESA 212</span></div></div>
+        <div class="chain-block"><span class="chain-block__dot"></span><div><strong>Delay</strong><span>root\app\delay</span></div></div>
+        <div class="chain-block"><span class="chain-block__dot"></span><div><strong>Reverb</strong><span>root\app\reverb</span></div></div>
+      </section>
+      <section class="panel inspector-panel">
+        <div class="inspector-head"><div><span class="eyebrow">Inspector</span><h2>Amp</h2><p class="hint">SLO · 12 controls · fixed slot</p></div><span class="btn btn--sm">On</span></div>
+        <div class="control-row"><label>Gain</label><div class="slider"><div class="slider__fill" style="width:38%"></div><div class="slider__thumb" style="left:38%"></div></div><span class="control-val">−0.8</span><span class="icon-btn">⋮</span></div>
+        <div class="control-row"><label>Bass</label><div class="slider"><div class="slider__fill" style="width:52%"></div><div class="slider__thumb" style="left:52%"></div></div><span class="control-val">0.2</span><span class="icon-btn">⋮</span></div>
+        <div class="control-row"><label>Mid</label><div class="slider"><div class="slider__fill" style="width:48%"></div><div class="slider__thumb" style="left:48%"></div></div><span class="control-val">0.2</span><span class="icon-btn">⋮</span></div>
+        <div class="control-row"><label>Treble</label><div class="slider"><div class="slider__fill" style="width:44%"></div><div class="slider__thumb" style="left:44%"></div></div><span class="control-val">0.0</span><span class="icon-btn">⋮</span></div>
+        <div class="control-row"><label>Level</label><div class="slider"><div class="slider__fill" style="width:50%"></div><div class="slider__thumb" style="left:50%"></div></div><span class="control-val">50.0</span><span class="icon-btn">⋮</span></div>
+        <div style="margin-top:18px;padding:10px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:8px"><span class="linked-badge">C1</span> <span style="font-size:10px;color:var(--text-2)">Gain is linked to Controller 1 · 0–100%</span></div>
+      </section>
+      <aside class="panel" style="padding:12px"><span class="eyebrow">Device</span><p class="hint" style="margin-top:8px">USB · /dev/ttyACM0<br>694 nodes · firmware 2.5.3</p><div class="muted-line"></div><span class="eyebrow">Links</span><p class="hint" style="margin-top:8px">2 active in this preset<br>1 active globally</p></aside>
+    </div>
+    <div class="scrim"></div>
+    <aside class="drawer" aria-label="Controllers">
+      <div class="drawer-head">
+        <div class="drawer-head__top">
+          <div><span class="eyebrow">Master · controllers</span><h2>Controllers</h2><p class="hint">Sources, learn, and parameter links. The pedal performs the learn.</p></div>
+          <span class="icon-btn">✕</span>
+        </div>
+      </div>
+      <div class="drawer-tabs"><span class="drawer-tab drawer-tab--active">This preset <span>3</span></span><span class="drawer-tab">Global <span>3</span></span></div>
+      <div class="drawer-body">
+        <div class="scope-banner">⚠ Preset controller changes are saved with “SLO” and mark it edited.</div>
+        <article class="controller-card controller-card--active">
+          <header class="controller-head"><strong>Controller 1</strong><span class="chip chip--accent">Preset</span><span class="chip">MIDI CC</span><span class="chip chip--good">2 / 3 links</span></header>
+          <div class="controller-body">
+            <div class="controller-grid">
+              <div class="field"><label>Source</label><div class="segmented"><span>Ctrl</span><span class="on">MIDI CC</span></div></div>
+              <div class="field"><label>Address</label><div class="address-row"><div class="stepper"><button>−</button><span>32</span><button>+</button></div><button class="learn-btn">LEARN</button></div></div>
+            </div>
+            <div class="live-meter"><span class="eyebrow" style="width:44px">Live</span><div class="live-meter__track"><div class="live-meter__fill"></div></div><span>42%</span></div>
+            <div class="links-head"><strong>Links</strong><span>3 max · range is % of parameter</span></div>
+            <div class="link-row"><div><strong>Gain <span class="linked-badge" style="margin-left:5px">C1</span></strong><div class="path mono">root\app\drive\gain</div></div><div class="range"><div class="range__labels"><span>0%</span><span>100%</span></div><div class="range__bar"><i style="left:0;right:0"></i></div></div><span class="link-x">✕</span></div>
+            <div class="link-row"><div><strong>Mix</strong><div class="path mono">root\app\delay\mix</div></div><div class="range"><div class="range__labels"><span>20%</span><span>80%</span></div><div class="range__bar"><i style="left:20%;right:20%"></i></div></div><span class="link-x">✕</span></div>
+            <div class="add-link">+ Add link · search parameters in this preset</div>
+          </div>
+        </article>
+        <div class="collapsed-card"><span class="icon-btn">▸</span><strong>Controller 2</strong><span class="chip">MIDI CC 40</span><span class="chip">1 link</span><span class="chip chip--good">1 / 3</span></div>
+        <div class="collapsed-card"><span class="icon-btn">▸</span><strong>Controller 3</strong><span class="chip">Ctrl</span><span class="chip">No links</span><span class="chip">0 / 3</span></div>
+      </div>
+      <div class="drawer-foot">Expression pedal source uses the CTRL input · calibration stays in Settings → Audio &amp; pedal</div>
+    </aside>
+  </div>
+  <footer class="master-strip"><div class="master-title"><strong>Master</strong><span>Output</span></div><div class="master-knob">72</div><div class="master-group"><strong>Preset level</strong><span>−3.0 dB</span></div><div class="master-divider"></div><div class="master-group"><strong>Tempo</strong><span>118 BPM</span></div><div class="master-divider"></div><div class="master-btn"><span class="btn btn--sm"><span style="color:var(--accent)">◇</span> Controllers <span class="kbd">2</span></span></div><span class="chip chip--warn">Edited</span></footer>
+</section>
+
+<!-- ===================== 3. PARAMETER LINK MENU ===================== -->
+<section class="screen" id="screen-link-menu">
+  <header class="titlebar">
+    <div class="brand"><span class="brand__glyph">SS</span><span class="brand__name">STOMPSTATION</span></div>
+    <div class="preset-nav"><span class="icon-btn">‹</span><div><div class="preset-nav__name">SLO</div><div class="preset-nav__meta mono">SLOT 15 / 60</div></div><span class="icon-btn">›</span></div>
+    <div class="titlebar__state"><span class="chip chip--warn">Edited</span><span class="btn btn--sm">Save <span class="kbd">⌘S</span></span><span class="btn btn--sm btn--ghost">Patches</span><span class="chip chip--good">USB · LINKED</span></div>
+  </header>
+  <nav class="nav-tabs"><span class="tab tab--active">▦ Board <span class="tab__key">1</span></span><span class="tab">◉ Amp room</span><span class="tab">≋ Global EQ</span><span class="tab">▤ Library</span><span class="tab">⚙ Settings</span><span class="tab">▷ Stage mode</span><span class="tab">☁ TONE3000</span><div class="nav-context"><strong>SLO</strong><span>15 PATCHES · SYNCED</span></div></nav>
+  <div class="content">
+    <div class="board-wrap" style="grid-template-columns:230px 1fr 230px">
+      <section class="panel chain-panel"><span class="eyebrow">Board / signal path</span><h2>Signal chain</h2><div class="chain-block"><span class="chain-block__dot"></span><div><strong>Drive</strong><span>Fortin Grind</span></div></div><div class="chain-block"><span class="chain-block__dot"></span><div><strong>Amp</strong><span>SLO · NAM</span></div></div><div class="chain-block"><span class="chain-block__dot"></span><div><strong>Cab</strong><span>MESA 212</span></div></div><div class="chain-block"><span class="chain-block__dot"></span><div><strong>Delay</strong><span>root\app\delay</span></div></div></section>
+      <section class="panel inspector-panel" style="position:relative">
+        <div class="inspector-head"><div><span class="eyebrow">Inspector</span><h2>Drive</h2><p class="hint">Fortin Grind · 8 controls</p></div><span class="btn btn--sm">On</span></div>
+        <div class="control-row" style="position:relative">
+          <label>Gain <span class="linked-badge" style="margin-left:4px">C1</span></label>
+          <div class="slider"><div class="slider__fill" style="width:64%"></div><div class="slider__thumb" style="left:64%"></div></div>
+          <span class="control-val">0.0</span>
+          <span class="icon-btn" style="border-color:var(--accent-line);color:var(--accent);background:var(--accent-soft)">⋮</span>
+          <div class="mini-menu">
+            <div class="menu-label">Link Gain to</div>
+            <div class="menu-item menu-item--accent"><span><strong>Controller 1 <span class="linked-badge" style="margin-left:4px">Current</span></strong><small>Preset · 1 / 3 links used</small></span><span class="menu-check">✓</span></div>
+            <div class="menu-item menu-item--disabled"><span><strong>Controller 2</strong><small>Preset · 3 / 3 links used</small></span><span class="mono">full</span></div>
+            <div class="menu-item"><span><strong>Controller 3</strong><small>Preset · 0 / 3 links used</small></span><span class="mono">›</span></div>
+            <div class="menu-sep"></div>
+            <div class="menu-label">Global</div>
+            <div class="menu-item"><span><strong>Global Controller 1</strong><small>0 / 3 links · applies to every preset</small></span><span class="mono">›</span></div>
+            <div class="menu-item"><span><strong>Global Controller 2</strong><small>1 / 3 links · applies to every preset</small></span><span class="mono">›</span></div>
+            <div class="menu-item"><span><strong>Global Controller 3</strong><small>0 / 3 links · applies to every preset</small></span><span class="mono">›</span></div>
+            <div class="menu-sep"></div>
+            <div class="menu-item"><span><strong>Remove link</strong><small>Remove from Controller 1</small></span><span class="mono" style="color:var(--bad)">✕</span></div>
+          </div>
+        </div>
+        <div class="control-row"><label>Low</label><div class="slider"><div class="slider__fill" style="width:45%"></div><div class="slider__thumb" style="left:45%"></div></div><span class="control-val">0.0</span><span class="icon-btn">⋮</span></div>
+        <div class="control-row"><label>Mid</label><div class="slider"><div class="slider__fill" style="width:45%"></div><div class="slider__thumb" style="left:45%"></div></div><span class="control-val">0.0</span><span class="icon-btn">⋮</span></div>
+        <div class="control-row"><label>Treble</label><div class="slider"><div class="slider__fill" style="width:45%"></div><div class="slider__thumb" style="left:45%"></div></div><span class="control-val">0.0</span><span class="icon-btn">⋮</span></div>
+        <div class="control-row"><label>Level</label><div class="slider"><div class="slider__fill" style="width:53%"></div><div class="slider__thumb" style="left:53%"></div></div><span class="control-val">53.0</span><span class="icon-btn">⋮</span></div>
+        <div style="margin-top:16px;padding:11px;border:1px solid var(--hairline-soft);border-radius:8px;background:#171411"><span class="eyebrow">Linked parameters</span><div class="small-row" style="margin-top:7px"><span>Gain · Controller 1</span><span>0–100%</span></div><div class="small-row" style="margin-top:5px"><span>Delay Mix · Global Controller 2</span><span>20–80%</span></div></div>
+      </section>
+      <aside class="panel" style="padding:12px"><span class="eyebrow">Tip</span><p class="hint" style="margin-top:8px">A parameter can be linked to more than one controller. The badge shows the first active link.</p><div class="muted-line"></div><span class="eyebrow">Scope</span><p class="hint" style="margin-top:8px">Preset links save with the patch. Global links persist across every preset.</p></aside>
+    </div>
+  </div>
+  <footer class="master-strip"><div class="master-title"><strong>Master</strong><span>Output</span></div><div class="master-knob">72</div><div class="master-group"><strong>Preset level</strong><span>−3.0 dB</span></div><div class="master-divider"></div><div class="master-group"><strong>Tempo</strong><span>118 BPM</span></div><div class="master-divider"></div><div class="master-btn"><span class="btn btn--sm"><span style="color:var(--accent)">◇</span> Controllers <span class="kbd">2</span></span></div><span class="chip chip--warn">Edited</span></footer>
+</section>
+
+<!-- ===================== 4. MIDI PC MAP ===================== -->
+<section class="screen" id="screen-pc-map">
+  <header class="titlebar"><div class="brand"><span class="brand__glyph">SS</span><span class="brand__name">STOMPSTATION</span></div><div class="preset-nav"><div><div class="preset-nav__name">SLO</div><div class="preset-nav__meta mono">SLOT 15 / 60</div></div></div><div class="titlebar__state"><span class="chip chip--warn">Edited</span><span class="btn btn--sm">Save</span><span class="chip chip--good">USB · LINKED</span></div></header>
+  <nav class="nav-tabs"><span class="tab tab--active">▦ Board</span><span class="tab">◉ Amp room</span><span class="tab">≋ Global EQ</span><span class="tab">▤ Library</span><span class="tab">⚙ Settings</span><span class="tab">▷ Stage mode</span><span class="tab">☁ TONE3000</span><div class="nav-context"><strong>SLO</strong><span>15 PATCHES</span></div></nav>
+  <div class="content">
+    <div class="board-wrap"><section class="panel chain-panel"><span class="eyebrow">Board / signal path</span><h2>Signal chain</h2><div class="chain-block"><span class="chain-block__dot"></span><div><strong>Drive</strong><span>Fortin Grind</span></div></div><div class="chain-block"><span class="chain-block__dot"></span><div><strong>Amp</strong><span>SLO</span></div></div><div class="chain-block"><span class="chain-block__dot"></span><div><strong>Delay</strong><span>root\app\delay</span></div></div></section><section class="panel inspector-panel"><span class="eyebrow">Inspector</span><h2>Amp</h2><p class="hint">SLO · fixed slot</p><div style="height:180px"></div></section><aside class="panel" style="padding:12px"><span class="eyebrow">Device</span><p class="hint" style="margin-top:8px">USB · 694 nodes</p></aside></div>
+    <div class="modal-scrim"></div>
+    <div class="modal">
+      <div class="modal-head"><div><span class="eyebrow">Patch actions · MIDI PC</span><h2>Program change map</h2><p class="hint">PC 0 recalls 01A, PC 59 recalls 20C. The pedal has 60 slots in 20 banks of 3.</p></div><span class="icon-btn">✕</span></div>
+      <div class="modal-toolbar"><span class="chip chip--warn">30 PCs fall back to 01A</span><span class="chip">60 entries</span><span class="btn btn--sm btn--ghost">Reset to slot order</span><span class="btn btn--sm btn--ghost">Discard</span><span class="chip chip--accent" style="margin-left:auto">1 change</span></div>
+      <div class="modal-body">
+        <div class="pc-grid-wrap">
+          <div class="pc-grid">
+            <div class="bank-label">Bank 01</div>
+            <div class="pc-cell pc-cell--active" style="position:relative"><div class="pc-cell__top"><span class="pc-cell__pc">PC 0</span><span class="chip" style="height:16px;padding:0 5px">01A</span></div><strong>Brave</strong><small>Narrow headroom</small>
+              <div class="preset-picker">
+                <div class="picker-row"><span>Brave</span><span class="mono">01A</span></div>
+                <div class="picker-row picker-row--active"><span>LC</span><span class="mono">01B</span><span>✓</span></div>
+                <div class="picker-row"><span>Purple Plexi</span><span class="mono">01C</span></div>
+                <div class="picker-row"><span>5150</span><span class="mono">02A</span></div>
+                <div class="picker-row"><span>Mesa Single</span><span class="mono">02B</span></div>
+                <div class="picker-row"><span>Tone King</span><span class="mono">02C</span></div>
+              </div>
+            </div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 1</span><span class="chip" style="height:16px;padding:0 5px">01B</span></div><strong>LC</strong><small>Lead</small></div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 2</span><span class="chip" style="height:16px;padding:0 5px">01C</span></div><strong>Purple Plexi</strong><small>Crunch</small></div>
+            <div class="bank-label">Bank 02</div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 3</span><span class="chip" style="height:16px;padding:0 5px">02A</span></div><strong>5150</strong><small>Rhythm</small></div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 4</span><span class="chip" style="height:16px;padding:0 5px">02B</span></div><strong>Mesa Single</strong><small>Lead</small></div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 5</span><span class="chip" style="height:16px;padding:0 5px">02C</span></div><strong>Tone King</strong><small>Clean</small></div>
+            <div class="bank-label">Bank 03</div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 6</span><span class="chip" style="height:16px;padding:0 5px">03A</span></div><strong>AC30</strong><small>Clean</small></div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 7</span><span class="chip" style="height:16px;padding:0 5px">03B</span></div><strong>BC30</strong><small>Edge</small></div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 8</span><span class="chip" style="height:16px;padding:0 5px">03C</span></div><strong>SWCON</strong><small>Clean</small></div>
+            <div class="bank-label">Bank 04</div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 9</span><span class="chip" style="height:16px;padding:0 5px">04A</span></div><strong>TWExpress</strong><small>Crunch</small></div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 10</span><span class="chip" style="height:16px;padding:0 5px">04B</span></div><strong>MatchSpark</strong><small>Lead</small></div>
+            <div class="pc-cell"><div class="pc-cell__top"><span class="pc-cell__pc">PC 11</span><span class="chip" style="height:16px;padding:0 5px">04C</span></div><strong>Mars Plexi</strong><small>Crunch</small></div>
+          </div>
+          <p class="footnote">Scroll for banks 05–20 · click any cell to choose a preset</p>
+        </div>
+        <aside class="pc-side">
+          <div class="side-card"><h3>Current draft</h3><p class="hint">1 change · PC 0 → 01B · LC</p><p class="hint" style="margin-top:6px;color:var(--warn)">30 PCs still recall 01A. Reset to slot order to map every PC to its own slot.</p></div>
+          <div class="side-card"><h3>Write shape</h3><p class="hint">One write sends all 60 entries:</p><p class="mono" style="font-size:8px;line-height:1.5;word-break:break-all;color:var(--text-2);margin:6px 0 0">root\cpst:{"value":[0,1,2,…39]}</p></div>
+          <div class="side-card"><h3>Scope</h3><p class="hint">Program change mapping is global. It is not stored inside a preset and does not mark the patch dirty.</p></div>
+          <div class="side-card"><h3>Concurrent edit</h3><p class="hint">If the map changes on the pedal while this is open, Apply asks Reload or Overwrite. It never merges.</p></div>
+          <div class="empty-state" style="border-color:rgba(111,215,155,.3);color:var(--led)">Write verified 2026-12-06 · full 60-entry read-back passed</div>
+        </aside>
+      </div>
+      <div class="modal-foot"><p class="hint">Apply writes one 60-entry array after read-modify-write validation.</p><span class="btn btn--sm">Cancel</span><span class="btn btn--sm btn--accent">Apply map</span></div>
+    </div>
+  </div>
+  <footer class="master-strip"><div class="master-title"><strong>Master</strong><span>Output</span></div><div class="master-knob">72</div><div class="master-group"><strong>Preset level</strong><span>−3.0 dB</span></div><div class="master-btn"><span class="btn btn--sm"><span style="color:var(--accent)">◇</span> Controllers <span class="kbd">2</span></span></div></footer>
+</section>
+
+<!-- ===================== 5. STATES ===================== -->
+<section class="screen" id="screen-states">
+  <header class="titlebar"><div class="brand"><span class="brand__glyph">SS</span><span class="brand__name">STOMPSTATION</span></div><div class="preset-nav"><div><div class="preset-nav__name">MIDI controller states</div><div class="preset-nav__meta mono">LEARN · FULL · LINK STATES · UNSUPPORTED</div></div></div><div class="titlebar__state"><span class="chip chip--good">USB · LINKED</span></div></header>
+  <nav class="nav-tabs"><span class="tab tab--active">▦ Board</span><span class="tab">◉ Amp room</span><span class="tab">≋ Global EQ</span><span class="tab">▤ Library</span><span class="tab">⚙ Settings</span><span class="tab">▷ Stage mode</span><span class="tab">☁ TONE3000</span><div class="nav-context"><strong>SLO</strong><span>15 PATCHES</span></div></nav>
+  <div class="content">
+    <div class="states-wrap">
+      <section class="panel state-card">
+        <div class="state-card__head"><span class="pulse"></span><h3>Learn waiting</h3><span class="chip chip--warn">Controller 1</span></div>
+        <p class="hint">LEARN is ON on the pedal. The first MIDI CC locks the address; the app only toggles the flag and watches the tree.</p>
+        <div class="state-note"><div class="small-row"><strong>Address</strong><span class="mono">waiting…</span></div><div class="small-row" style="margin-top:7px"><strong>Learn</strong><span class="mono" style="color:var(--accent)">ON</span></div><div class="small-row" style="margin-top:7px"><strong>Action</strong><span class="mono">send any CC</span></div></div>
+        <div class="split-row"><span class="learn-btn learn-btn--stop">STOP LEARN</span><span class="chip">60 s timeout</span></div>
+      </section>
+      <section class="panel state-card">
+        <div class="state-card__head"><h3>Controller full</h3><span class="chip chip--warn">Controller 2</span></div>
+        <p class="hint">The parameter menu disables a controller with three links. The drawer can replace a link deliberately.</p>
+        <div class="state-note"><div class="menu-item menu-item--disabled" style="padding:6px 0"><span><strong>Controller 2</strong><small>Preset · 3 / 3 links used</small></span><span class="mono">full</span></div><div class="menu-item" style="padding:6px 0"><span><strong>Global Controller 1</strong><small>0 / 3 links used</small></span><span class="mono">›</span></div></div>
+      </section>
+      <section class="panel state-card">
+        <div class="state-card__head"><h3>Link states</h3><span class="chip chip--accent">Controller 2</span></div>
+        <p class="hint">Only “missing” is a broken-link warning. Inactive targets are expected for global links; unsupported targets are kept but cannot be extended.</p>
+        <div class="state-note"><div class="small-row"><strong>Active · Drive — Gain</strong><span class="mono" style="color:var(--led)">current preset</span></div><div class="small-row" style="margin-top:6px"><strong>Inactive · Amp — Gain</strong><span class="mono">not in this preset</span></div><div class="small-row" style="margin-top:6px"><strong>Unsupported · PNAM — Boost</strong><span class="mono">discrete switch</span></div><div class="small-row" style="margin-top:6px"><strong class="broken">Missing · Drive — Gain</strong><span class="mono">path gone</span></div></div>
+      </section>
+      <section class="panel state-card">
+        <div class="state-card__head"><h3>Unsupported firmware</h3><span class="chip chip--warn">Read-only</span></div>
+        <p class="hint">If the controller nodes are absent, the MIDI page still shows channel, fixed CC, and PC map when available.</p>
+        <div class="empty-state" style="border-color:rgba(240,193,92,.3);color:var(--warn)">This firmware does not expose assignable controllers. Fixed CC and program change mapping remain available.</div>
+      </section>
+    </div>
+  </div>
+  <footer class="master-strip"><div class="master-title"><strong>Master</strong><span>Output</span></div><div class="master-knob">72</div><div class="master-group"><strong>Preset level</strong><span>−3.0 dB</span></div><div class="master-btn"><span class="btn btn--sm"><span style="color:var(--accent)">◇</span> Controllers <span class="kbd">2</span></span></div></footer>
+</section>
+
+</body>
+</html>

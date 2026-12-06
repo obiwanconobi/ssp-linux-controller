@@ -359,6 +359,31 @@ Save As creates a new preset slot on this firmware. Existing names are rejected
 since 0.4.1 by the dialog, the store, and the device core; the firmware does not
 overwrite an existing preset, and the UI no longer claims it will.
 
+## MIDI controller probes (2026-12-06, firmware 2.5.3)
+
+A read-only browse confirmed the MIDI tree: `midi_a`, `cpst`, `midi_tempo`,
+`_cc1..22`, three preset controllers (`app\output\pst\ctl1..3`), and three global
+controllers (`settings\misc\ctl3..5`). Each controller carries `src`,
+`opt1_address`, `lrn`, `_st`, and three `lnk`/`min`/`max` groups.
+
+Reversible writes were made against the live edit buffer and restored; no preset
+save was issued. Every write was followed by a node read-back:
+
+- channel `0 → 1 → 0`, source `MIDI CC → Ctrl → MIDI CC`, address `32 → 33 → 32`,
+  and learn `OFF → ON → OFF` all read back correctly;
+- preset link empty → `root\app\drive\gain` → empty and a 0–100 → 20–80 → 0–100
+  range change read back correctly;
+- global link empty → `root\app\drive\gain` → empty read back correctly;
+- `root\cpst` accepted a full 60-entry no-op write, a real PC0→preset-1 change,
+  and the original restore; all read back exactly.
+
+A fresh preset export after the probes confirmed the stored `.pst` still had an
+empty `ctl1\lnk3\lnk`, range 0/100, and address 32. `lrn` is not present in the
+stored `.pst` at all, so it is transient learn state and must not mark a preset
+edited by itself. Still to test with a MIDI source/controller: actual PC recall,
+real CC learn, save/reload of a preset link, and global-link persistence across a
+preset change.
+
 ## Remaining validation procedure
 
 Use [`REMAINING_VALIDATION.md`](REMAINING_VALIDATION.md) for the step-by-step
