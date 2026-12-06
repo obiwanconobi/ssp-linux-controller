@@ -35,7 +35,13 @@ describe('StompStation Android save picker', () => {
     await browser.switchAppiumContext('NATIVE_APP');
     const nameField = $('android=new UiSelector().className("android.widget.EditText")');
     await nameField.waitForDisplayed({ timeout: 20_000 });
+    // The picker opens with the source capture name pre-filled. setValue()
+    // appends on the Android EditText, so clear it first or the saved file
+    // becomes "TJ3 58BND310.wavStompStationSave-...wav".
+    await nameField.click();
+    await nameField.clearValue();
     await nameField.setValue(SAVE_NAME);
+    expect(await nameField.getText()).toBe(SAVE_NAME);
     const saveButton = $('android=new UiSelector().resourceId("android:id/button1")');
     await saveButton.waitForDisplayed({ timeout: 10_000 });
     await saveButton.click();
