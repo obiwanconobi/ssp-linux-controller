@@ -215,6 +215,21 @@ describe('MidiControllersDrawer', () => {
     expect(setControllerLearn).toHaveBeenCalledWith(PRESET_CTL1, false);
   });
 
+  it('stops learn when switching scope tabs', async () => {
+    const midi = cloneMidi(DEMO_MIDI);
+    midi.controllers.find((controller) => controller.path === PRESET_CTL1)!.learn = true;
+    useAppStore.setState({ midi });
+    const setControllerLearn = vi.fn();
+    useAppStore.setState({ setControllerLearn });
+
+    const { root } = renderDrawer();
+    await act(async () => root.render(<MidiControllersDrawer />));
+
+    await click(buttonByText('Global')!);
+
+    expect(setControllerLearn).toHaveBeenCalledWith(PRESET_CTL1, false);
+  });
+
   it('shows an empty state when no controllers are exposed', async () => {
     const midi = cloneMidi(DEMO_MIDI);
     midi.controllers = [];

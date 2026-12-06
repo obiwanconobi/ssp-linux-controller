@@ -3296,7 +3296,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     // address change can still mark a preset edited.
     tauriClient
       .setControllerLearn(path, false)
-      .then((snapshot) => detectLearnEnds(snapshot))
+      .then((snapshot) => detectLearnEnds(snapshot, path))
       .catch((error) => {
         get().notify(ipcErrorMessage(error), 'bad');
         void get().refreshDevice();
@@ -3400,7 +3400,9 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     } catch (error) {
       get().notify(ipcErrorMessage(error), 'bad');
       void get().refreshDevice();
-      return null;
+      // A device failure is not the demo-success `null` result: the dialog
+      // must keep its draft and stay open instead of pretending it applied.
+      throw error;
     }
   },
 
@@ -4001,15 +4003,37 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     if (snapshot.revision < state.save.revision) return;
     lastDeviceSnapshot = snapshot;
 
-    // Detect controllers whose learn just ended so a changed address can mark
-    // the preset edited.
-    detectLearnEnds(snapshot);
-
     const incoming = snapshot.chain.blocks;
     const sameChain =
       incoming.length === state.blocks.length &&
       incoming.every((block, index) => block.path === state.blocks[index].id);
     const presetChanged = snapshot.preset.current !== state.preset.current;
+
+    if (presetChanged) {
+      // An external preset change invalidates any local learn session. Drop
+      // the baseline first so the new preset's `lrn=OFF` cannot be mistaken
+      // for a learn ending and dirty the preset we are switching to.
+      const learning = midiLearningPaths();
+      resetMidiLearnTracking();
+      if (learning.size > 0) {
+        for (const path of learning) {
+          tauriClient.setControllerLearn(path, false).catch(() => undefined);
+        }
+        useAppStore.setState((current) => ({
+          midi: {
+            ...current.midi,
+            controllers: current.midi.controllers.map((controller) =>
+              learning.has(controller.path) ? { ...controller, learn: false } : controller,
+            ),
+          },
+        }));
+      }
+    } else {
+      // Detect controllers whose learn just ended so a changed address can
+      // mark the preset edited.
+      detectLearnEnds(snapshot);
+    }
+
     const signature = `${snapshot.preset.current}|${incoming.map((block) => block.path).join('|')}`;
     if (!sameChain || presetChanged) {
       if (signature !== lastExternalSignature) {
@@ -4263,21 +4287,37 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   disconnect: () => {
     userDisconnected = true;
+    const state = get();
+    const learning = midiLearningPaths();
     pendingBlockWrites.clear();
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
     recentLocalBlockWrites.clear();
     resetMidiLearnTracking();
     lastDeviceSnapshot = null;
-    if (get().connection.mode === 'device') {
+    if (state.connection.mode === 'device') {
+      // Stop tracked learns before the socket closes. The calls queue in
+      // order, so each OFF write reaches the pedal before the disconnect.
+      for (const path of learning) {
+        tauriClient.setControllerLearn(path, false).catch(() => undefined);
+      }
       tauriClient.disconnect().catch((error) => get().notify(ipcErrorMessage(error), 'bad'));
     }
-    set((state) => ({
+    set((current) => ({
       conflicts: [],
       deviceUndoStack: [],
       deviceRedoStack: [],
+      midi:
+        learning.size > 0
+          ? {
+              ...current.midi,
+              controllers: current.midi.controllers.map((controller) =>
+                learning.has(controller.path) ? { ...controller, learn: false } : controller,
+              ),
+            }
+          : current.midi,
       connection: {
-        ...state.connection,
+        ...current.connection,
         connected: false,
         connecting: false,
         autoSearch: 'idle',
@@ -4743,11 +4783,24 @@ function resetMidiLearnTracking(): void {
 }
 
 /**
- * Stop learn on one controller: clear its tracking, mark it not learning
- * locally, and (on a device) write `lrn=OFF`.
+ * Paths with a learn session that still need an OFF write. Tracking can be
+ * present even when the local `learn` flag has already been cleared, so use
+ * both sources.
+ */
+function midiLearningPaths(): Set<string> {
+  const paths = new Set(midiLearnStarts.keys());
+  for (const controller of useAppStore.getState().midi.controllers) {
+    if (controller.learn) paths.add(controller.path);
+  }
+  return paths;
+}
+
+/**
+ * Stop learn on one controller: mark it not learning locally, then (on a
+ * device) write `lrn=OFF`. Keep the start baseline until the OFF snapshot
+ * arrives so a learned address still marks the preset edited.
  */
 async function stopLearnForPath(path: string): Promise<void> {
-  midiLearnStarts.delete(path);
   const timer = midiLearnTimers.get(path);
   if (timer) {
     clearTimeout(timer);
@@ -4762,10 +4815,16 @@ async function stopLearnForPath(path: string): Promise<void> {
     },
   }));
   if (useAppStore.getState().connection.mode === 'device') {
-    await tauriClient.setControllerLearn(path, false).catch((error) => {
+    try {
+      const snapshot = await tauriClient.setControllerLearn(path, false);
+      detectLearnEnds(snapshot, path);
+    } catch (error) {
+      // Keep the baseline: the next poll can still observe the learn ending.
       useAppStore.getState().notify(ipcErrorMessage(error), 'bad');
       void useAppStore.getState().refreshDevice();
-    });
+    }
+  } else {
+    midiLearnStarts.delete(path);
   }
 }
 
@@ -4808,11 +4867,12 @@ async function stopMidiLearn(): Promise<void> {
  * Watch a fresh snapshot for controllers whose learn just ended and mark the
  * preset edited only when the address changed on a preset-scope controller.
  */
-function detectLearnEnds(snapshot: RustSnapshot): void {
+function detectLearnEnds(snapshot: RustSnapshot, onlyPath?: string): void {
   if (midiLearnStarts.size === 0) return;
   const controllers = snapshot.midi?.controllers ?? [];
   let presetEdited = false;
   for (const [path, start] of [...midiLearnStarts.entries()]) {
+    if (onlyPath !== undefined && path !== onlyPath) continue;
     const controller = controllers.find((candidate) => candidate.path === path);
     if (!controller || controller.learn) continue;
     midiLearnStarts.delete(path);

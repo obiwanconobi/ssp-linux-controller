@@ -4522,6 +4522,22 @@
   font-weight: 500;
 }
 
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.settings-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
 .settings-toggle {
   flex: 0 0 auto;
 }
@@ -7106,6 +7122,19 @@
   .midi-picker__item {
     min-height: 44px;
   }
+
+  .midi-drawer .midi-card__address .input {
+    min-height: 44px;
+    max-width: none;
+  }
+
+  .midi-drawer .midi-link__range input[type='range'] {
+    height: 44px;
+  }
+
+  .settings-midi-action {
+    min-height: 44px;
+  }
 }
 
 /* ===========================================================================
@@ -7430,5 +7459,27 @@
   .midi-pc__conflict-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+
+  .midi-pc-dialog .btn,
+  .midi-pc-picker__item {
+    min-height: 44px;
+  }
+
+  .midi-pc-picker {
+    /* The preset picker is a full-screen phone sheet, not a 358px popover. */
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+    padding-right: calc(14px + env(safe-area-inset-right, 0px));
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    padding-left: calc(14px + env(safe-area-inset-left, 0px));
+    transform: none;
+    border-radius: 0;
   }
 }

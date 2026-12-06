@@ -1285,6 +1285,21 @@
   border-color: var(--accent);
 }
 
+/* Touch devices have no hover, so keep the Inspector link affordance visible
+   and large enough to hit. */
+@media (hover: none), (pointer: coarse) {
+  .control-link-menu {
+    top: -10px;
+    right: -10px;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    opacity: 1;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  }
+}
+
 .control-link-badge {
   position: absolute;
   top: -4px;

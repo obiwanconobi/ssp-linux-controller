@@ -102,7 +102,7 @@ const client = {
   setMidiChannel: vi.fn(async () => fixture.snapshot),
   setControllerSource: vi.fn(async () => fixture.snapshot),
   setControllerAddress: vi.fn(async () => fixture.snapshot),
-  setControllerLearn: vi.fn(async () => fixture.snapshot),
+  setControllerLearn: vi.fn(async (_path: string, _on: boolean) => fixture.snapshot),
   setControllerLink: vi.fn(async () => fixture.snapshot),
   setControllerRange: vi.fn(async () => fixture.snapshot),
   setMidiPcMap: vi.fn(
@@ -1537,5 +1537,131 @@ describe('MIDI store actions', () => {
     expect(result?.status).toBe('conflict');
     expect(useAppStore.getState().midi.pcMap?.entries).toEqual(original);
     expect(useAppStore.getState().save.edited).toBe(false);
+  });
+
+  it('disconnect writes LEARN OFF for tracked controllers before disconnecting', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.getState().setControllerLearn(PRESET, true);
+    client.setControllerLearn.mockClear();
+    client.disconnect.mockClear();
+
+    useAppStore.getState().disconnect();
+
+    expect(client.setControllerLearn).toHaveBeenCalledWith(PRESET, false);
+    expect(client.disconnect).toHaveBeenCalled();
+    expect(client.setControllerLearn.mock.invocationCallOrder[0]).toBeLessThan(
+      client.disconnect.mock.invocationCallOrder[0],
+    );
+    expect(
+      useAppStore.getState().midi.controllers.find((item) => item.path === PRESET)?.learn,
+    ).toBe(false);
+  });
+
+  it('timeout stop still marks a changed learned address dirty', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+
+    const learned = structuredClone(fixture.snapshot);
+    learned.midi = midiView({
+      controllers: [
+        presetController({
+          learn: false,
+          address: { ...presetController().address!, value: 43 },
+        }),
+        globalController(),
+      ],
+    });
+    learned.revision = useAppStore.getState().save.revision;
+    client.setControllerLearn.mockImplementation(async (_path, on) =>
+      on ? fixture.snapshot : learned,
+    );
+
+    vi.useFakeTimers();
+    try {
+      useAppStore.getState().setControllerLearn(PRESET, true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(client.setControllerLearn).toHaveBeenCalledWith(PRESET, false);
+      expect(useAppStore.getState().save.edited).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      client.setControllerLearn.mockImplementation(async () => fixture.snapshot);
+    }
+  });
+
+  it('starting a second learn keeps the first learned-address dirty mark', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+
+    const learned = structuredClone(fixture.snapshot);
+    learned.midi = midiView({
+      controllers: [
+        presetController({
+          learn: false,
+          address: { ...presetController().address!, value: 43 },
+        }),
+        globalController(),
+      ],
+    });
+    learned.revision = useAppStore.getState().save.revision;
+    client.setControllerLearn.mockImplementation(async (_path, on) =>
+      on ? fixture.snapshot : learned,
+    );
+
+    try {
+      useAppStore.getState().setControllerLearn(PRESET, true);
+      useAppStore.getState().setControllerLearn(GLOBAL, true);
+      await vi.waitFor(() =>
+        expect(client.setControllerLearn).toHaveBeenCalledWith(PRESET, false),
+      );
+      await vi.waitFor(() => expect(useAppStore.getState().save.edited).toBe(true));
+    } finally {
+      client.setControllerLearn.mockImplementation(async () => fixture.snapshot);
+      useAppStore.getState().disconnect();
+    }
+  });
+
+  it('an external preset change clears learn tracking before detection', async () => {
+    await connect();
+    applyMidi(midiView());
+    useAppStore.setState((state) => ({ save: { ...state.save, edited: false } }));
+    useAppStore.getState().setControllerLearn(PRESET, true);
+    client.setControllerLearn.mockClear();
+
+    const external = structuredClone(fixture.snapshot);
+    external.preset.current = 'Another patch';
+    external.midi = midiView({
+      controllers: [
+        presetController({
+          learn: false,
+          address: { ...presetController().address!, value: 43 },
+        }),
+        globalController(),
+      ],
+    });
+    external.revision = useAppStore.getState().save.revision;
+
+    useAppStore.getState().applyDeviceSnapshot(external);
+
+    expect(useAppStore.getState().save.edited).toBe(false);
+    expect(client.setControllerLearn).toHaveBeenCalledWith(PRESET, false);
+  });
+
+  it('a device error on PC-map apply is not treated as demo success', async () => {
+    await connect();
+    applyMidi(midiView());
+    const original = Array.from({ length: 60 }, (_, index) => index);
+    const draft = Array.from({ length: 60 }, (_, index) => (index + 1) % 60);
+    const failure = { code: 'io', message: 'the write failed' };
+    client.setMidiPcMap.mockRejectedValueOnce(failure);
+
+    await expect(
+      useAppStore.getState().applyMidiPcMap(draft, original, false),
+    ).rejects.toBe(failure);
+
+    expect(useAppStore.getState().midi.pcMap?.entries).toEqual(original);
+    expect(useAppStore.getState().toast?.message).toContain('the write failed');
   });
 });

@@ -858,10 +858,7 @@ impl Actor {
                 password,
                 reply,
             } => {
-                let result = self
-                    .with_device(|device| device.set_wifi_credentials(&ssid, password.as_deref()));
-                self.after_write(WRITE_COOLDOWN);
-                let _ = reply.send(result);
+                self.write_wifi(generation, reply, &ssid, password.as_deref());
             }
             ActorCommand::FactoryReset { reply } => {
                 self.write_unit(generation, reply, DESTRUCTIVE_COOLDOWN, |device| {
@@ -1765,6 +1762,34 @@ impl Actor {
         let _ = reply.send(result);
     }
 
+    /// Write Wi-Fi credentials through the generation guard.
+    ///
+    /// Changing credentials over the pedal's own Wi-Fi session would cut the
+    /// link that is carrying the write, so reject it at the actor layer even
+    /// when a caller bypasses the UI guard.
+    fn write_wifi(
+        &mut self,
+        generation: u64,
+        reply: Reply<WifiStatus>,
+        ssid: &str,
+        password: Option<&str>,
+    ) {
+        let Some(reply) = self.gate(generation, reply) else {
+            return;
+        };
+        if self.is_network() {
+            let _ = reply.send(Err(IpcError::from(ProtocolError::Unsupported(
+                "change Wi-Fi settings over USB or Bluetooth; applying them over the current \
+                 Wi-Fi session would disconnect the pedal"
+                    .into(),
+            ))));
+            return;
+        }
+        let result = self.with_device(|device| device.set_wifi_credentials(ssid, password));
+        self.after_write(WRITE_COOLDOWN);
+        let _ = reply.send(result);
+    }
+
     /// Apply a full 60-entry PC map through the generation guard, returning the
     /// typed [`MidiPcMapApplyResult`] instead of a bare snapshot.
     ///
@@ -1919,7 +1944,7 @@ impl Actor {
 mod tests {
     use super::*;
     use stomp_protocol::command;
-    use stomp_transport::{ScriptedTransport, Step, Transport};
+    use stomp_transport::{ScriptedTransport, Step, TcpTransport, Transport};
 
     #[test]
     fn wifi_commands_are_classified_for_the_pending_write_counter() {
@@ -2041,6 +2066,35 @@ mod tests {
             .expect("stale unit write reply")
             .expect_err("stale unit write should fail");
         assert_eq!(error.code, "stale_connection");
+    }
+
+    #[test]
+    fn stale_generation_rejects_a_wifi_write() {
+        let mut actor = test_actor();
+        actor.generation.store(4, Ordering::SeqCst);
+        let (reply, mut response) = oneshot::channel();
+        actor.write_wifi(3, reply, "Studio Wi-Fi", Some("password1"));
+        let error = response
+            .try_recv()
+            .expect("stale wifi write reply")
+            .expect_err("stale wifi write should fail");
+        assert_eq!(error.code, "stale_connection");
+    }
+
+    #[test]
+    fn wifi_write_is_rejected_over_a_network_session() {
+        let mut actor = test_actor();
+        // A live TCP device reports a network transport, so the credential
+        // write must be rejected before it can cut the session.
+        actor.device = Some(Device::new(TcpTransport::new("127.0.0.1", 45678)));
+        let (reply, mut response) = oneshot::channel();
+        actor.write_wifi(0, reply, "Studio Wi-Fi", Some("password1"));
+        let error = response
+            .try_recv()
+            .expect("network wifi write reply")
+            .expect_err("network wifi write should fail");
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("USB or Bluetooth"));
     }
 
     #[test]

@@ -58,6 +58,13 @@ const type = async (input: HTMLInputElement | null, value: string) => {
   });
 };
 
+const check = async (input: HTMLInputElement | null) => {
+  if (!input) throw new Error('checkbox not found');
+  await act(async () => {
+    input.click();
+  });
+};
+
 const flush = async () => {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -135,6 +142,28 @@ describe('WifiSettingsCard', () => {
     await click(apply);
 
     expect(client.setWifiCredentials).toHaveBeenCalledWith('New Network', null);
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('clears a stored password when the open-network option is selected', async () => {
+    const client = fakeClient();
+    const { container, root } = await renderCard(client);
+    await openDialog(container);
+
+    const clear = document.querySelector<HTMLInputElement>('#wifi-clear-password');
+    expect(clear).toBeTruthy();
+    await check(clear);
+
+    // A stale password typed before toggling the option must not win.
+    await type(document.querySelector<HTMLInputElement>('#wifi-password'), 'unused-pass');
+    const apply = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Apply',
+    );
+    await click(apply);
+
+    expect(client.setWifiCredentials).toHaveBeenCalledWith(status.ssid, '');
 
     await act(async () => root.unmount());
     container.remove();

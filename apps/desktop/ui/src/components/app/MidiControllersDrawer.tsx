@@ -410,6 +410,13 @@ export const MidiControllersDrawer = () => {
     }
   };
 
+  const switchScope = (next: MidiScope) => {
+    if (scope === next) return;
+    // Leaving a scope hides its cards, so never leave a pedal learning.
+    stopLearn();
+    setScope(next);
+  };
+
   const handleOpenChange = (next: boolean) => {
     if (next) {
       setMidiControllersOpen(true);
@@ -469,7 +476,7 @@ export const MidiControllersDrawer = () => {
               id="midi-tab-preset"
               aria-selected={scope === 'preset'}
               aria-controls="midi-panel-preset"
-              onClick={() => setScope('preset')}
+              onClick={() => switchScope('preset')}
             >
               This preset
             </button>
@@ -479,7 +486,7 @@ export const MidiControllersDrawer = () => {
               id="midi-tab-global"
               aria-selected={scope === 'global'}
               aria-controls="midi-panel-global"
-              onClick={() => setScope('global')}
+              onClick={() => switchScope('global')}
             >
               Global
             </button>

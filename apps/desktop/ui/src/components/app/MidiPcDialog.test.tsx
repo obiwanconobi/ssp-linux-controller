@@ -183,6 +183,27 @@ describe('MidiPcDialog', () => {
     expect(cell(0)!.querySelector('.midi-pc__name')?.textContent).toBe('Preset 5');
   });
 
+  it('a rejected apply keeps the draft and the dialog open', async () => {
+    const applyMidiPcMap = vi.fn().mockRejectedValue(new Error('the write failed'));
+    useAppStore.setState({ applyMidiPcMap });
+    renderDialog();
+    await flush();
+
+    await click(cell(0));
+    await flush();
+    await click(document.body.querySelector('[data-slot="5"]'));
+    await flush();
+    await click(buttonByText('Apply map'));
+    await flush();
+
+    expect(applyMidiPcMap).toHaveBeenCalledTimes(1);
+    // A failed write must not be treated like the demo-success `null` result.
+    expect(cell(0)!.querySelector('.midi-pc__name')?.textContent).toBe('Preset 5');
+    expect(buttonByText('Apply map')?.disabled).toBe(false);
+    expect(useAppStore.getState().midiPcOpen).toBe(true);
+    expect(bodyText()).not.toContain('The PC map changed on the pedal');
+  });
+
   it('labels an empty preset slot as "Empty slot N"', async () => {
     renderDialog();
     await flush();

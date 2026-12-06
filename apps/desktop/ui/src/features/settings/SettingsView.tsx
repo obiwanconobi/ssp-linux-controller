@@ -1119,7 +1119,7 @@ export const SettingsView = () => {
                     </div>
                     <button
                       type="button"
-                      className="btn btn--sm"
+                      className="btn btn--sm settings-midi-action"
                       onClick={() =>
                         fixedCcRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
                       }
@@ -1159,7 +1159,7 @@ export const SettingsView = () => {
                   </div>
                   <button
                     type="button"
-                    className="btn btn--sm btn--primary"
+                    className="btn btn--sm btn--primary settings-midi-action"
                     onClick={(event) => openMidiControllers(undefined, event.currentTarget)}
                   >
                     Manage controllers
@@ -1215,7 +1215,7 @@ export const SettingsView = () => {
                   </div>
                   <button
                     type="button"
-                    className="btn btn--sm"
+                    className="btn btn--sm settings-midi-action"
                     disabled={!midi.pcMap}
                     onClick={(event) => openMidiPcMap(event.currentTarget)}
                   >

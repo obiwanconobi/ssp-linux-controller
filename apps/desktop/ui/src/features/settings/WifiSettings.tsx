@@ -54,6 +54,7 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
   const [ssid, setSsid] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [clearPassword, setClearPassword] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
   const [applying, setApplying] = useState(false);
@@ -97,6 +98,7 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
     setSsid(status.ssid);
     setPassword('');
     setConfirm('');
+    setClearPassword(false);
     setShowPassword(false);
     setFormError('');
     setDialogOpen(true);
@@ -104,7 +106,7 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
 
   const apply = async () => {
     if (!status) return;
-    const problem = validationError(ssid, password, confirm);
+    const problem = validationError(ssid, clearPassword ? '' : password, confirm);
     if (problem) {
       setFormError(problem);
       return;
@@ -112,7 +114,11 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
     setFormError('');
     setApplying(true);
     try {
-      const payload = password || (status.password_set ? null : '');
+      // A blank field means "keep the stored password". Clearing is explicit:
+      // the open-network option sends the empty string.
+      const payload = clearPassword
+        ? ''
+        : password || (status.password_set ? null : '');
       const next = await client.setWifiCredentials(ssid, payload);
       setStatus(next);
       setDialogOpen(false);
@@ -249,19 +255,31 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
                       : 'Empty for an open network'
                   }
                   onChange={(event) => setPassword(event.target.value)}
-                  disabled={applying}
+                  disabled={applying || clearPassword}
                 />
                 <button
                   type="button"
                   className="btn btn--sm"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword((value) => !value)}
-                  disabled={applying}
+                  disabled={applying || clearPassword}
                 >
                   {showPassword ? <EyeOff size={13} /> : <Eye size={13} />}
                 </button>
               </div>
-              {password && (
+              {status?.password_set && (
+                <label className="settings-check" htmlFor="wifi-clear-password">
+                  <input
+                    id="wifi-clear-password"
+                    type="checkbox"
+                    checked={clearPassword}
+                    onChange={(event) => setClearPassword(event.target.checked)}
+                    disabled={applying}
+                  />
+                  Clear password and use an open network
+                </label>
+              )}
+              {password && !clearPassword && (
                 <>
                   <label className="field-label" htmlFor="wifi-password-confirm">
                     Repeat password

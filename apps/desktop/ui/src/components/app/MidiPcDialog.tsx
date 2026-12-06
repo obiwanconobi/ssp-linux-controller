@@ -137,6 +137,9 @@ export const MidiPcDialog = () => {
       } else {
         setConflict([...result.current]);
       }
+    } catch {
+      // The store already notified the user. Keep base/draft untouched so the
+      // dialog stays dirty and open for a retry; only a demo `null` is success.
     } finally {
       setApplying(false);
     }
