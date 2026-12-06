@@ -7046,6 +7046,41 @@
 }
 
 @media (max-width: 620px) {
+  /* The Inspector link menu becomes a bottom sheet on phones. Radix positions
+     the content with a transformed popper wrapper, so anchor the wrapper to the
+     bottom and let the menu fill it (a transformed ancestor would otherwise
+     become the containing block for fixed children). */
+  [data-radix-popper-content-wrapper]:has(> .menu--link) {
+    position: fixed !important;
+    top: auto !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    width: 100vw !important;
+    min-width: 0 !important;
+    transform: none !important;
+    will-change: auto !important;
+  }
+
+  .menu--link {
+    position: static !important;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(70dvh, 560px);
+    padding: 6px 8px calc(10px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-window) var(--radius-window) 0 0;
+    border-bottom: 0;
+    animation: fade-in var(--dur-ui) var(--ease-out);
+  }
+
+  .menu--link .menu__item {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+
   .midi-drawer {
     /* Full-screen sheet on phones (the shared drawer shell leaves a 94vw gap). */
     width: 100vw;

@@ -20,6 +20,8 @@ const identityMap = (): number[] => Array.from({ length: SLOT_COUNT }, (_, index
 
 export const MidiPcDialog = () => {
   const open = useAppStore((state) => state.midiPcOpen);
+  const returnFocus = useAppStore((state) => state.midiPcReturnFocus);
+  const setReturnFocus = useAppStore((state) => state.setMidiPcReturnFocus);
   const setMidiPcOpen = useAppStore((state) => state.setMidiPcOpen);
   const pcMap = useAppStore((state) => state.midi.pcMap);
   const names = useAppStore((state) => state.preset.names);
@@ -209,10 +211,21 @@ export const MidiPcDialog = () => {
         <Dialog.Content
           className="dialog-content dialog-content--wide midi-pc-dialog"
           onCloseAutoFocus={(event) => {
-            // The dialog is opened from the preset rail's patch-actions menu item,
-            // which unmounts when the menu closes. Return focus to the stable
-            // patch-actions button in the preset rail.
-            const trigger = document.querySelector<HTMLElement>('[aria-label="Patch actions"]');
+            // The dialog is opened from a patch-actions menu item, which unmounts
+            // when the menu closes. Prefer the opener captured by the visible
+            // PresetRail instance (Board has a hidden rail below 860px); fall back
+            // to a visible patch-actions button only when that opener is gone.
+            const stored =
+              returnFocus?.isConnected && returnFocus.getClientRects().length > 0
+                ? returnFocus
+                : null;
+            const trigger =
+              stored ??
+              Array.from(
+                document.querySelectorAll<HTMLElement>('[aria-label="Patch actions"]'),
+              ).find((element) => element.getClientRects().length > 0) ??
+              null;
+            setReturnFocus(null);
             if (trigger) {
               event.preventDefault();
               trigger.focus();

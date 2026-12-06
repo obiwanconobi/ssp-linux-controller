@@ -94,6 +94,36 @@ try {
   assert((await page.locator('.mobile-chain').count()) === 0, 'editor should replace the chain pane');
   const editorHeight = await page.locator('.inspector--mobile').boundingBox();
   assert(editorHeight && editorHeight.height > 320, 'mobile editor is not using the available height');
+
+  // The Inspector link menu is a bottom sheet on phones: full width, anchored
+  // to the bottom, scrollable, and with 44px rows.
+  const phoneViewport = page.viewportSize();
+  const mobileLinkTrigger = page.locator('.inspector--mobile .control-link-menu').first();
+  assert(await mobileLinkTrigger.isVisible(), 'mobile Inspector has no link-menu trigger');
+  await mobileLinkTrigger.click();
+  await page.waitForSelector('.menu--link');
+  const linkMenuBox = await page.locator('.menu--link').boundingBox();
+  assert(
+    linkMenuBox &&
+      phoneViewport &&
+      Math.abs(linkMenuBox.width - phoneViewport.width) <= 2 &&
+      Math.abs(linkMenuBox.y + linkMenuBox.height - phoneViewport.height) <= 2,
+    'mobile link menu is not a full-width bottom sheet',
+  );
+  const linkItemHeights = await page
+    .locator('.menu--link .menu__item')
+    .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
+  assert(
+    linkItemHeights.length > 0 && linkItemHeights.every((height) => height >= 44),
+    'mobile link-menu rows are below the 44px touch target',
+  );
+  const linkOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  assert(linkOverflow <= 2, `mobile link menu has horizontal overflow (${linkOverflow}px)`);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.menu--link', { state: 'detached' });
+
   await page.locator('.inspector__back-btn').click();
   await page.waitForSelector('.mobile-block-card');
 

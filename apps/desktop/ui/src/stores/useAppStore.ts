@@ -136,6 +136,8 @@ interface AppStore {
   midi: MidiState;
   midiControllersOpen: boolean;
   midiPcOpen: boolean;
+  midiControllersReturnFocus: HTMLElement | null;
+  midiPcReturnFocus: HTMLElement | null;
   midiScope?: MidiScope;
   activity: ActivityEntry[];
   uploads: UploadTask[];
@@ -225,10 +227,12 @@ interface AppStore {
     expectedBase: number[] | null,
     force?: boolean,
   ) => Promise<MidiPcMapApplyResult | null>;
-  openMidiControllers: (scope?: MidiScope) => void;
-  openMidiPcMap: () => void;
+  openMidiControllers: (scope?: MidiScope, opener?: HTMLElement | null) => void;
+  openMidiPcMap: (opener?: HTMLElement | null) => void;
   setMidiControllersOpen: (open: boolean) => void;
   setMidiPcOpen: (open: boolean) => void;
+  setMidiControllersReturnFocus: (target: HTMLElement | null) => void;
+  setMidiPcReturnFocus: (target: HTMLElement | null) => void;
   connectDemo: () => void;
   connectAuto: (password?: string, rememberPassword?: boolean) => Promise<void>;
   connectReal: (
@@ -354,6 +358,8 @@ const demoBoot = () => ({
   midi: cloneMidi(DEMO_MIDI),
   midiControllersOpen: false,
   midiPcOpen: false,
+  midiControllersReturnFocus: null as HTMLElement | null,
+  midiPcReturnFocus: null as HTMLElement | null,
   midiScope: undefined as MidiScope | undefined,
   activity: INITIAL_ACTIVITY.map((entry) => ({ ...entry })) as ActivityEntry[],
   uploads: INITIAL_UPLOADS.map((upload) => ({ ...upload })) as UploadTask[],
@@ -419,6 +425,8 @@ const emptyBoot = () => ({
   midi: cloneMidi(INITIAL_MIDI),
   midiControllersOpen: false,
   midiPcOpen: false,
+  midiControllersReturnFocus: null as HTMLElement | null,
+  midiPcReturnFocus: null as HTMLElement | null,
   midiScope: undefined as MidiScope | undefined,
   activity: [] as ActivityEntry[],
   uploads: [] as UploadTask[],
@@ -3396,11 +3404,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
   },
 
-  openMidiControllers: (scope) =>
-    set({ midiControllersOpen: true, ...(scope ? { midiScope: scope } : {}) }),
-  openMidiPcMap: () => set({ midiPcOpen: true }),
+  openMidiControllers: (scope, opener) =>
+    set({
+      midiControllersOpen: true,
+      midiControllersReturnFocus: opener ?? null,
+      ...(scope ? { midiScope: scope } : {}),
+    }),
+  openMidiPcMap: (opener) =>
+    set({ midiPcOpen: true, midiPcReturnFocus: opener ?? null }),
   setMidiControllersOpen: (open) => set({ midiControllersOpen: open }),
   setMidiPcOpen: (open) => set({ midiPcOpen: open }),
+  setMidiControllersReturnFocus: (target) => set({ midiControllersReturnFocus: target }),
+  setMidiPcReturnFocus: (target) => set({ midiPcReturnFocus: target }),
 
   setDemoAllowed: (allowed) => set({ demoAllowed: allowed }),
   setAppVersion: (appVersion) => set({ appVersion }),

@@ -1492,6 +1492,29 @@ describe('MIDI store actions', () => {
     );
   });
 
+  it('captures and clears imperative overlay return-focus openers', () => {
+    const controllersOpener = document.createElement('button');
+    const pcOpener = document.createElement('button');
+    useAppStore.setState({
+      midiControllersOpen: false,
+      midiPcOpen: false,
+      midiControllersReturnFocus: null,
+      midiPcReturnFocus: null,
+    });
+
+    useAppStore.getState().openMidiControllers(undefined, controllersOpener);
+    expect(useAppStore.getState().midiControllersOpen).toBe(true);
+    expect(useAppStore.getState().midiControllersReturnFocus).toBe(controllersOpener);
+    useAppStore.getState().setMidiControllersReturnFocus(null);
+    expect(useAppStore.getState().midiControllersReturnFocus).toBeNull();
+
+    useAppStore.getState().openMidiPcMap(pcOpener);
+    expect(useAppStore.getState().midiPcOpen).toBe(true);
+    expect(useAppStore.getState().midiPcReturnFocus).toBe(pcOpener);
+    useAppStore.getState().setMidiPcReturnFocus(null);
+    expect(useAppStore.getState().midiPcReturnFocus).toBeNull();
+  });
+
   it('pc map conflict keeps the draft and does not apply', async () => {
     await connect();
     applyMidi(midiView());

@@ -188,7 +188,7 @@ export const MasterStrip = () => {
               ? ` ${activeLinkCount} active link${activeLinkCount === 1 ? '' : 's'}`
               : ''
           }${globalHasLinks ? ', global links present' : ''}`}
-          onClick={() => openMidiControllers()}
+          onClick={(event) => openMidiControllers(undefined, event.currentTarget)}
         >
           <SlidersHorizontal size={12} aria-hidden="true" />
           <span>Controllers</span>

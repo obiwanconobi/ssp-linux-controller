@@ -80,7 +80,7 @@ describe('SettingsView MIDI section', () => {
     expect(manage).toBeTruthy();
     await click(manage);
 
-    expect(openMidiControllers).toHaveBeenCalled();
+    expect(openMidiControllers).toHaveBeenCalledWith(undefined, manage);
 
     await act(async () => root.unmount());
     container.remove();
@@ -97,7 +97,7 @@ describe('SettingsView MIDI section', () => {
     expect(edit).toBeTruthy();
     await click(edit);
 
-    expect(openMidiPcMap).toHaveBeenCalled();
+    expect(openMidiPcMap).toHaveBeenCalledWith(edit);
 
     await act(async () => root.unmount());
     container.remove();

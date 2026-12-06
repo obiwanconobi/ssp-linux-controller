@@ -384,6 +384,8 @@ export const MidiControllersDrawer = () => {
   const midiScope = useAppStore((state) => state.midiScope);
   const presetName = useAppStore((state) => state.preset.current);
   const midi = useAppStore((state) => state.midi);
+  const returnFocus = useAppStore((state) => state.midiControllersReturnFocus);
+  const setReturnFocus = useAppStore((state) => state.setMidiControllersReturnFocus);
   const setMidiControllersOpen = useAppStore((state) => state.setMidiControllersOpen);
   const setControllerSource = useAppStore((state) => state.setControllerSource);
   const setControllerAddress = useAppStore((state) => state.setControllerAddress);
@@ -426,10 +428,20 @@ export const MidiControllersDrawer = () => {
         <Dialog.Content
           className="activity-drawer midi-drawer"
           onCloseAutoFocus={(event) => {
-            // The drawer has no Dialog.Trigger; it is opened imperatively from the
-            // Master strip (or Settings). Restore focus to the stable Master
-            // Controllers entry point instead of the element Radix guessed.
-            const trigger = document.querySelector<HTMLElement>('[aria-label^="Controllers"]');
+            // The drawer is opened imperatively from the Master strip, Settings,
+            // or the Inspector link menu. Restore focus to the actual opener and
+            // fall back to a visible Master button only when it is gone.
+            const stored =
+              returnFocus?.isConnected && returnFocus.getClientRects().length > 0
+                ? returnFocus
+                : null;
+            const trigger =
+              stored ??
+              Array.from(
+                document.querySelectorAll<HTMLElement>('[aria-label^="Controllers"]'),
+              ).find((element) => element.getClientRects().length > 0) ??
+              null;
+            setReturnFocus(null);
             if (trigger) {
               event.preventDefault();
               trigger.focus();

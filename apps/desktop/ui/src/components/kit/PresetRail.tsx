@@ -156,7 +156,10 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
                   </span>
                   <Download size={12} />
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className="menu__item" onSelect={openMidiPcMap}>
+                <DropdownMenu.Item
+                  className="menu__item"
+                  onSelect={() => openMidiPcMap(patchActions.current)}
+                >
                   <span>
                     <strong>MIDI PC…</strong>
                     <small>Program change map</small>

@@ -72,9 +72,10 @@ preset change.
 ## Implementation status
 
 The drawer, link menu, PC-map dialog, Settings → MIDI overview, and phone
-layouts are implemented. Automated coverage lives in the simulator/unit tests
-and the Playwright `midi`, `mobile`, `a11y`, `keyboard`, `visual-states`, and
-`performance` smokes. The four source-driven/persistence checks above are the
-remaining hardware gate; see
+layouts are implemented. Automated coverage lives in the simulator/unit tests;
+the Playwright `midi`, `mobile`, and `a11y` smokes contain the MIDI-specific
+assertions (keyboard, visual, and performance smokes cover the shared shell).
+The four source-driven/persistence checks above are the remaining hardware gate;
+see
 [`HARDWARE_VALIDATION.md`](../../HARDWARE_VALIDATION.md) and
 [`REMAINING_VALIDATION.md`](../../REMAINING_VALIDATION.md#v16--midi-controller-end-to-end).

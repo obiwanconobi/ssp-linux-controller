@@ -149,6 +149,76 @@ try {
     'closing the PC map dialog did not return focus to the patch actions button',
   );
 
+  // 4. Below 860px the board preset rail is hidden and the Patches drawer is
+  // the visible rail. Focus must return to that drawer's trigger, not the
+  // hidden board one.
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.waitForSelector('.title-bar__presets', { state: 'visible' });
+  await page.locator('.title-bar__presets').click();
+  const drawerPatchActions = page.locator('.preset-drawer [aria-label="Patch actions"]');
+  await drawerPatchActions.waitFor({ state: 'visible' });
+  await drawerPatchActions.click();
+  await page.getByRole('menuitem', { name: /MIDI PC/ }).click();
+  await page.waitForSelector('.midi-pc-dialog');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => {
+    const active = document.activeElement;
+    return (
+      active instanceof HTMLElement &&
+      active.getAttribute('aria-label') === 'Patch actions' &&
+      active.closest('.preset-drawer') !== null
+    );
+  });
+  assert(
+    await page.evaluate(() => {
+      const hidden = document.querySelector(
+        '.board-workbench .preset-rail [aria-label="Patch actions"]',
+      );
+      return hidden !== document.activeElement;
+    }),
+    'PC map focus return landed on the hidden board preset rail',
+  );
+
+  await page.locator('.preset-drawer [aria-label="Close patches drawer"]').click();
+  await page.waitForSelector('.preset-drawer', { state: 'detached' });
+
+  // 5. Settings is another drawer opener; Escape must return there, not to the
+  // Master strip.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('#nav-tab-settings').click();
+  await page.waitForSelector('.settings-view');
+  await page.locator('.settings-nav__item', { hasText: 'MIDI' }).click();
+  const settingsManage = page.getByRole('button', { name: 'Manage controllers' });
+  await settingsManage.click();
+  await page.waitForSelector('.midi-drawer');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => {
+    const active = document.activeElement;
+    return (
+      active instanceof HTMLElement &&
+      active.textContent?.trim() === 'Manage controllers' &&
+      active.closest('.settings-view') !== null
+    );
+  });
+
+  // 6. The Inspector's "Manage controllers" item returns focus to its stable
+  // link-menu trigger, not the menu item that unmounted.
+  await page.locator('#nav-tab-board').click();
+  await page.waitForSelector('.pedal');
+  const inspectorLinkTrigger = page.locator('.control-link-menu').first();
+  await inspectorLinkTrigger.click();
+  await page.getByRole('menuitem', { name: /Manage controllers/ }).click();
+  await page.waitForSelector('.midi-drawer');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && active.classList.contains('control-link-menu');
+  });
+  assert(
+    (await focusedAriaLabel(page)).startsWith('Link '),
+    'drawer opened from the Inspector did not return focus to the link-menu trigger',
+  );
+
   assert(errors.length === 0, `MIDI smoke console errors:\n${errors.join('\n')}`);
   console.log('MIDI SMOKE PASSED');
 } catch (error) {

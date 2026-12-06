@@ -244,7 +244,7 @@ describe('ControlLinkMenu', () => {
   it('opens the controllers drawer from the Manage controllers item', async () => {
     const openMidiControllers = vi.fn();
     useAppStore.setState({ midi: cloneMidi(DEMO_MIDI), openMidiControllers });
-    await openMenu(control({ id: DRIVE_LEVEL }));
+    const { trigger } = await openMenu(control({ id: DRIVE_LEVEL }));
 
     const manage = Array.from(document.body.querySelectorAll('.menu__item')).find((el) =>
       el.textContent?.includes('Manage controllers'),
@@ -252,7 +252,9 @@ describe('ControlLinkMenu', () => {
     expect(manage).toBeTruthy();
     await click(manage!);
 
-    expect(openMidiControllers).toHaveBeenCalled();
+    // The menu item unmounts with the menu; focus must return to the stable
+    // link-menu trigger instead.
+    expect(openMidiControllers).toHaveBeenCalledWith(undefined, trigger);
   });
 
   it('recognizes an existing link by a short demo control id', async () => {

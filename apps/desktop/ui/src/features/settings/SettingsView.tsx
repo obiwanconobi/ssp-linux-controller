@@ -1157,7 +1157,7 @@ export const SettingsView = () => {
                   <button
                     type="button"
                     className="btn btn--sm btn--primary"
-                    onClick={() => openMidiControllers()}
+                    onClick={(event) => openMidiControllers(undefined, event.currentTarget)}
                   >
                     Manage controllers
                   </button>
@@ -1214,7 +1214,7 @@ export const SettingsView = () => {
                     type="button"
                     className="btn btn--sm"
                     disabled={!midi.pcMap}
-                    onClick={() => openMidiPcMap()}
+                    onClick={(event) => openMidiPcMap(event.currentTarget)}
                   >
                     Edit PC map
                   </button>

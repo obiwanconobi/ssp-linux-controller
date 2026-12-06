@@ -1,6 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { MoreHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
 import type { Control, MidiController, MidiLink } from '../../types';
 import { isOptionControl } from './optionControl';
@@ -139,6 +139,7 @@ export const ControlLinkMenu = ({
   const setControllerLink = useAppStore((state) => state.setControllerLink);
   const openMidiControllers = useAppStore((state) => state.openMidiControllers);
 
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [pendingGlobal, setPendingGlobal] = useState<{
     controller: MidiController;
     slot: number;
@@ -191,6 +192,7 @@ export const ControlLinkMenu = ({
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           className={`control-link-menu${className ? ` ${className}` : ''}`}
           aria-label={`Link ${control.label} to a MIDI controller`}
@@ -201,7 +203,7 @@ export const ControlLinkMenu = ({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="menu"
+          className="menu menu--link"
           sideOffset={4}
           align="end"
           collisionPadding={8}
@@ -268,7 +270,10 @@ export const ControlLinkMenu = ({
               <DropdownMenu.Separator className="menu__separator" />
               {global.map(renderLinkTarget)}
               <DropdownMenu.Separator className="menu__separator" />
-              <DropdownMenu.Item className="menu__item" onSelect={() => openMidiControllers()}>
+              <DropdownMenu.Item
+                className="menu__item"
+                onSelect={() => openMidiControllers(undefined, triggerRef.current)}
+              >
                 <span>
                   <strong>Manage controllers</strong>
                   <small>Sources, learn, and links</small>
