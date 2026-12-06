@@ -473,6 +473,8 @@ export const Tone3000View = () => {
         flowKindRef.current = null;
         setFlow('idle');
         setFlowMessage('');
+        setStatus((current) => (current ? { ...current, connected: true } : current));
+        setLive(true);
         clearTone3000Cache();
         void tauriClient
           .tone3000Status()
@@ -504,6 +506,23 @@ export const Tone3000View = () => {
     },
     [notify],
   );
+
+  // If Android recreated the WebView while the browser was open, the native
+  // resume event can fire before this view mounts. Pick up any saved result
+  // when the view appears.
+  useEffect(() => {
+    if (!tauri) return;
+    let cancelled = false;
+    void tauriClient
+      .tone3000TakeFlow()
+      .then((result) => {
+        if (!cancelled && result) handleFlowEvent(result);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [tauri, handleFlowEvent]);
 
   useEffect(() => {
     if (!tauri) return;
@@ -546,6 +565,17 @@ export const Tone3000View = () => {
           return;
         }
         if (!flowPendingRef.current) {
+          // A reloaded WebView loses the local pending flag. Still pick up a
+          // session that completed while it was gone.
+          try {
+            const next = await tauriClient.tone3000Status();
+            if (!cancelled) {
+              setStatus(next);
+              setLive(next.configured && next.connected);
+            }
+          } catch {
+            // Keep the existing state if the status probe fails.
+          }
           finish();
           return;
         }
@@ -590,7 +620,7 @@ export const Tone3000View = () => {
     };
 
     const onResume = () => {
-      if (!flowPendingRef.current || resumeSyncRef.current) return;
+      if (resumeSyncRef.current) return;
       resumeSyncRef.current = true;
       void sync(0);
     };
@@ -662,6 +692,8 @@ export const Tone3000View = () => {
     let unlisten: (() => void) | undefined;
     void listen<Tone3000FlowEvent>('tone3000://flow', (event) => {
       handleFlowEvent(event.payload);
+      // Consume the Rust-side copy so a later resume cannot replay it.
+      void tauriClient.tone3000TakeFlow().catch(() => undefined);
     })
       .then((stop) => {
         unlisten = stop;
