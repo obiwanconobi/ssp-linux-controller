@@ -1392,6 +1392,26 @@ describe('MIDI store actions', () => {
     expect(useAppStore.getState().save.edited).toBe(false);
   });
 
+  it('resolves a short demo control id to the full target path with state active', async () => {
+    await connect();
+    applyMidi(midiView());
+
+    useAppStore.getState().setControllerLink(PRESET, 2, 'drive.gain');
+
+    const link = useAppStore
+      .getState()
+      .midi.controllers.find((c) => c.path === PRESET)!
+      .links.find((entry) => entry.slot === 2)!;
+    expect(link.path).toBe('root\\app\\drive\\gain');
+    expect(link.target?.path).toBe('root\\app\\drive\\gain');
+    expect(link.state).toBe('active');
+    expect(client.setControllerLink).toHaveBeenCalledWith(
+      PRESET,
+      2,
+      'root\\app\\drive\\gain',
+    );
+  });
+
   it('learn toggle without an address change does not dirty the preset', async () => {
     await connect();
     applyMidi(midiView());

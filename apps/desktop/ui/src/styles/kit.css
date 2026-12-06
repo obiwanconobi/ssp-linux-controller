@@ -1314,3 +1314,12 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+
+.control-link-warning {
+  max-width: 240px;
+  margin: 2px 8px 6px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}

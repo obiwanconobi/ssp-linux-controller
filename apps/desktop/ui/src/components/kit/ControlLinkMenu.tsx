@@ -1,8 +1,20 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { MoreHorizontal } from 'lucide-react';
+import { useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
 import type { Control, MidiController, MidiLink } from '../../types';
 import { isOptionControl } from './optionControl';
+
+/**
+ * Once-per-session confirmation for the first global link. A module-level flag
+ * is enough because a session is the lifetime of the app process.
+ */
+let globalLinkConfirmed = false;
+
+/** Reset the once-per-session global-link confirmation (used by tests). */
+export const resetGlobalLinkConfirmation = (): void => {
+  globalLinkConfirmed = false;
+};
 
 /**
  * A continuous control can be linked to a MIDI controller. Option switches
@@ -27,8 +39,17 @@ const linkCount = (controller: MidiController): number => occupiedLinks(controll
 export const controllerCode = (controller: MidiController): string =>
   controller.scope === 'global' ? `G${controller.index}` : `C${controller.index}`;
 
-const matchesControl = (link: MidiLink, controlId: string): boolean =>
-  link.path === controlId || link.target?.path === controlId;
+const matchesControl = (link: MidiLink, controlId: string): boolean => {
+  const paths = [link.path, link.target?.path];
+  // Demo block control ids are short (`drive.gain`) while link/target paths use
+  // full node paths (`root\app\drive\gain`). Match exactly first, then accept a
+  // block+control suffix so badges and "already linked" still resolve in the
+  // browser demo.
+  const short = controlId.replace(/\./g, '\\');
+  return paths.some(
+    (path) => path === controlId || path === short || path?.endsWith(`\\${short}`),
+  );
+};
 
 /** Every link (any state) whose target path matches the control. */
 export const controlLinksFor = (
@@ -55,6 +76,8 @@ const stateRank = (link: MidiLink): number => STATE_RANK[link.state ?? ''] ?? 4;
 
 const linkStateText = (link: MidiLink): string => {
   switch (link.state) {
+    case 'active':
+      return 'Active';
     case 'inactive':
       return link.detail ?? 'Not in this preset';
     case 'unsupported':
@@ -62,7 +85,8 @@ const linkStateText = (link: MidiLink): string => {
     case 'missing':
       return 'Missing';
     default:
-      return 'Active';
+      // A link with no resolved state is not necessarily active; stay neutral.
+      return 'Linked';
   }
 };
 
@@ -115,6 +139,11 @@ export const ControlLinkMenu = ({
   const setControllerLink = useAppStore((state) => state.setControllerLink);
   const openMidiControllers = useAppStore((state) => state.openMidiControllers);
 
+  const [pendingGlobal, setPendingGlobal] = useState<{
+    controller: MidiController;
+    slot: number;
+  } | null>(null);
+
   const linked = controlLinksFor(controllers, control.id).sort(
     (left, right) => stateRank(left.link) - stateRank(right.link),
   );
@@ -140,8 +169,14 @@ export const ControlLinkMenu = ({
         className="menu__item"
         data-controller-path={controller.path}
         disabled={disabled}
-        onSelect={() => {
-          if (empty != null) setControllerLink(controller.path, empty, control.id);
+        onSelect={(event) => {
+          if (empty == null) return;
+          if (controller.scope === 'global' && !globalLinkConfirmed) {
+            event.preventDefault();
+            setPendingGlobal({ controller, slot: empty });
+            return;
+          }
+          setControllerLink(controller.path, empty, control.id);
         }}
       >
         <span>
@@ -171,41 +206,76 @@ export const ControlLinkMenu = ({
           align="end"
           collisionPadding={8}
         >
-          {linked.length > 0 && (
+          {pendingGlobal ? (
             <>
-              <DropdownMenu.Label className="menu__label">Active links</DropdownMenu.Label>
-              {linked.map(({ controller, link }) => (
-                <DropdownMenu.Item
-                  key={`${controller.path}:${link.slot}`}
-                  className="menu__item"
-                  data-link-path={controller.path}
-                  data-link-slot={link.slot}
-                  onSelect={() => setControllerLink(controller.path, link.slot, null)}
-                >
-                  <span>
-                    <strong>{controller.label}</strong>
-                    <small>
-                      {linkStateText(link)} · {Math.round(link.min)}–{Math.round(link.max)}%
-                    </small>
-                  </span>
-                  <span className="control-link-remove">Remove</span>
-                </DropdownMenu.Item>
-              ))}
+              <DropdownMenu.Label className="menu__label">Global link</DropdownMenu.Label>
+              <p className="control-link-warning">
+                Global links apply to every preset. This target may not exist in another preset.
+              </p>
+              <DropdownMenu.Item
+                className="menu__item"
+                onSelect={() => {
+                  globalLinkConfirmed = true;
+                  const pending = pendingGlobal;
+                  setPendingGlobal(null);
+                  setControllerLink(pending.controller.path, pending.slot, control.id);
+                }}
+              >
+                <span>
+                  <strong>Link globally</strong>
+                </span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className="menu__item"
+                onSelect={(event) => {
+                  event.preventDefault();
+                  setPendingGlobal(null);
+                }}
+              >
+                <span>
+                  <strong>Cancel</strong>
+                </span>
+              </DropdownMenu.Item>
+            </>
+          ) : (
+            <>
+              {linked.length > 0 && (
+                <>
+                  <DropdownMenu.Label className="menu__label">Active links</DropdownMenu.Label>
+                  {linked.map(({ controller, link }) => (
+                    <DropdownMenu.Item
+                      key={`${controller.path}:${link.slot}`}
+                      className="menu__item"
+                      data-link-path={controller.path}
+                      data-link-slot={link.slot}
+                      onSelect={() => setControllerLink(controller.path, link.slot, null)}
+                    >
+                      <span>
+                        <strong>{controller.label}</strong>
+                        <small>
+                          {linkStateText(link)} · {Math.round(link.min)}–{Math.round(link.max)}%
+                        </small>
+                      </span>
+                      <span className="control-link-remove">Remove</span>
+                    </DropdownMenu.Item>
+                  ))}
+                  <DropdownMenu.Separator className="menu__separator" />
+                </>
+              )}
+
+              <DropdownMenu.Label className="menu__label">Link to</DropdownMenu.Label>
+              {preset.map(renderLinkTarget)}
               <DropdownMenu.Separator className="menu__separator" />
+              {global.map(renderLinkTarget)}
+              <DropdownMenu.Separator className="menu__separator" />
+              <DropdownMenu.Item className="menu__item" onSelect={() => openMidiControllers()}>
+                <span>
+                  <strong>Manage controllers</strong>
+                  <small>Sources, learn, and links</small>
+                </span>
+              </DropdownMenu.Item>
             </>
           )}
-
-          <DropdownMenu.Label className="menu__label">Link to</DropdownMenu.Label>
-          {preset.map(renderLinkTarget)}
-          <DropdownMenu.Separator className="menu__separator" />
-          {global.map(renderLinkTarget)}
-          <DropdownMenu.Separator className="menu__separator" />
-          <DropdownMenu.Item className="menu__item" onSelect={() => openMidiControllers()}>
-            <span>
-              <strong>Manage controllers</strong>
-              <small>Sources, learn, and links</small>
-            </span>
-          </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloneMidi, DEMO_MIDI } from '../../data/midi';
 import { useAppStore } from '../../stores/useAppStore';
 import type { Block, Control, MidiLink, MidiTarget } from '../../types';
-import { ControlLinkBadge, ControlLinkMenu } from './ControlLinkMenu';
+import { ControlLinkBadge, ControlLinkMenu, resetGlobalLinkConfirmation } from './ControlLinkMenu';
 import { Inspector } from './Inspector';
 
 // Radix DropdownMenu portals into document.body and relies on a few browser
@@ -37,6 +37,7 @@ if (typeof Element.prototype.scrollIntoView !== 'function') {
 const PRESET_CTL1 = 'root\\app\\output\\pst\\ctl1';
 const PRESET_CTL3 = 'root\\app\\output\\pst\\ctl3';
 const GLOBAL_CTL2 = 'root\\settings\\misc\\ctl4';
+const GLOBAL_CTL3 = 'root\\settings\\misc\\ctl5';
 const DRIVE_GAIN = 'root\\app\\drive\\gain';
 const DRIVE_LEVEL = 'root\\app\\drive\\level';
 
@@ -52,6 +53,11 @@ const linkItem = (path: string, slot: number): Element | null =>
     (el) =>
       el.getAttribute('data-link-path') === path &&
       el.getAttribute('data-link-slot') === String(slot),
+  ) ?? null;
+
+const menuItemByText = (text: string): Element | null =>
+  Array.from(document.body.querySelectorAll('.menu__item')).find((el) =>
+    el.textContent?.includes(text),
   ) ?? null;
 
 const click = async (el: Element): Promise<void> => {
@@ -165,6 +171,7 @@ const renderInspector = async () => {
 describe('ControlLinkMenu', () => {
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState(), true);
+    resetGlobalLinkConfirmation();
   });
 
   afterEach(() => {
@@ -247,6 +254,41 @@ describe('ControlLinkMenu', () => {
 
     expect(openMidiControllers).toHaveBeenCalled();
   });
+
+  it('recognizes an existing link by a short demo control id', async () => {
+    useAppStore.setState({ midi: cloneMidi(DEMO_MIDI) });
+    await openMenu(control({ id: 'drive.gain' }));
+
+    // The already-linked controller is disabled in the "Link to" section, and
+    // the active link shows a Remove action.
+    expect(controllerItem(PRESET_CTL1)!.getAttribute('aria-disabled')).toBe('true');
+    const remove = linkItem(PRESET_CTL1, 1);
+    expect(remove).toBeTruthy();
+    expect(remove!.textContent).toContain('Remove');
+  });
+
+  it('confirms the first global link once, then links subsequent globals directly', async () => {
+    const setControllerLink = vi.fn();
+    useAppStore.setState({ midi: cloneMidi(DEMO_MIDI), setControllerLink });
+
+    // First global link requires confirmation and does not write yet.
+    const first = await openMenu(control({ id: DRIVE_LEVEL }));
+    await click(controllerItem(GLOBAL_CTL2)!);
+    expect(bodyText()).toContain('Global links apply to every preset');
+    expect(bodyText()).toContain('Link globally');
+    expect(setControllerLink).not.toHaveBeenCalled();
+
+    await click(menuItemByText('Link globally')!);
+    expect(setControllerLink).toHaveBeenCalledWith(GLOBAL_CTL2, 1, DRIVE_LEVEL);
+    await act(async () => first.root.unmount());
+
+    // A later global link links immediately, with no warning.
+    const second = await openMenu(control({ id: DRIVE_LEVEL }));
+    await click(controllerItem(GLOBAL_CTL3)!);
+    expect(bodyText()).not.toContain('Global links apply to every preset');
+    expect(setControllerLink).toHaveBeenCalledWith(GLOBAL_CTL3, 1, DRIVE_LEVEL);
+    await act(async () => second.root.unmount());
+  });
 });
 
 describe('ControlLinkBadge', () => {
@@ -297,6 +339,16 @@ describe('ControlLinkBadge', () => {
     expect(badge.textContent).toBe('C1 +1');
     expect(badge.getAttribute('title')).toContain('Controller 1');
     expect(badge.getAttribute('title')).toContain('Global Controller 2');
+  });
+
+  it('renders a badge for a short demo control id', async () => {
+    useAppStore.setState({ midi: cloneMidi(DEMO_MIDI) });
+    const { container } = await renderBadge(control({ id: 'drive.gain' }));
+
+    const badge = container.querySelector('.control-link-badge');
+    expect(badge).toBeTruthy();
+    expect(badge!.textContent).toBe('C1');
+    expect(badge!.getAttribute('title')).toContain('Controller 1');
   });
 });
 

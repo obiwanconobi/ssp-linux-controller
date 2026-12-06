@@ -3300,6 +3300,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const controller = state.midi.controllers.find((item) => item.path === path);
     if (!controller) return;
     const presetScope = controller.scope === 'preset';
+    // Demo block control ids are short (`drive.gain`) while link targets use
+    // full node paths (`root\app\drive\gain`). Resolve a short id to its full
+    // target so the link writes the path the device/`linkTargets` use and the
+    // link resolves to an active target instead of a dangling path.
+    const resolvedTarget = target
+      ? (state.midi.linkTargets.find((entry) => entry.path === target) ??
+        state.midi.linkTargets.find((entry) =>
+          entry.path.endsWith(`\\${target.replace(/\./g, '\\')}`),
+        ) ??
+        null)
+      : null;
+    const linkPath = resolvedTarget?.path ?? target;
     set((current) => ({
       midi: {
         ...current.midi,
@@ -3311,10 +3323,10 @@ export const useAppStore = create<AppStore>()((set, get) => ({
                   link.slot === slot
                     ? {
                         ...link,
-                        path: target,
-                        target:
-                          current.midi.linkTargets.find((entry) => entry.path === target) ??
-                          null,
+                        path: linkPath,
+                        target: resolvedTarget,
+                        state: target === null ? null : resolvedTarget ? 'active' : link.state,
+                        detail: target === null ? null : resolvedTarget ? null : link.detail,
                       }
                     : link,
                 ),
@@ -3325,7 +3337,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       ...(presetScope ? { save: { ...current.save, edited: true } } : {}),
     }));
     if (state.connection.mode !== 'device') return;
-    tauriClient.setControllerLink(path, slot, target).catch((error) => {
+    tauriClient.setControllerLink(path, slot, linkPath).catch((error) => {
       get().notify(ipcErrorMessage(error), 'bad');
       void get().refreshDevice();
     });
