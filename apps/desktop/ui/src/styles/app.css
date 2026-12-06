@@ -6997,3 +6997,314 @@
     min-height: 44px;
   }
 }
+
+/* ===========================================================================
+   MIDI program change map dialog
+   =========================================================================== */
+
+.midi-pc-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(84vh, 760px);
+}
+
+.midi-pc__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.midi-pc__body {
+  padding: 16px 18px;
+}
+
+.midi-pc__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-panel);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--hairline));
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.midi-pc__error svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.midi-pc__summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px 0;
+}
+
+.midi-pc__chip-warn {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--amber) 9%, transparent);
+}
+
+.midi-pc__grid {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  align-content: start;
+  padding: 12px 18px 16px;
+}
+
+.midi-pc__bank {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--muted-2);
+}
+
+.midi-pc__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: var(--target-min);
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--hairline-soft);
+  background: color-mix(in srgb, var(--canvas) 28%, transparent);
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.midi-pc__cell:hover {
+  background: var(--raised);
+}
+
+.midi-pc__cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.midi-pc__cell--empty {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--hairline));
+}
+
+.midi-pc__cell--empty .midi-pc__name {
+  color: var(--danger);
+}
+
+.midi-pc__cell--edited {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline));
+}
+
+.midi-pc__cell-pc {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.midi-pc__cell-bank {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--muted-2);
+}
+
+.midi-pc__name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.midi-pc__conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 18px 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));
+  background: color-mix(in srgb, var(--amber) 9%, transparent);
+  color: var(--amber);
+}
+
+.midi-pc__conflict > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.midi-pc__conflict-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.midi-pc__conflict-body strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.midi-pc__conflict-body span {
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.midi-pc__conflict-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.midi-pc__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--hairline);
+}
+
+.midi-pc__foot-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.midi-pc__foot-note {
+  margin: 0;
+  text-align: right;
+}
+
+.midi-pc-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(76vh, 560px);
+  padding: 14px;
+  overflow: hidden;
+}
+
+.midi-pc-picker__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.midi-pc-picker__search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--canvas) 62%, var(--surface));
+  color: var(--muted);
+}
+
+.midi-pc-picker__search .input {
+  border: 0;
+  background: transparent;
+  padding: 6px 0;
+  box-shadow: none;
+}
+
+.midi-pc-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.midi-pc-picker__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--target-min);
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+}
+
+.midi-pc-picker__item:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.midi-pc-picker__bank {
+  font-size: 9.5px;
+  color: var(--muted-2);
+}
+
+.midi-pc-picker__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.midi-pc-picker__also {
+  font-size: 9px;
+  color: var(--amber);
+  white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  .midi-pc__grid {
+    grid-template-columns: auto repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    padding: 10px 12px 14px;
+  }
+
+  .midi-pc__cell {
+    padding: 5px 6px;
+    min-height: 44px;
+  }
+
+  .midi-pc__cell-pc,
+  .midi-pc__cell-bank {
+    display: none;
+  }
+
+  .midi-pc__name {
+    font-size: 11px;
+  }
+
+  .midi-pc__foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .midi-pc__foot-note {
+    text-align: left;
+  }
+
+  .midi-pc__conflict {
+    flex-wrap: wrap;
+  }
+
+  .midi-pc__conflict-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
