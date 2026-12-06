@@ -1247,8 +1247,10 @@ impl Device {
     }
 
     /// Set a controller link slot's 0–100 % range. Writes `min` first, then
-    /// `max`; the device echoes each value, and a failure on the second write
-    /// reports the partial state rather than pretending the range is atomic.
+    /// `max`; a failure on the second write reports the partial state rather
+    /// than pretending the range is atomic. Both bounds are then read back and
+    /// verified, because the write echo is overwritten by the locally-requested
+    /// value and cannot detect a device that clamps or rounds the `%` value.
     pub fn set_controller_range(
         &mut self,
         controller_path: &str,
@@ -1279,6 +1281,25 @@ impl Device {
         if let Err(error) = self.set_value(&max_path, json!(max)) {
             return Err(ProtocolError::Protocol(format!(
                 "controller range min was written but max failed: {error}"
+            )));
+        }
+
+        self.read_path(&min_path, DEFAULT_TIMEOUT)?;
+        let stored_min = self.nodes.value_f64(&min_path).ok_or_else(|| {
+            ProtocolError::Protocol("controller range min could not be read back".into())
+        })?;
+        if (stored_min - min).abs() > 1e-6 {
+            return Err(ProtocolError::Protocol(format!(
+                "controller range min read back as {stored_min}, expected {min}"
+            )));
+        }
+        self.read_path(&max_path, DEFAULT_TIMEOUT)?;
+        let stored_max = self.nodes.value_f64(&max_path).ok_or_else(|| {
+            ProtocolError::Protocol("controller range max could not be read back".into())
+        })?;
+        if (stored_max - max).abs() > 1e-6 {
+            return Err(ProtocolError::Protocol(format!(
+                "controller range max read back as {stored_max}, expected {max}"
             )));
         }
         Ok(())
@@ -4281,6 +4302,35 @@ mod tests {
         ))
     }
 
+    fn range_write_steps(min_path: &str, max_path: &str, min: f64, max: f64) -> Vec<Step> {
+        vec![
+            Step::new(
+                command::write_value(min_path, &json!(min)).unwrap(),
+                reply(format!(
+                    r"{min_path}:{}",
+                    json!({"type":"float","value":min,"min":0.0,"max":100.0,"unit":"%"})
+                )),
+            ),
+            Step::new(
+                command::write_value(max_path, &json!(max)).unwrap(),
+                reply(format!(
+                    r"{max_path}:{}",
+                    json!({"type":"float","value":max,"min":0.0,"max":100.0,"unit":"%"})
+                )),
+            ),
+        ]
+    }
+
+    fn range_read_step(path: &str, value: f64) -> Step {
+        Step::new(
+            command::read(path),
+            reply(format!(
+                r"{path}:{}",
+                json!({"type":"float","value":value,"min":0.0,"max":100.0,"unit":"%"})
+            )),
+        )
+    }
+
     #[test]
     fn midi_channel_write_is_range_checked() {
         let steps = vec![Step::new(
@@ -4450,20 +4500,9 @@ mod tests {
     fn controller_range_rejects_inverted_bounds() {
         let min_path = format!(r"{CTL1}\lnk1\min");
         let max_path = format!(r"{CTL1}\lnk1\max");
-        let steps = vec![
-            Step::new(
-                command::write_value(&min_path, &json!(20.0)).unwrap(),
-                reply(format!(
-                    r#"{min_path}:{{"type":"float","value":20.0,"min":0.0,"max":100.0,"unit":"%"}}"#
-                )),
-            ),
-            Step::new(
-                command::write_value(&max_path, &json!(80.0)).unwrap(),
-                reply(format!(
-                    r#"{max_path}:{{"type":"float","value":80.0,"min":0.0,"max":100.0,"unit":"%"}}"#
-                )),
-            ),
-        ];
+        let mut steps = range_write_steps(&min_path, &max_path, 20.0, 80.0);
+        steps.push(range_read_step(&min_path, 20.0));
+        steps.push(range_read_step(&max_path, 80.0));
         let mut device = Device::new(ScriptedTransport::new(steps));
         device.transport.open().unwrap();
         insert_controller(&mut device.nodes, CTL1, "Controller 1");
@@ -4484,6 +4523,42 @@ mod tests {
             .set_controller_range(CTL1, 0, 20.0, 80.0)
             .unwrap_err();
         assert_invalid_request(&bad_slot, "slot");
+    }
+
+    #[test]
+    fn controller_range_re_reads_and_verifies_both_bounds() {
+        let min_path = format!(r"{CTL1}\lnk1\min");
+        let max_path = format!(r"{CTL1}\lnk1\max");
+        let mut steps = range_write_steps(&min_path, &max_path, 15.0, 90.0);
+        steps.push(range_read_step(&min_path, 15.0));
+        steps.push(range_read_step(&max_path, 90.0));
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+
+        device.set_controller_range(CTL1, 1, 15.0, 90.0).unwrap();
+        assert_eq!(device.nodes.value_f64(&min_path), Some(15.0));
+        assert_eq!(device.nodes.value_f64(&max_path), Some(90.0));
+    }
+
+    #[test]
+    fn controller_range_readback_mismatch_returns_an_error() {
+        let min_path = format!(r"{CTL1}\lnk1\min");
+        let max_path = format!(r"{CTL1}\lnk1\max");
+        // The device rounds the min bound to 25; the read-back must surface it.
+        let mut steps = range_write_steps(&min_path, &max_path, 20.0, 80.0);
+        steps.push(range_read_step(&min_path, 25.0));
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+
+        let error = device
+            .set_controller_range(CTL1, 1, 20.0, 80.0)
+            .unwrap_err();
+        assert!(matches!(error, ProtocolError::Protocol(_)), "{error}");
+        assert!(error.to_string().contains("read back as 25"), "{error}");
+        // The max read was never reached and no further write occurred: the
+        // error is the read-back mismatch, not a write-induced timeout.
     }
 
     #[test]
