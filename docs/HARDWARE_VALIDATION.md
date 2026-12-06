@@ -400,6 +400,23 @@ exactly, and no preset was saved during the probe. Four end-to-end checks remain
 Follow the step-by-step procedure in
 [`REMAINING_VALIDATION.md`](REMAINING_VALIDATION.md#v16--midi-controller-end-to-end).
 
+## Wi-Fi credentials (pending)
+
+Goal: prove that a valid Wi-Fi SSID is not limited to letters and numbers.
+
+1. Connect over USB (preferred) or Bluetooth and note the current SSID, state,
+   and whether a password is set. Do not apply over the current Wi-Fi session.
+2. Create a phone hotspot whose SSID uses spaces, an apostrophe, double quotes,
+   a backslash, `#`, `&`, `+`, parentheses, and an accented character, within
+   32 UTF-8 bytes.
+3. Set the hotspot password with punctuation and apply it from Settings →
+   Connection → Wi-Fi network. Confirm the SSID and password read back exactly,
+   the state reaches `CONNECTED`, and the pedal is discoverable over mDNS.
+4. Test `}` separately. If the readback differs on 2.5.3, record it as a
+   firmware limitation rather than retrying blind writes.
+5. Restore the original network over USB/Bluetooth and confirm the pedal
+   reconnects.
+
 ## Remaining validation procedure
 
 Use [`REMAINING_VALIDATION.md`](REMAINING_VALIDATION.md) for the step-by-step
@@ -427,6 +444,9 @@ Parametric EQ writes. Those are no longer listed below.
 - reconnect after unplugging USB mid-poll (10-minute idle polling passed
   read-only on 2026-11-22; the single-owner actor has capped reconnect backoff
   and rejects stale queued writes; hardware reconnect still needs a pass);
+- Wi-Fi credential writes with a punctuation-heavy SSID and password,
+  including the firmware-specific `}` character (readback and mDNS rejoin are
+  simulator/unit tested);
 - external preset/chain/control changes from the pedal while the app is open,
   including a local edit pending at the same time (the conflict bar and
   stale-write rollback are simulator/unit tested);

@@ -129,6 +129,19 @@ describe('SettingsView connection transport default', () => {
     container.remove();
   });
 
+  it('shows the Wi-Fi network card in Connection', async () => {
+    const { container, root } = await renderConnection();
+
+    expect(
+      [...container.querySelectorAll('.settings-card h2')].some(
+        (heading) => heading.textContent === 'Wi-Fi network',
+      ),
+    ).toBe(true);
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
   it('shows the first transport when there is no connection', async () => {
     const current = useAppStore.getState().connection;
     useAppStore.setState({

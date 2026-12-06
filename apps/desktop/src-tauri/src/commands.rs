@@ -5,8 +5,8 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use stomp_device::{
-    midi::MidiPcMapApplyResult, validate_alias, AuthStatus, ChainEdit, ConnectionInfo, Device,
-    DeviceSnapshot, UploadResult,
+    midi::MidiPcMapApplyResult, validate_alias, validate_wifi_password, validate_wifi_ssid,
+    AuthStatus, ChainEdit, ConnectionInfo, Device, DeviceSnapshot, UploadResult, WifiStatus,
 };
 use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::{
@@ -453,6 +453,14 @@ pub async fn set_alias(state: State<'_, AppState>, alias: String) -> IpcResult<D
 }
 
 #[tauri::command]
+pub async fn get_wifi_status(state: State<'_, AppState>) -> IpcResult<WifiStatus> {
+    state
+        .actor
+        .call(|reply| ActorCommand::WifiStatus { reply })
+        .await
+}
+
+#[tauri::command]
 pub async fn set_midi_channel(state: State<'_, AppState>, value: u8) -> IpcResult<DeviceSnapshot> {
     state
         .actor
@@ -559,6 +567,26 @@ pub async fn set_midi_pc_map(
             entries,
             expected_base,
             force,
+            reply,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_wifi_credentials(
+    state: State<'_, AppState>,
+    ssid: String,
+    password: Option<String>,
+) -> IpcResult<WifiStatus> {
+    validate_wifi_ssid(&ssid)?;
+    if let Some(password) = password.as_deref() {
+        validate_wifi_password(password)?;
+    }
+    state
+        .actor
+        .call(|reply| ActorCommand::SetWifiCredentials {
+            ssid,
+            password,
             reply,
         })
         .await

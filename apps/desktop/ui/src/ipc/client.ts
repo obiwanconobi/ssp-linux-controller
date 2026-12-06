@@ -122,6 +122,13 @@ export interface RustLibraryList {
   slots: RustLibrarySlot[];
 }
 
+export interface WifiStatus {
+  available: boolean;
+  ssid: string;
+  password_set: boolean;
+  state: string;
+}
+
 export interface RustSnapshot {
   revision: number;
   connected: boolean;
@@ -625,6 +632,9 @@ export const tauriClient = {
     invoke<RustSnapshot>('set_controller_range', { controllerPath, slot, min, max }),
   setMidiPcMap: (entries: number[], expectedBase: number[] | null, force: boolean) =>
     invoke<MidiPcMapApplyResult>('set_midi_pc_map', { entries, expectedBase, force }),
+  getWifiStatus: () => invoke<WifiStatus>('get_wifi_status'),
+  setWifiCredentials: (ssid: string, password: string | null) =>
+    invoke<WifiStatus>('set_wifi_credentials', { ssid, password }),
   tunerOpen: () => invoke<RustTunerView>('tuner_open'),
   tunerPoll: () => invoke<RustTunerView>('tuner_poll'),
   tunerClose: () => invoke('tuner_close'),

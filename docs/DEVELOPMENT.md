@@ -34,6 +34,7 @@ without hardware.
 | Preset save | Saves the live chain and parameter edits; JSON field order matches the device (`value` before `save`), coalesced writes flush first, and router edits keep the preset dirty until saved |
 | Global input settings | Settings → Audio & pedal reads/writes `gain1`/`gain2` (−15…+15 dB, 0.1 steps) and displays the read-only `_connected1`/`_connected2` jack state. Gain writes are global and do not mark the preset dirty |
 | MIDI controller configuration | `Settings → MIDI` exposes the channel, fixed-CC reference, clock status, controller counts, and both editors. The Master strip's **Controllers** button (active-link count plus a global-link dot) opens a drawer for three preset and three global controllers: source, address, LEARN, live position, links, and 0–100 % ranges. Continuous Inspector rows get a link menu, and the preset rail opens the conflict-aware 60-slot PC map. Drawer and dialogs are Radix focus-trapped with Escape and trigger focus return; phones get a full-screen drawer/PC sheet and 44 px targets. Simulator, unit, Playwright (MIDI, mobile, accessibility, keyboard, visual, performance), and axe theme coverage are in place. Reversible node writes (channel, source, address, LEARN, preset/global links, ranges, PC array) were probed on 2.5.3 without a preset save; actual PC recall, real CC LEARN, preset-link save/reload, and global-link persistence remain open (see [`HARDWARE_VALIDATION.md`](HARDWARE_VALIDATION.md)) |
+| Wi-Fi credentials | Settings → Connection reads `root\sys\wifi\ssid`, `state`, and password presence, and writes the SSID/password over USB or Bluetooth. The Wi-Fi card is read-only over an active Wi-Fi session so applying cannot cut the link. SSIDs accept printable Unicode up to 32 UTF-8 bytes; password writes accept 8–63 bytes or empty for an open network. Every write is read back, so firmware that cannot store a character fails loudly. Simulator and UI tests cover the path; hardware validation is pending |
 | Preset Level | Uses firmware 2.5.3's `root\app\output\pst\level` (−20…+20 dB); the lower-bar stepper tracks the snapshot's range, supports 0.5 dB buttons and 0.1 dB arrow-key steps, and stays on the existing dirty/save path |
 | Parametric EQ graph | The in-chain `root\app\parametric_eq` block gets the shared Global EQ graph with four draggable/keyboard bands, Q wheel, selected-band highlighting, Flat reset, and numeric cards. The 8-band Graphic EQ and Global EQ paths are not reused |
 | Preset bundles | Export writes the device's stored `.pst` plus every `root\presets.used` dependency to the official `bdinfo.json`/`preset/`/`dependencies/` zip shape. The live `Brave` export now matches the official `Brave.zip` byte-for-byte for the `.pst` and all four dependencies. Import validates paths, manifest, `.pst` scope, NAM/PNAM/IR structure, duplicate/missing dependencies, duplicate preset names, and free-slot capacity for every capture list before writing; VXAMP dependencies use raw non-empty/size checks. Identical captures are reused, multiple new captures reserve distinct slots, preset slots use the name → data → name commit sequence, and partial writes are reported |
@@ -465,9 +466,10 @@ to update.
    edits passed on 2026-11-26.
 5. **Hardware validation.** Upload A1/A2/PNAM/IR, move/link, EQ writes, tuner
    open/close, input gain, Preset Level, Parametric EQ writes, and device
-   undo/redo passed on 2.5.3. Ten-minute idle polling passed read-only.
-   External-change handling, unplug/replug, and audio readback remain open. See
-   the hardware checklist.
+   undo/redo passed on 2.5.3. Ten-minute idle polling passed read-only. Wi-Fi
+   credential readback needs a pass with a punctuation-heavy SSID, including
+   the firmware-specific `}` case. External-change handling, unplug/replug, and
+   audio readback remain open. See the hardware checklist.
 6. **Android release.** Physical-phone Wi-Fi/mDNS validation and optional
    USB-OTG serial remain open. Tablet layout and reconnect-on-resume are
    implemented.

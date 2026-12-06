@@ -99,6 +99,8 @@ pub fn run() {
             commands::set_controller_link,
             commands::set_controller_range,
             commands::set_midi_pc_map,
+            commands::get_wifi_status,
+            commands::set_wifi_credentials,
             commands::factory_reset,
             commands::preflight_upload,
             commands::begin_upload,
