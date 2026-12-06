@@ -556,29 +556,35 @@ export const Tone3000View = () => {
 
     const sync = async (attempt: number) => {
       if (cancelled) return;
+      let result: Tone3000FlowEvent | null = null;
       try {
-        const result = await tauriClient.tone3000TakeFlow();
-        if (cancelled) return;
-        if (result) {
-          handleFlowEvent(result);
-          finish();
-          return;
-        }
-        if (!flowPendingRef.current) {
-          // A reloaded WebView loses the local pending flag. Still pick up a
-          // session that completed while it was gone.
-          try {
-            const next = await tauriClient.tone3000Status();
-            if (!cancelled) {
-              setStatus(next);
-              setLive(next.configured && next.connected);
-            }
-          } catch {
-            // Keep the existing state if the status probe fails.
+        result = await tauriClient.tone3000TakeFlow();
+      } catch {
+        // An older backend or a transient IPC failure must not block the
+        // session poll below; that is the original login path.
+      }
+      if (cancelled) return;
+      if (result) {
+        handleFlowEvent(result);
+        finish();
+        return;
+      }
+      if (!flowPendingRef.current) {
+        // A reloaded WebView loses the local pending flag. Still pick up a
+        // session that completed while it was gone.
+        try {
+          const next = await tauriClient.tone3000Status();
+          if (!cancelled) {
+            setStatus(next);
+            setLive(next.configured && next.connected);
           }
-          finish();
-          return;
+        } catch {
+          // Keep the existing state if the status probe fails.
         }
+        finish();
+        return;
+      }
+      try {
         const next = await tauriClient.tone3000Status();
         if (cancelled) return;
         setStatus(next);
@@ -601,9 +607,9 @@ export const Tone3000View = () => {
           return;
         }
       } catch {
-        // The flow event reports real failures; keep polling the session.
+        // Keep polling; the flow event reports real failures.
       }
-      if (attempt >= 9) {
+      if (attempt >= 15) {
         finish();
         setFlow('idle');
         setFlowMessage('');
@@ -612,6 +618,8 @@ export const Tone3000View = () => {
             'TONE3000 did not return a selected tone. Try Browse full catalog again.',
             'warn',
           );
+        } else if (flowKindRef.current === 'sign_in') {
+          notify('TONE3000 sign-in was not completed. Try again.', 'warn');
         }
         flowKindRef.current = null;
         return;

@@ -297,6 +297,39 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
+  it('still logs in when the saved-flow probe fails', async () => {
+    statusValue = { ...status, connected: false };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    const connect = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Continue to browser'),
+    );
+    await act(async () => {
+      connect?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+
+    statusValue = status;
+    takeFlow.mockRejectedValueOnce(new Error('ipc unavailable'));
+    await act(async () => {
+      window.dispatchEvent(new Event('stomp:app-resume'));
+    });
+    await flush();
+    await flush();
+
+    expect(container.textContent).toContain('Connected');
+    expect(container.textContent).toContain('@live');
+    expect(container.textContent).not.toContain('Continue to browser');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
   it('opens a saved flow result when the view mounts after a WebView reload', async () => {
     takeFlow.mockResolvedValueOnce({
       status: 'complete',
