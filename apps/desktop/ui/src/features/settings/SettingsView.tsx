@@ -36,6 +36,7 @@ import type { LatestRelease } from '../../lib/updates';
 import { THEMES } from '../../theme/themes';
 import { useAppStore } from '../../stores/useAppStore';
 import type { ConnectionState, Density, Motion } from '../../types';
+import { WifiSettingsCard } from './WifiSettings';
 
 type Section =
   | 'connection'
@@ -895,6 +896,8 @@ export const SettingsView = () => {
                   </button>
                 </div>
               </section>
+
+              <WifiSettingsCard />
 
               <section className="settings-card panel">
                 <header className="settings-card__head">

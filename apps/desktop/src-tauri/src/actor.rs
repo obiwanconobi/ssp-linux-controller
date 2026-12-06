@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::Value;
 use stomp_device::{
     parse_host_port, AuthStatus, ChainEdit, ConnectionInfo, Device, DeviceSnapshot, UploadProgress,
+    WifiStatus,
 };
 use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::ProtocolError;
@@ -149,6 +150,14 @@ pub enum ActorCommand {
         alias: String,
         reply: Reply<DeviceSnapshot>,
     },
+    WifiStatus {
+        reply: Reply<WifiStatus>,
+    },
+    SetWifiCredentials {
+        ssid: String,
+        password: Option<String>,
+        reply: Reply<WifiStatus>,
+    },
     FactoryReset {
         reply: Reply<()>,
     },
@@ -231,6 +240,7 @@ impl ActorCommand {
                 | Self::SetEqType { .. }
                 | Self::SetEqEnabled { .. }
                 | Self::SetAlias { .. }
+                | Self::SetWifiCredentials { .. }
                 | Self::FactoryReset { .. }
                 | Self::BeginUpload { .. }
                 | Self::DownloadListItem { .. }
@@ -726,6 +736,20 @@ impl Actor {
                 self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
                     device.set_value(r"root\sys\alias", serde_json::json!(alias))
                 });
+            }
+            ActorCommand::WifiStatus { reply } => {
+                let result = self.with_device(|device| device.refresh_wifi());
+                let _ = reply.send(result);
+            }
+            ActorCommand::SetWifiCredentials {
+                ssid,
+                password,
+                reply,
+            } => {
+                let result = self
+                    .with_device(|device| device.set_wifi_credentials(&ssid, password.as_deref()));
+                self.after_write(WRITE_COOLDOWN);
+                let _ = reply.send(result);
             }
             ActorCommand::FactoryReset { reply } => {
                 self.write_unit(generation, reply, DESTRUCTIVE_COOLDOWN, |device| {
@@ -1740,6 +1764,21 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wifi_commands_are_classified_for_the_pending_write_counter() {
+        let (write_tx, _) = oneshot::channel::<crate::error::IpcResult<stomp_device::WifiStatus>>();
+        let write = ActorCommand::SetWifiCredentials {
+            ssid: "Studio Wi-Fi".to_string(),
+            password: Some("password1".to_string()),
+            reply: write_tx,
+        };
+        assert!(write.is_write());
+
+        let (read_tx, _) = oneshot::channel::<crate::error::IpcResult<stomp_device::WifiStatus>>();
+        let read = ActorCommand::WifiStatus { reply: read_tx };
+        assert!(!read.is_write());
+    }
 
     #[test]
     fn parses_serial_and_tcp_targets() {

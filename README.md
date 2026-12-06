@@ -21,6 +21,9 @@ Android app.
 - **Live pedalboard.** Connect over Wi-Fi with mDNS discovery, over Bluetooth LE,
   over USB serial, or with a manual `host:port`; parameter and router edits reach
   the pedal immediately.
+- **Wi-Fi setup.** Read the pedal's network state and set its SSID and password
+  from Settings over USB or Bluetooth, including spaces, punctuation, quotes,
+  and accented characters.
 - **Full chain editing.** Add, remove, replace, move, and link blocks, toggle
   bypass, and clear the chain. Fixed amp/delay/reverb slots stay protected.
 - **Amp room and tone tools.** Dual NAM lanes, standard and Parametric NAM
@@ -156,6 +159,9 @@ for upload testing and keep the pedal's update path available.
   changing the model rebrowses the editor so its controls appear.
 - **Android finds nothing.** Vendor Wi-Fi stacks sometimes block multicast even
   with a MulticastLock. Enter the pedal's IP manually.
+- **The router SSID has punctuation or spaces.** Connect over USB or Bluetooth,
+  open Settings → Connection → Wi-Fi network, and enter the SSID there. The
+  pedal's own keypad, and some older app builds, restrict the character set.
 
 More troubleshooting and simulator instructions are in the
 [development guide](docs/DEVELOPMENT.md#troubleshooting).

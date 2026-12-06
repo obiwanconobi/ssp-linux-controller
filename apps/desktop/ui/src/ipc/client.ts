@@ -122,6 +122,13 @@ export interface RustLibraryList {
   slots: RustLibrarySlot[];
 }
 
+export interface WifiStatus {
+  available: boolean;
+  ssid: string;
+  password_set: boolean;
+  state: string;
+}
+
 export interface RustSnapshot {
   revision: number;
   connected: boolean;
@@ -533,6 +540,9 @@ export const tauriClient = {
     invoke<RustSnapshot>('set_eq_type', { index, value }),
   setEqEnabled: (enabled: boolean) => invoke<RustSnapshot>('set_eq_enabled', { enabled }),
   setAlias: (alias: string) => invoke<RustSnapshot>('set_alias', { alias }),
+  getWifiStatus: () => invoke<WifiStatus>('get_wifi_status'),
+  setWifiCredentials: (ssid: string, password: string | null) =>
+    invoke<WifiStatus>('set_wifi_credentials', { ssid, password }),
   tunerOpen: () => invoke<RustTunerView>('tuner_open'),
   tunerPoll: () => invoke<RustTunerView>('tuner_poll'),
   tunerClose: () => invoke('tuner_close'),

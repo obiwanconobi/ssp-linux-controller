@@ -92,6 +92,8 @@ pub fn run() {
             commands::set_eq_type,
             commands::set_eq_enabled,
             commands::set_alias,
+            commands::get_wifi_status,
+            commands::set_wifi_credentials,
             commands::factory_reset,
             commands::preflight_upload,
             commands::begin_upload,

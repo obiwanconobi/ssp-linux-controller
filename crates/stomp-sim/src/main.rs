@@ -560,6 +560,19 @@ pub fn demo_store() -> NodeStore {
         r"root\sys\alias",
         json!({"type":"text","value":"Studio board"}),
     );
+    add(r"root\sys\wifi", json!({"type":"item"}));
+    add(
+        r"root\sys\wifi\ssid",
+        json!({"type":"string","value":"Studio Wi-Fi"}),
+    );
+    add(
+        r"root\sys\wifi\password",
+        json!({"type":"string","value":"stompstation-demo"}),
+    );
+    add(
+        r"root\sys\wifi\state",
+        json!({"type":"string","value":"CONNECTED"}),
+    );
     add(r"root\usb\_status", json!({"type":"item","value":"ON"}));
     add(r"root\sys\_meters", json!({"type":"item"}));
     for (key, value) in [
@@ -875,6 +888,11 @@ fn respond_body(command: &str, state: &mut SimState) -> Vec<String> {
         };
         if let Some(value) = object.get("value") {
             state.nodes.set_value(&path, value.clone());
+            if path == r"root\sys\wifi\ssid" || path == r"root\sys\wifi\password" {
+                state
+                    .nodes
+                    .set_value(r"root\sys\wifi\state", Value::String("CONNECTED".into()));
+            }
         }
         return vec![format!("{path}:{}", Value::Object(object))];
     }
@@ -1054,6 +1072,11 @@ mod tests {
         assert!(store.contains(r"root\app\output\global_eq\band_2"));
         assert!(store.contains(r"root\app\amp\nam2\model"));
         assert!(store.contains(r"root\vxamp_list"));
+        assert_eq!(store.value_str(r"root\sys\wifi\ssid"), Some("Studio Wi-Fi"));
+        assert_eq!(store.value_str(r"root\sys\wifi\state"), Some("CONNECTED"));
+        assert!(store
+            .value_str(r"root\sys\wifi\password")
+            .is_some_and(|password| !password.is_empty()));
         assert_eq!(
             store
                 .get(r"root\presets")
@@ -1061,6 +1084,36 @@ mod tests {
                 .and_then(Value::as_array)
                 .map(Vec::len),
             Some(52)
+        );
+    }
+
+    #[test]
+    fn simulator_wifi_writes_update_the_ssid_state_and_password() {
+        let mut state = SimState::new();
+        let ssid = "Conner's \"5G\" \\ café";
+        let reply = respond(
+            &format!(r#"write root\sys\wifi\ssid:{{"value":{}}}"#, json!(ssid)),
+            &mut state,
+        );
+        let text = String::from_utf8_lossy(&reply);
+        assert!(text.contains("root\\sys\\wifi\\ssid"), "{text}");
+        assert_eq!(state.nodes.value_str(r"root\sys\wifi\ssid"), Some(ssid));
+        assert_eq!(
+            state.nodes.value_str(r"root\sys\wifi\state"),
+            Some("CONNECTED")
+        );
+
+        let password = "p@ss'w0rd #1";
+        respond(
+            &format!(
+                r#"write root\sys\wifi\password:{{"value":{}}}"#,
+                json!(password)
+            ),
+            &mut state,
+        );
+        assert_eq!(
+            state.nodes.value_str(r"root\sys\wifi\password"),
+            Some(password)
         );
     }
 

@@ -47,6 +47,20 @@ pub const BROWSE_TIMEOUT: Duration = Duration::from_millis(8_000);
 pub const PRESET_SLOT_SIZE: usize = 32 * 1024;
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
+pub const WIFI_SSID_PATH: &str = r"root\sys\wifi\ssid";
+pub const WIFI_PASSWORD_PATH: &str = r"root\sys\wifi\password";
+pub const WIFI_STATE_PATH: &str = r"root\sys\wifi\state";
+
+/// Wi-Fi settings as the app sees them. The stored password is deliberately
+/// never included; only whether one is set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WifiStatus {
+    pub available: bool,
+    pub ssid: String,
+    pub password_set: bool,
+    pub state: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthStatus {
     /// True when the firmware sent a `token …` line. Reads still work, but
@@ -783,6 +797,89 @@ impl Device {
 
     pub fn set_value(&mut self, path: &str, value: Value) -> Result<(), ProtocolError> {
         self.write_payload(path, json!({ "value": value }))
+    }
+
+    pub fn wifi_status(&self) -> WifiStatus {
+        let password = self.nodes.value_str(WIFI_PASSWORD_PATH);
+        WifiStatus {
+            available: self.nodes.contains(WIFI_SSID_PATH),
+            ssid: self
+                .nodes
+                .value_str(WIFI_SSID_PATH)
+                .unwrap_or_default()
+                .to_string(),
+            password_set: password.is_some_and(|value| !value.is_empty()),
+            state: self
+                .nodes
+                .value_str(WIFI_STATE_PATH)
+                .unwrap_or("UNKNOWN")
+                .to_string(),
+        }
+    }
+
+    /// Re-read the two values that change while the pedal joins a network.
+    /// The password is not read: `password_set` comes from the cached browse
+    /// tree and from writes made by the app.
+    pub fn refresh_wifi(&mut self) -> Result<WifiStatus, ProtocolError> {
+        let ssid = self.read_path(WIFI_SSID_PATH, Duration::from_millis(1_500));
+        if ssid.is_err() && !self.nodes.contains(WIFI_SSID_PATH) {
+            return Ok(WifiStatus {
+                available: false,
+                ..WifiStatus::default()
+            });
+        }
+        ssid?;
+        self.read_path(WIFI_STATE_PATH, Duration::from_millis(1_500))?;
+        Ok(self.wifi_status())
+    }
+
+    /// Write credentials, then read both values back so firmware that cannot
+    /// store a character fails loudly instead of silently truncating.
+    pub fn set_wifi_credentials(
+        &mut self,
+        ssid: &str,
+        password: Option<&str>,
+    ) -> Result<WifiStatus, ProtocolError> {
+        if !self.nodes.contains(WIFI_SSID_PATH) || !self.nodes.contains(WIFI_STATE_PATH) {
+            return Err(ProtocolError::Unsupported(
+                "this firmware does not expose Wi-Fi settings".into(),
+            ));
+        }
+        validate_wifi_ssid(ssid)?;
+        if let Some(password) = password {
+            validate_wifi_password(password)?;
+        }
+
+        let current = self
+            .nodes
+            .value_str(WIFI_SSID_PATH)
+            .unwrap_or_default()
+            .to_string();
+        if current != ssid {
+            self.set_value(WIFI_SSID_PATH, json!(ssid))?;
+            self.read_path(WIFI_SSID_PATH, DEFAULT_TIMEOUT)?;
+            let stored = self.nodes.value_str(WIFI_SSID_PATH).unwrap_or_default();
+            if stored != ssid {
+                return Err(ProtocolError::Protocol(
+                    "the pedal did not store the Wi-Fi network name; this firmware may not \
+                     support one of its characters"
+                        .into(),
+                ));
+            }
+        }
+
+        if let Some(password) = password {
+            self.set_value(WIFI_PASSWORD_PATH, json!(password))?;
+            self.read_path(WIFI_PASSWORD_PATH, DEFAULT_TIMEOUT)?;
+            let stored = self.nodes.value_str(WIFI_PASSWORD_PATH).unwrap_or_default();
+            if stored != password {
+                return Err(ProtocolError::Protocol(
+                    "the pedal did not store the Wi-Fi password".into(),
+                ));
+            }
+        }
+
+        Ok(self.wifi_status())
     }
 
     pub fn set_block(&mut self, block_path: &str, on: bool) -> Result<(), ProtocolError> {
@@ -2784,6 +2881,50 @@ pub fn parse_host_port(text: &str) -> Result<(String, u16), ProtocolError> {
     }
 }
 
+/// IEEE 802.11 allows up to 32 octets in an SSID. Normal UI text can include
+/// spaces and punctuation; only control characters and NUL are rejected.
+pub fn validate_wifi_ssid(ssid: &str) -> Result<(), ProtocolError> {
+    if ssid.is_empty() {
+        return Err(ProtocolError::InvalidRequest(
+            "the Wi-Fi network name cannot be empty".into(),
+        ));
+    }
+    if ssid.len() > 32 {
+        return Err(ProtocolError::InvalidRequest(
+            "the Wi-Fi network name must be at most 32 UTF-8 bytes".into(),
+        ));
+    }
+    if ssid.chars().any(char::is_control) {
+        return Err(ProtocolError::InvalidRequest(
+            "the Wi-Fi network name cannot contain control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// WPA2 passphrases are 8-63 characters; an empty value means an open network.
+pub fn validate_wifi_password(password: &str) -> Result<(), ProtocolError> {
+    if password.is_empty() {
+        return Ok(());
+    }
+    if password.len() < 8 {
+        return Err(ProtocolError::InvalidRequest(
+            "the Wi-Fi password must be at least 8 bytes".into(),
+        ));
+    }
+    if password.len() > 63 {
+        return Err(ProtocolError::InvalidRequest(
+            "the Wi-Fi password must be at most 63 bytes".into(),
+        ));
+    }
+    if password.chars().any(char::is_control) {
+        return Err(ProtocolError::InvalidRequest(
+            "the Wi-Fi password cannot contain control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Normalize a user-visible alias before writing it.
 pub fn validate_alias(alias: &str) -> Result<(), ProtocolError> {
     if alias.chars().any(|character| (character as u32) < 32) {
@@ -4116,6 +4257,238 @@ mod tests {
         device.read_path(path, Duration::from_millis(500)).unwrap();
         assert!(device.auth_status().required);
         assert!(!device.auth_status().authenticated);
+    }
+
+    // ---- wi-fi ---------------------------------------------------------
+
+    fn wifi_node(value: &str) -> stomp_protocol::node::Node {
+        stomp_protocol::node::Node::new(
+            json!({"type":"string","value":value})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+    }
+
+    fn insert_wifi(device: &mut Device, ssid: &str, password: &str, state: &str) {
+        device.nodes.insert(WIFI_SSID_PATH, wifi_node(ssid));
+        device.nodes.insert(WIFI_PASSWORD_PATH, wifi_node(password));
+        device.nodes.insert(WIFI_STATE_PATH, wifi_node(state));
+    }
+
+    #[test]
+    fn wifi_status_reports_ssid_state_and_password_presence_without_the_password() {
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        insert_wifi(
+            &mut device,
+            "Conner's \"5G\" \\ café",
+            "p@ss'w0rd #1",
+            "CONNECTED",
+        );
+
+        let status = device.wifi_status();
+        assert!(status.available);
+        assert_eq!(status.ssid, "Conner's \"5G\" \\ café");
+        assert_eq!(status.state, "CONNECTED");
+        assert!(status.password_set);
+
+        let encoded = serde_json::to_string(&status).unwrap();
+        assert!(!encoded.contains("p@ss'w0rd #1"));
+    }
+
+    #[test]
+    fn refresh_wifi_reads_the_ssid_and_state_but_not_the_password() {
+        let ssid = "Conner's \"5G\" \\ café";
+        let mut device = Device::new(ScriptedTransport::new(vec![
+            Step::new(
+                command::read(WIFI_SSID_PATH),
+                reply(format!(
+                    "{WIFI_SSID_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(ssid)
+                )),
+            ),
+            Step::new(
+                command::read(WIFI_STATE_PATH),
+                reply(format!(
+                    "{WIFI_STATE_PATH}:{{\"type\":\"string\",\"value\":\"CONNECTED\"}}"
+                )),
+            ),
+        ]));
+        device.transport.open().unwrap();
+        device
+            .nodes
+            .insert(WIFI_PASSWORD_PATH, wifi_node("p@ss'w0rd #1"));
+
+        let status = device.refresh_wifi().unwrap();
+        assert_eq!(status.ssid, ssid);
+        assert_eq!(status.state, "CONNECTED");
+        assert!(status.password_set);
+    }
+
+    #[test]
+    fn set_wifi_credentials_writes_and_verifies_special_characters() {
+        let ssid = "Conner's \"5G\" \\ café";
+        let password = "p@ss'w0rd #1";
+        let mut device = Device::new(ScriptedTransport::new(vec![
+            Step::new(
+                command::write_value(WIFI_SSID_PATH, &json!(ssid)).unwrap(),
+                reply(format!(
+                    "{WIFI_SSID_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(ssid)
+                )),
+            ),
+            Step::new(
+                command::read(WIFI_SSID_PATH),
+                reply(format!(
+                    "{WIFI_SSID_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(ssid)
+                )),
+            ),
+            Step::new(
+                command::write_value(WIFI_PASSWORD_PATH, &json!(password)).unwrap(),
+                reply(format!(
+                    "{WIFI_PASSWORD_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(password)
+                )),
+            ),
+            Step::new(
+                command::read(WIFI_PASSWORD_PATH),
+                reply(format!(
+                    "{WIFI_PASSWORD_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(password)
+                )),
+            ),
+        ]));
+        device.transport.open().unwrap();
+        insert_wifi(&mut device, "Old WiFi", "old-password", "DISCONNECTED");
+
+        let status = device.set_wifi_credentials(ssid, Some(password)).unwrap();
+        assert_eq!(status.ssid, ssid);
+        assert_eq!(status.state, "DISCONNECTED");
+        assert!(status.password_set);
+    }
+
+    #[test]
+    fn set_wifi_credentials_rejects_an_ssid_the_pedal_did_not_store() {
+        let ssid = "WiFi with } brace";
+        let mut device = Device::new(ScriptedTransport::new(vec![
+            Step::new(
+                command::write_value(WIFI_SSID_PATH, &json!(ssid)).unwrap(),
+                reply(format!(
+                    "{WIFI_SSID_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(ssid)
+                )),
+            ),
+            Step::new(
+                command::read(WIFI_SSID_PATH),
+                reply(format!(
+                    "{WIFI_SSID_PATH}:{{\"type\":\"string\",\"value\":\"WiFi with brace\"}}"
+                )),
+            ),
+        ]));
+        device.transport.open().unwrap();
+        insert_wifi(&mut device, "Old WiFi", "old-password", "DISCONNECTED");
+
+        let error = device.set_wifi_credentials(ssid, None).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("did not store the Wi-Fi network name"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn set_wifi_credentials_keeps_the_stored_password_when_none_is_supplied() {
+        let ssid = "New WiFi";
+        let mut device = Device::new(ScriptedTransport::new(vec![
+            Step::new(
+                command::write_value(WIFI_SSID_PATH, &json!(ssid)).unwrap(),
+                reply(format!(
+                    "{WIFI_SSID_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(ssid)
+                )),
+            ),
+            Step::new(
+                command::read(WIFI_SSID_PATH),
+                reply(format!(
+                    "{WIFI_SSID_PATH}:{{\"type\":\"string\",\"value\":{}}}",
+                    json!(ssid)
+                )),
+            ),
+        ]));
+        device.transport.open().unwrap();
+        insert_wifi(&mut device, "Old WiFi", "keep-me", "DISCONNECTED");
+
+        let status = device.set_wifi_credentials(ssid, None).unwrap();
+        assert_eq!(status.ssid, ssid);
+        assert!(status.password_set);
+    }
+
+    #[test]
+    fn set_wifi_credentials_can_clear_the_password_for_an_open_network() {
+        let mut device = Device::new(ScriptedTransport::new(vec![
+            Step::new(
+                command::write_value(WIFI_PASSWORD_PATH, &json!("")).unwrap(),
+                reply(format!(
+                    "{WIFI_PASSWORD_PATH}:{{\"type\":\"string\",\"value\":\"\"}}"
+                )),
+            ),
+            Step::new(
+                command::read(WIFI_PASSWORD_PATH),
+                reply(format!(
+                    "{WIFI_PASSWORD_PATH}:{{\"type\":\"string\",\"value\":\"\"}}"
+                )),
+            ),
+        ]));
+        device.transport.open().unwrap();
+        insert_wifi(&mut device, "Open WiFi", "old-password", "DISCONNECTED");
+
+        let status = device.set_wifi_credentials("Open WiFi", Some("")).unwrap();
+        assert!(!status.password_set);
+    }
+
+    #[test]
+    fn wifi_validation_rejects_values_the_protocol_cannot_store() {
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        insert_wifi(&mut device, "Old WiFi", "old-password", "DISCONNECTED");
+
+        let error = device.set_wifi_credentials("", None).unwrap_err();
+        assert!(error.to_string().contains("network name"), "{error}");
+
+        let too_long = "é".repeat(17);
+        let error = device.set_wifi_credentials(&too_long, None).unwrap_err();
+        assert!(error.to_string().contains("32 UTF-8 bytes"), "{error}");
+
+        let error = device.set_wifi_credentials("bad\nname", None).unwrap_err();
+        assert!(error.to_string().contains("control characters"), "{error}");
+
+        let error = device
+            .set_wifi_credentials("Old WiFi", Some("short"))
+            .unwrap_err();
+        assert!(error.to_string().contains("at least 8"), "{error}");
+
+        let too_long = "x".repeat(64);
+        let error = device
+            .set_wifi_credentials("Old WiFi", Some(&too_long))
+            .unwrap_err();
+        assert!(error.to_string().contains("at most 63"), "{error}");
+    }
+
+    #[test]
+    fn set_wifi_credentials_fails_cleanly_when_the_firmware_has_no_wifi_nodes() {
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+
+        let error = device
+            .set_wifi_credentials("New WiFi", Some("password1"))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("does not expose Wi-Fi settings"),
+            "{error}"
+        );
     }
 
     #[test]
