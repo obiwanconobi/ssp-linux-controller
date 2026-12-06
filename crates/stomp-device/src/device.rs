@@ -36,7 +36,7 @@ use stomp_upload::{
     AckOutcome, Preflight, PreparedUpload, UploadKind, UploadState,
 };
 
-use crate::midi::midi_view;
+use crate::midi::{controller_by_path, link_targets, midi_view, pc_entries, MidiPcMapApplyResult};
 use crate::snapshot::{
     capabilities, device_info, eq_view, input_view, library_lists, master_view, meters,
     AvailableBlock, ChainView, DeviceSnapshot, PresetView, INPUT_GAIN_1_PATH, INPUT_GAIN_2_PATH,
@@ -1112,6 +1112,234 @@ impl Device {
         }
         .ok_or_else(|| ProtocolError::Unsupported(format!("{kind} is not exposed")))?;
         self.set_value(&control.id, json!(value))
+    }
+
+    // ---- MIDI -----------------------------------------------------------
+
+    /// Resolve a controller by its discovered path, returning the canonical
+    /// path or an error when it is not an assignable controller on this device.
+    fn resolve_controller(&self, path: &str) -> Result<String, ProtocolError> {
+        controller_by_path(&self.nodes, path).ok_or_else(|| {
+            ProtocolError::InvalidRequest(format!(
+                "{path} is not an assignable MIDI controller on this device"
+            ))
+        })
+    }
+
+    /// Set the global MIDI channel. `midi_a` is an enum whose options are the
+    /// strings "0".."15"; the value must be one of those options and is written
+    /// as a string.
+    pub fn set_midi_channel(&mut self, value: u8) -> Result<(), ProtocolError> {
+        const PATH: &str = r"root\settings\misc\midi_a";
+        let node = self.nodes.get(PATH).ok_or_else(|| {
+            ProtocolError::Unsupported("this firmware does not expose a MIDI channel".into())
+        })?;
+        if node.node_type() != "enum" {
+            return Err(ProtocolError::Unsupported(
+                "the MIDI channel node is not an enum".into(),
+            ));
+        }
+        let text = value.to_string();
+        if !node.options().iter().any(|option| option == &text) {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "MIDI channel {value} is not an option on this device"
+            )));
+        }
+        self.set_value(PATH, json!(text))
+    }
+
+    /// Set a controller's source. The source must be one of the options the
+    /// controller's `src` node exposes (`Ctrl` or `MIDI CC`).
+    pub fn set_controller_source(
+        &mut self,
+        controller_path: &str,
+        source: &str,
+    ) -> Result<(), ProtocolError> {
+        let path = self.resolve_controller(controller_path)?;
+        let src_path = format!("{path}\\src");
+        let node = self.nodes.get(&src_path).ok_or_else(|| {
+            ProtocolError::Unsupported(format!("{path} does not expose a source selector"))
+        })?;
+        if !node.options().iter().any(|option| option == source) {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "unknown controller source {source:?}"
+            )));
+        }
+        self.set_value(&src_path, json!(source))
+    }
+
+    /// Set a controller's MIDI CC address (32–127). Only valid while the
+    /// controller's source is `MIDI CC`.
+    pub fn set_controller_address(
+        &mut self,
+        controller_path: &str,
+        value: f64,
+    ) -> Result<(), ProtocolError> {
+        let path = self.resolve_controller(controller_path)?;
+        if self.nodes.value_str(&format!("{path}\\src")) != Some("MIDI CC") {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "controller {path} must use the MIDI CC source before an address can be set"
+            )));
+        }
+        let address_path = format!("{path}\\opt1_address");
+        let node = self.nodes.get(&address_path).ok_or_else(|| {
+            ProtocolError::Unsupported(format!("{path} does not expose an address"))
+        })?;
+        if node.node_type() != "float" {
+            return Err(ProtocolError::Unsupported(format!(
+                "{path} address is not a float"
+            )));
+        }
+        if !value.is_finite() || !(32.0..=127.0).contains(&value) {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "controller address must be between 32 and 127, got {value}"
+            )));
+        }
+        self.set_value(&address_path, json!(value))
+    }
+
+    /// Toggle a controller's LEARN flag. Transient state: only the ON/OFF value
+    /// is written, and only while the source is `MIDI CC`.
+    pub fn set_controller_learn(
+        &mut self,
+        controller_path: &str,
+        on: bool,
+    ) -> Result<(), ProtocolError> {
+        let path = self.resolve_controller(controller_path)?;
+        if self.nodes.value_str(&format!("{path}\\src")) != Some("MIDI CC") {
+            return Err(ProtocolError::InvalidRequest(
+                "learn is only available when the controller uses the MIDI CC source".to_string(),
+            ));
+        }
+        let learn_path = format!("{path}\\lrn");
+        let value = if on { "ON" } else { "OFF" };
+        self.set_value(&learn_path, json!(value))
+    }
+
+    /// Link a controller slot to a parameter (`Some`) or clear it (`None`).
+    ///
+    /// A new link must target an active, linkable parameter in the current
+    /// chain. Unlinking always writes the empty string, so a stored path that
+    /// no longer resolves can still be removed.
+    pub fn set_controller_link(
+        &mut self,
+        controller_path: &str,
+        slot: u8,
+        target: Option<&str>,
+    ) -> Result<(), ProtocolError> {
+        let path = self.resolve_controller(controller_path)?;
+        validate_controller_slot(slot)?;
+        let link_path = format!("{path}\\lnk{slot}\\lnk");
+        let value = match target {
+            Some(target) => {
+                let target = normalize_path(target);
+                let linkable = link_targets(&self.nodes, &self.state().chain);
+                if !linkable.iter().any(|entry| entry.path == target) {
+                    return Err(ProtocolError::InvalidRequest(format!(
+                        "{target} is not an active, linkable parameter in the current chain"
+                    )));
+                }
+                target
+            }
+            None => String::new(),
+        };
+        self.set_value(&link_path, json!(value))
+    }
+
+    /// Set a controller link slot's 0–100 % range. Writes `min` first, then
+    /// `max`; the device echoes each value, and a failure on the second write
+    /// reports the partial state rather than pretending the range is atomic.
+    pub fn set_controller_range(
+        &mut self,
+        controller_path: &str,
+        slot: u8,
+        min: f64,
+        max: f64,
+    ) -> Result<(), ProtocolError> {
+        let path = self.resolve_controller(controller_path)?;
+        validate_controller_slot(slot)?;
+        if !min.is_finite() || !max.is_finite() {
+            return Err(ProtocolError::InvalidRequest(
+                "controller range must be finite numbers".into(),
+            ));
+        }
+        if !(0.0..=100.0).contains(&min) || !(0.0..=100.0).contains(&max) {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "controller range must be between 0 and 100, got {min}..{max}"
+            )));
+        }
+        if min > max {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "controller range min ({min}) must not exceed max ({max})"
+            )));
+        }
+        let min_path = format!("{path}\\lnk{slot}\\min");
+        let max_path = format!("{path}\\lnk{slot}\\max");
+        self.set_value(&min_path, json!(min))?;
+        if let Err(error) = self.set_value(&max_path, json!(max)) {
+            return Err(ProtocolError::Protocol(format!(
+                "controller range min was written but max failed: {error}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Apply a full 60-entry PC map, conflict-aware.
+    ///
+    /// Reads `root\cpst` before writing and compares it with `expected_base`
+    /// (unless `force`). A stale base returns a typed [`MidiPcMapApplyResult::Conflict`]
+    /// without writing. After writing, the array is read back and verified so a
+    /// mismatch surfaces as a protocol error instead of a silent divergence.
+    pub fn apply_midi_pc_map(
+        &mut self,
+        entries: &[usize],
+        expected_base: Option<&[usize]>,
+        force: bool,
+    ) -> Result<MidiPcMapApplyResult, ProtocolError> {
+        const PATH: &str = r"root\cpst";
+        if entries.len() != 60 {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "the PC map needs exactly 60 entries, got {}",
+                entries.len()
+            )));
+        }
+        if let Some(entry) = entries.iter().find(|entry| **entry >= 60) {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "PC map entry {entry} is out of range (0..=59)"
+            )));
+        }
+
+        self.read_path(PATH, DEFAULT_TIMEOUT)?;
+        let current = pc_entries(&self.nodes).ok_or_else(|| {
+            ProtocolError::Unsupported("this firmware does not expose a 60-entry PC map".into())
+        })?;
+
+        if !force {
+            if let Some(base) = expected_base {
+                if base != current.as_slice() {
+                    return Ok(MidiPcMapApplyResult::Conflict {
+                        current,
+                        snapshot: self.state(),
+                    });
+                }
+            }
+        }
+
+        self.set_value(PATH, json!(entries))?;
+
+        self.read_path(PATH, DEFAULT_TIMEOUT)?;
+        let stored = pc_entries(&self.nodes).ok_or_else(|| {
+            ProtocolError::Protocol("the PC map could not be read back after writing".into())
+        })?;
+        if stored.as_slice() != entries {
+            return Err(ProtocolError::Protocol(
+                "the device stored a different PC map than the one requested".into(),
+            ));
+        }
+
+        Ok(MidiPcMapApplyResult::Applied {
+            snapshot: self.state(),
+        })
     }
 
     // ---- uploads --------------------------------------------------------
@@ -2727,6 +2955,16 @@ fn dependency_slot_shortfalls(nodes: &NodeStore, dependencies: &[BundleDependenc
         .collect()
 }
 
+/// Controller link slots are 1-based (`lnk1`..`lnk3`).
+fn validate_controller_slot(slot: u8) -> Result<(), ProtocolError> {
+    if !(1..=3).contains(&slot) {
+        return Err(ProtocolError::InvalidRequest(format!(
+            "controller link slot must be 1..=3, got {slot}"
+        )));
+    }
+    Ok(())
+}
+
 fn decode_hex(text: &str) -> Result<Vec<u8>, ProtocolError> {
     let text = text.trim();
     if !text.len().is_multiple_of(2) {
@@ -3973,6 +4211,375 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, ProtocolError::UploadRejected(_)), "{error}");
         assert!(error.to_string().contains("may already exist"), "{error}");
+    }
+
+    // ---- MIDI writes ----------------------------------------------------
+
+    const CTL1: &str = r"root\app\output\pst\ctl1";
+    const MIDI_CHANNEL: &str = r"root\settings\misc\midi_a";
+
+    fn midi_node(value: Value) -> stomp_protocol::node::Node {
+        stomp_protocol::node::Node::new(value.as_object().unwrap().clone())
+    }
+
+    fn insert_controller(store: &mut NodeStore, path: &str, desc: &str) {
+        store.insert(
+            path,
+            midi_node(json!({"type":"item","item_type":"module","value":"mctrl","desc":desc})),
+        );
+        store.insert(
+            format!("{path}\\src"),
+            midi_node(json!({"type":"enum","value":"MIDI CC","options":["Ctrl","MIDI CC"]})),
+        );
+        store.insert(
+            format!("{path}\\opt1_address"),
+            midi_node(json!({"type":"float","value":42.0,"min":32.0,"max":127.0,"dec":0})),
+        );
+        store.insert(
+            format!("{path}\\lrn"),
+            midi_node(json!({"type":"enum","value":"OFF","options":["ON","OFF"]})),
+        );
+    }
+
+    fn insert_linkable_chain(store: &mut NodeStore) {
+        store.insert(
+            r"root\app\drive",
+            midi_node(json!({"type":"item","item_type":"block","desc":"Drive"})),
+        );
+        store.insert(
+            r"root\app\drive\gain",
+            midi_node(json!({"type":"float","value":6.0,"min":0.0,"max":10.0,"desc":"Gain"})),
+        );
+        store.insert(
+            r"root\app\drive\mode",
+            midi_node(json!({"type":"enum","value":"A","options":["A","B"],"desc":"Mode"})),
+        );
+    }
+
+    fn assert_invalid_request(error: &ProtocolError, needle: &str) {
+        assert!(matches!(error, ProtocolError::InvalidRequest(_)), "{error}");
+        assert!(error.to_string().contains(needle), "{error}");
+    }
+
+    fn pc_map_identity() -> Vec<usize> {
+        (0..60).collect()
+    }
+
+    fn cpst_node(entries: &[usize]) -> stomp_protocol::node::Node {
+        midi_node(json!({
+            "type": "ctrl",
+            "src": "midipc",
+            "ref": "root\\app\\preset",
+            "value": entries
+        }))
+    }
+
+    fn cpst_reply(entries: &[usize]) -> Vec<u8> {
+        reply(format!(
+            r"root\cpst:{}",
+            json!({"type":"ctrl","src":"midipc","ref":"root\\app\\preset","value": entries})
+        ))
+    }
+
+    #[test]
+    fn midi_channel_write_is_range_checked() {
+        let steps = vec![Step::new(
+            command::write_value(MIDI_CHANNEL, &json!("4")).unwrap(),
+            reply(format!(
+                r#"{MIDI_CHANNEL}:{{"type":"enum","value":"4","options":["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]}}"#
+            )),
+        )];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            MIDI_CHANNEL,
+            midi_node(json!({"type":"enum","value":"0","options":["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]})),
+        );
+
+        device.set_midi_channel(4).unwrap();
+        assert_eq!(device.nodes.value_str(MIDI_CHANNEL), Some("4"));
+
+        let error = device.set_midi_channel(16).unwrap_err();
+        assert_invalid_request(&error, "not an option");
+    }
+
+    #[test]
+    fn controller_source_requires_a_known_option() {
+        let src_path = format!(r"{CTL1}\src");
+        let steps = vec![Step::new(
+            command::write_value(&src_path, &json!("MIDI CC")).unwrap(),
+            reply(format!(
+                r#"{src_path}:{{"type":"enum","value":"MIDI CC","options":["Ctrl","MIDI CC"]}}"#
+            )),
+        )];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+
+        device.set_controller_source(CTL1, "MIDI CC").unwrap();
+        assert_eq!(device.nodes.value_str(&src_path), Some("MIDI CC"));
+
+        let error = device.set_controller_source(CTL1, "Bogus").unwrap_err();
+        assert_invalid_request(&error, "unknown controller source");
+        assert!(device
+            .set_controller_source(r"root\app\output\pst\ghost", "MIDI CC")
+            .is_err());
+    }
+
+    #[test]
+    fn controller_address_requires_midi_cc_and_32_to_127() {
+        let addr_path = format!(r"{CTL1}\opt1_address");
+        let steps = vec![Step::new(
+            command::write_value(&addr_path, &json!(42.0)).unwrap(),
+            reply(format!(
+                r#"{addr_path}:{{"type":"float","value":42.0,"min":32.0,"max":127.0,"dec":0}}"#
+            )),
+        )];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+
+        device.set_controller_address(CTL1, 42.0).unwrap();
+        assert_eq!(device.nodes.value_f64(&addr_path), Some(42.0));
+
+        let low = device.set_controller_address(CTL1, 20.0).unwrap_err();
+        assert_invalid_request(&low, "between 32 and 127");
+        let high = device.set_controller_address(CTL1, 128.0).unwrap_err();
+        assert_invalid_request(&high, "between 32 and 127");
+
+        // Switching the source away from MIDI CC rejects the address write.
+        device
+            .nodes
+            .set_value(&format!(r"{CTL1}\src"), json!("Ctrl"));
+        let error = device.set_controller_address(CTL1, 50.0).unwrap_err();
+        assert_invalid_request(&error, "MIDI CC");
+    }
+
+    #[test]
+    fn controller_learn_writes_on_and_off() {
+        let lrn_path = format!(r"{CTL1}\lrn");
+        let steps = vec![
+            Step::new(
+                command::write_value(&lrn_path, &json!("ON")).unwrap(),
+                reply(format!(
+                    r#"{lrn_path}:{{"type":"enum","value":"ON","options":["ON","OFF"]}}"#
+                )),
+            ),
+            Step::new(
+                command::write_value(&lrn_path, &json!("OFF")).unwrap(),
+                reply(format!(
+                    r#"{lrn_path}:{{"type":"enum","value":"OFF","options":["ON","OFF"]}}"#
+                )),
+            ),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+
+        device.set_controller_learn(CTL1, true).unwrap();
+        assert_eq!(device.nodes.value_str(&lrn_path), Some("ON"));
+        device.set_controller_learn(CTL1, false).unwrap();
+        assert_eq!(device.nodes.value_str(&lrn_path), Some("OFF"));
+
+        device
+            .nodes
+            .set_value(&format!(r"{CTL1}\src"), json!("Ctrl"));
+        let error = device.set_controller_learn(CTL1, true).unwrap_err();
+        assert_invalid_request(&error, "MIDI CC");
+    }
+
+    #[test]
+    fn controller_link_rejects_non_linkable_targets() {
+        let link_path = format!(r"{CTL1}\lnk1\lnk");
+        let steps = vec![Step::new(
+            command::write_value(&link_path, &json!(r"root\app\drive\gain")).unwrap(),
+            reply(format!(
+                r#"{link_path}:{{"type":"item","item_type":"link","value":"root\\app\\drive\\gain"}}"#
+            )),
+        )];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+        insert_linkable_chain(&mut device.nodes);
+
+        device
+            .set_controller_link(CTL1, 1, Some(r"root\app\drive\gain"))
+            .unwrap();
+        assert_eq!(
+            device.nodes.value_str(&link_path),
+            Some(r"root\app\drive\gain")
+        );
+
+        let enum_target = device
+            .set_controller_link(CTL1, 2, Some(r"root\app\drive\mode"))
+            .unwrap_err();
+        assert_invalid_request(&enum_target, "not an active, linkable parameter");
+        let missing = device
+            .set_controller_link(CTL1, 3, Some(r"root\app\ghost\param"))
+            .unwrap_err();
+        assert_invalid_request(&missing, "not an active, linkable parameter");
+        let bad_slot = device
+            .set_controller_link(CTL1, 0, Some(r"root\app\drive\gain"))
+            .unwrap_err();
+        assert_invalid_request(&bad_slot, "slot");
+    }
+
+    #[test]
+    fn controller_unlink_writes_empty_string() {
+        let link_path = format!(r"{CTL1}\lnk1\lnk");
+        let steps = vec![Step::new(
+            command::write_value(&link_path, &json!("")).unwrap(),
+            reply(format!(
+                r#"{link_path}:{{"type":"item","item_type":"link","value":""}}"#
+            )),
+        )];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+        // A stored link to a now-missing target must still be removable.
+        device.nodes.insert(
+            &link_path,
+            midi_node(json!({"type":"item","item_type":"link","value":"root\\app\\ghost\\param"})),
+        );
+
+        device.set_controller_link(CTL1, 1, None).unwrap();
+        assert_eq!(device.nodes.value_str(&link_path), Some(""));
+    }
+
+    #[test]
+    fn controller_range_rejects_inverted_bounds() {
+        let min_path = format!(r"{CTL1}\lnk1\min");
+        let max_path = format!(r"{CTL1}\lnk1\max");
+        let steps = vec![
+            Step::new(
+                command::write_value(&min_path, &json!(20.0)).unwrap(),
+                reply(format!(
+                    r#"{min_path}:{{"type":"float","value":20.0,"min":0.0,"max":100.0,"unit":"%"}}"#
+                )),
+            ),
+            Step::new(
+                command::write_value(&max_path, &json!(80.0)).unwrap(),
+                reply(format!(
+                    r#"{max_path}:{{"type":"float","value":80.0,"min":0.0,"max":100.0,"unit":"%"}}"#
+                )),
+            ),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        insert_controller(&mut device.nodes, CTL1, "Controller 1");
+
+        device.set_controller_range(CTL1, 1, 20.0, 80.0).unwrap();
+        assert_eq!(device.nodes.value_f64(&min_path), Some(20.0));
+        assert_eq!(device.nodes.value_f64(&max_path), Some(80.0));
+
+        let inverted = device
+            .set_controller_range(CTL1, 2, 80.0, 20.0)
+            .unwrap_err();
+        assert_invalid_request(&inverted, "must not exceed");
+        let out_of_range = device
+            .set_controller_range(CTL1, 2, -1.0, 50.0)
+            .unwrap_err();
+        assert_invalid_request(&out_of_range, "between 0 and 100");
+        let bad_slot = device
+            .set_controller_range(CTL1, 0, 20.0, 80.0)
+            .unwrap_err();
+        assert_invalid_request(&bad_slot, "slot");
+    }
+
+    #[test]
+    fn pc_map_requires_60_valid_entries() {
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+
+        let short = vec![0usize; 59];
+        let error = device.apply_midi_pc_map(&short, None, false).unwrap_err();
+        assert_invalid_request(&error, "60 entries");
+
+        let mut out_of_range = vec![0usize; 60];
+        out_of_range[3] = 60;
+        let error = device
+            .apply_midi_pc_map(&out_of_range, None, false)
+            .unwrap_err();
+        assert_invalid_request(&error, "out of range");
+    }
+
+    #[test]
+    fn pc_map_conflict_does_not_write() {
+        let current = pc_map_identity();
+        let stale_base = vec![7usize; 60];
+        let steps = vec![Step::new(command::read(r"root\cpst"), cpst_reply(&current))];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(r"root\cpst", cpst_node(&current));
+
+        let result = device
+            .apply_midi_pc_map(&stale_base, Some(&stale_base), false)
+            .unwrap();
+        match result {
+            MidiPcMapApplyResult::Conflict {
+                current: got,
+                snapshot,
+            } => {
+                assert_eq!(got, current);
+                assert_eq!(snapshot.midi.pc_map.as_ref().unwrap().entries, current);
+            }
+            other => panic!("expected a conflict, got {other:?}"),
+        }
+        // Nothing was written: the device still holds the original array.
+        assert_eq!(pc_entries(&device.nodes), Some(current));
+    }
+
+    #[test]
+    fn pc_map_force_writes_and_reads_back() {
+        let current = pc_map_identity();
+        let entries: Vec<usize> = (0..60).map(|i| (i + 3) % 60).collect();
+        let stale_base = pc_map_identity();
+        let entries_value = serde_json::to_value(&entries).unwrap();
+        let steps = vec![
+            Step::new(command::read(r"root\cpst"), cpst_reply(&current)),
+            Step::new(
+                command::write_value(r"root\cpst", &entries_value).unwrap(),
+                cpst_reply(&entries),
+            ),
+            Step::new(command::read(r"root\cpst"), cpst_reply(&entries)),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(r"root\cpst", cpst_node(&current));
+
+        let result = device
+            .apply_midi_pc_map(&entries, Some(&stale_base), true)
+            .unwrap();
+        match result {
+            MidiPcMapApplyResult::Applied { snapshot } => {
+                assert_eq!(snapshot.midi.pc_map.as_ref().unwrap().entries, entries);
+            }
+            other => panic!("expected applied, got {other:?}"),
+        }
+        assert_eq!(pc_entries(&device.nodes), Some(entries));
+    }
+
+    #[test]
+    fn pc_map_readback_mismatch_returns_an_error() {
+        let current = pc_map_identity();
+        let entries: Vec<usize> = (0..60).map(|i| (i + 3) % 60).collect();
+        let wrong: Vec<usize> = (0..60).map(|i| (i + 9) % 60).collect();
+        let entries_value = serde_json::to_value(&entries).unwrap();
+        let steps = vec![
+            Step::new(command::read(r"root\cpst"), cpst_reply(&current)),
+            Step::new(
+                command::write_value(r"root\cpst", &entries_value).unwrap(),
+                cpst_reply(&entries),
+            ),
+            Step::new(command::read(r"root\cpst"), cpst_reply(&wrong)),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(r"root\cpst", cpst_node(&current));
+
+        let error = device.apply_midi_pc_map(&entries, None, true).unwrap_err();
+        assert!(matches!(error, ProtocolError::Protocol(_)), "{error}");
+        assert!(error.to_string().contains("different PC map"), "{error}");
     }
 
     // ---- authentication ------------------------------------------------

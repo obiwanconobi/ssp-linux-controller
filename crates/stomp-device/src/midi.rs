@@ -189,6 +189,21 @@ pub(crate) fn controller_paths(store: &NodeStore) -> Vec<(String, MidiScope, usi
     out
 }
 
+/// Resolve a controller by its discovered path and validate that the node is a
+/// real assignable controller (`type=item`, `item_type=module`, `value=mctrl`).
+///
+/// Returns the canonical (normalized) discovered path, or `None` when `path` is
+/// not one of the controllers [`controller_paths`] discovered. This is the
+/// gate every typed write passes through, so the UI can never point a write at
+/// an arbitrary node path.
+pub fn controller_by_path(store: &NodeStore, path: &str) -> Option<String> {
+    let path = normalize_path(path);
+    controller_paths(store)
+        .into_iter()
+        .find(|(candidate, _, _, _)| *candidate == path)
+        .map(|(candidate, _, _, _)| candidate)
+}
+
 /// Linkable picker targets for the current chain: visible `float`/`pfloat`/
 /// `number` controls that are not option switches and not parametric-EQ bands.
 pub(crate) fn link_targets(store: &NodeStore, chain: &ChainView) -> Vec<MidiTargetView> {
@@ -320,7 +335,9 @@ fn channel_view(store: &NodeStore) -> Option<MidiChannelView> {
     })
 }
 
-fn pc_map_view(store: &NodeStore) -> Option<MidiPcMapView> {
+/// Read the 60-entry PC map from `root\cpst`, or `None` if the node is missing
+/// or is not exactly 60 integers.
+pub fn pc_entries(store: &NodeStore) -> Option<Vec<usize>> {
     const PATH: &str = r"root\cpst";
     let node = store.get(PATH)?;
     let entries: Vec<usize> = node
@@ -329,12 +346,14 @@ fn pc_map_view(store: &NodeStore) -> Option<MidiPcMapView> {
         .iter()
         .map(|value| value.as_u64().map(|number| number as usize))
         .collect::<Option<Vec<_>>>()?;
-    if entries.len() != 60 {
-        return None;
-    }
+    (entries.len() == 60).then_some(entries)
+}
+
+fn pc_map_view(store: &NodeStore) -> Option<MidiPcMapView> {
+    const PATH: &str = r"root\cpst";
     Some(MidiPcMapView {
         path: PATH.to_string(),
-        entries,
+        entries: pc_entries(store)?,
         preset_count: preset_state(store).names.len(),
     })
 }
@@ -987,6 +1006,34 @@ mod tests {
         assert!(ctl2.address.is_some());
         assert!(ctl2.address_set);
         assert!((ctl2.address.as_ref().unwrap().value - 42.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn controller_by_path_accepts_only_discovered_mctrl_nodes() {
+        let mut store = NodeStore::new();
+        put(
+            &mut store,
+            r"root\app\output\pst\ctl1",
+            json!({"type":"item","item_type":"module","value":"mctrl","desc":"Controller 1"}),
+        );
+        put(
+            &mut store,
+            r"root\app\output\pst\level",
+            json!({"type":"item","item_type":"module","value":"pst","desc":"Level"}),
+        );
+
+        assert_eq!(
+            controller_by_path(&store, r"root\app\output\pst\ctl1").as_deref(),
+            Some(r"root\app\output\pst\ctl1")
+        );
+        assert_eq!(
+            controller_by_path(&store, r"root\app\output\pst\level"),
+            None
+        );
+        assert_eq!(
+            controller_by_path(&store, r"root\app\output\pst\ghost"),
+            None
+        );
     }
 
     #[test]
