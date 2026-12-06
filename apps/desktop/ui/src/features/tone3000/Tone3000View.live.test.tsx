@@ -297,6 +297,27 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
+  it('retries opening the selected tone while the network recovers', async () => {
+    takeFlow.mockResolvedValueOnce({
+      status: 'complete',
+      toneId: 'live-1',
+      message: null,
+    });
+    getTone.mockRejectedValueOnce(new Error('temporary network failure'));
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+
+    await vi.waitFor(() => expect(getTone).toHaveBeenCalledTimes(2), { timeout: 2_500 });
+    await flush();
+    expect(container.textContent).toContain('Amber Live · Standard');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
   it('reads a saved tone on resume even when the view was remounted', async () => {
     const container = document.createElement('div');
     document.body.append(container);

@@ -466,6 +466,25 @@ export const Tone3000View = () => {
     flowKindRef.current = null;
   }, [notify]);
 
+  const openSelectedTone = useCallback(
+    async (toneId: string) => {
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        try {
+          const tone = await tauriClient.tone3000GetTone(toneId);
+          setSelectedTone(tone);
+          return;
+        } catch (error) {
+          if (attempt === 5) {
+            notify(ipcErrorMessage(error), 'bad');
+            return;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, 500 * (attempt + 1)));
+        }
+      }
+    },
+    [notify],
+  );
+
   const handleFlowEvent = useCallback(
     (payload: Tone3000FlowEvent) => {
       flowPendingRef.current = false;
@@ -485,10 +504,7 @@ export const Tone3000View = () => {
           })
           .catch(() => undefined);
         if (payload.toneId) {
-          void tauriClient
-            .tone3000GetTone(payload.toneId)
-            .then((tone) => setSelectedTone(tone))
-            .catch((error) => notify(ipcErrorMessage(error), 'bad'));
+          void openSelectedTone(payload.toneId);
         }
         notify('TONE3000 connected', 'good');
       } else if (payload.status === 'error') {
@@ -502,22 +518,36 @@ export const Tone3000View = () => {
         setFlowMessage('');
       }
     },
-    [notify],
+    [notify, openSelectedTone],
   );
 
   // If Android recreated the WebView while Chrome was open, the resume event
-  // can fire before this view mounts. Pick up the saved tone result on mount.
+  // can fire before this view mounts, and the callback/token exchange can
+  // finish after both. Keep checking for a saved tone for a short window.
   useEffect(() => {
     if (!tauri) return;
     let cancelled = false;
-    void tauriClient
-      .tone3000TakeFlow()
-      .then((result) => {
-        if (!cancelled && result) handleFlowEvent(result);
-      })
-      .catch(() => undefined);
+    let timer: number | undefined;
+    const check = async (attempt: number) => {
+      if (cancelled) return;
+      try {
+        const result = await tauriClient.tone3000TakeFlow();
+        if (cancelled) return;
+        if (result) {
+          handleFlowEvent(result);
+          return;
+        }
+      } catch {
+        // Keep polling; the event listener is still the primary path.
+      }
+      if (attempt < 11) {
+        timer = window.setTimeout(() => void check(attempt + 1), 500);
+      }
+    };
+    void check(0);
     return () => {
       cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [tauri, handleFlowEvent]);
 
@@ -562,7 +592,14 @@ export const Tone3000View = () => {
           return;
         }
         if (!flowPendingRef.current) {
-          finish();
+          // A reloaded WebView loses the local pending flag. The callback and
+          // token exchange may still be finishing, so keep checking for a
+          // saved result for a short window instead of giving up immediately.
+          if (attempt < 11) {
+            timer = window.setTimeout(() => void sync(attempt + 1), 500);
+          } else {
+            finish();
+          }
           return;
         }
         const next = await tauriClient.tone3000Status();
