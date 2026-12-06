@@ -3314,13 +3314,25 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     try {
       const snapshot = await tauriClient.refresh();
       get().applyDeviceSnapshot(snapshot);
-      if (get().connection.connected) return;
+      return;
     } catch {
       // The actor may have lost the transport while the activity was paused.
     }
-    if (!get().connection.connected && !userDisconnected) {
-      await get().connectAuto();
+    if (userDisconnected) return;
+    try {
+      await tauriClient.reconnect();
+      const snapshot = await tauriClient.refresh();
+      get().applyDeviceSnapshot(snapshot);
+      return;
+    } catch (error) {
+      if (ipcErrorCode(error) !== 'no_device') {
+        // The actor keeps retrying the last target with backoff. Starting
+        // discovery here would clear that target and make the pedal look
+        // disconnected after every Android resume.
+        return;
+      }
     }
+    await get().connectAuto();
   },
 
   refreshDevice: async (fullRefresh = false) => {

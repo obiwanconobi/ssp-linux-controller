@@ -498,6 +498,7 @@ export const tauriClient = {
     invoke<ConnectionInfo>('connect', { address, password: password ?? null }),
   autoConnect: (password?: string) =>
     invoke<ConnectionInfo>('auto_connect', { password: password ?? null }),
+  reconnect: () => invoke<ConnectionInfo>('reconnect'),
   setPassword: (password: string | null) =>
     invoke<AuthStatus>('set_password', { password }),
   loadDevicePassword: (address: string) =>

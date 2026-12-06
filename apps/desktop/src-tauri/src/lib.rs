@@ -71,6 +71,7 @@ pub fn run() {
             commands::open_bluetooth_settings,
             commands::connect,
             commands::auto_connect,
+            commands::reconnect,
             commands::set_password,
             commands::load_device_password,
             commands::save_device_password,

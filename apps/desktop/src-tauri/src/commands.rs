@@ -186,6 +186,14 @@ pub async fn auto_connect(
 }
 
 #[tauri::command]
+pub async fn reconnect(state: State<'_, AppState>) -> IpcResult<ConnectionInfo> {
+    state
+        .actor
+        .call(|reply| ActorCommand::Reconnect { reply })
+        .await
+}
+
+#[tauri::command]
 pub async fn set_password(
     state: State<'_, AppState>,
     password: Option<String>,

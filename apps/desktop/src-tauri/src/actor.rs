@@ -70,6 +70,9 @@ pub enum ActorCommand {
         password: Option<String>,
         reply: Reply<ConnectionInfo>,
     },
+    Reconnect {
+        reply: Reply<ConnectionInfo>,
+    },
     SetPassword {
         password: Option<String>,
         reply: Reply<AuthStatus>,
@@ -613,6 +616,9 @@ impl Actor {
             ActorCommand::AutoConnect { password, reply } => {
                 let _ = reply.send(self.auto_connect(password));
             }
+            ActorCommand::Reconnect { reply } => {
+                let _ = reply.send(self.reconnect());
+            }
             ActorCommand::SetPassword { password, reply } => {
                 let _ = reply.send(self.set_password(password));
             }
@@ -991,6 +997,28 @@ impl Actor {
         self.last_error = Some(message.clone());
         self.emit_status();
         Err(IpcError::no_device(message))
+    }
+
+    fn reconnect(&mut self) -> IpcResult<ConnectionInfo> {
+        if let (Some(info), true) = (self.last_info.clone(), self.device.is_some()) {
+            return Ok(info);
+        }
+        let Some(target) = self.last_target.clone() else {
+            return Err(IpcError::no_device("no previous device to reconnect to"));
+        };
+        let password = self.last_password.clone();
+        match open_target(&target, password.as_deref()) {
+            Ok((device, info)) => {
+                self.install(device, info.clone(), target);
+                Ok(info)
+            }
+            Err(error) => {
+                self.last_error = Some(error.message.clone());
+                self.schedule_reconnect();
+                self.emit_status();
+                Err(error)
+            }
+        }
     }
 
     fn set_password(&mut self, password: Option<String>) -> IpcResult<AuthStatus> {
@@ -1730,6 +1758,14 @@ mod tests {
             Target::Ble { ref address } if address == "AA:BB:CC:DD:EE:FF"
         ));
         assert_eq!(ble.label(), "ble:AA:BB:CC:DD:EE:FF");
+    }
+
+    #[test]
+    fn reconnect_without_a_target_is_rejected() {
+        let mut actor = test_actor();
+        actor.last_target = None;
+        let error = actor.reconnect().unwrap_err();
+        assert_eq!(error.code, "no_device");
     }
 
     #[test]

@@ -41,6 +41,7 @@ const tuner = {
 const client = {
   connect: vi.fn(async () => info),
   autoConnect: vi.fn(async () => info),
+  reconnect: vi.fn(async () => info),
   setPassword: vi.fn(async () => ({ required: true, authenticated: true })),
   loadDevicePassword: vi.fn(async () => null),
   saveDevicePassword: vi.fn(async () => undefined),
@@ -330,6 +331,18 @@ describe('device connection integration', () => {
     client.refresh.mockClear();
     await useAppStore.getState().resumeDevice();
     expect(client.refresh).not.toHaveBeenCalled();
+  });
+
+  it('reconnects to the last pedal instead of rediscovering after resume', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.refresh.mockRejectedValueOnce(new Error('socket closed'));
+    client.reconnect.mockClear();
+    client.autoConnect.mockClear();
+
+    await useAppStore.getState().resumeDevice();
+
+    expect(client.reconnect).toHaveBeenCalled();
+    expect(client.autoConnect).not.toHaveBeenCalled();
   });
 
   it('keeps edits dirty across a refresh and clears them only after save', async () => {
