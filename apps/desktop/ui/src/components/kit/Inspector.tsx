@@ -13,8 +13,15 @@ import { parametricEqModel } from '../../lib/parametricEq';
 import { useAppStore } from '../../stores/useAppStore';
 import type { Block, Control, ControlGroup } from '../../types';
 import { BlockPresetsMenu } from './BlockPresetsMenu';
+import { ControlLinkBadge, ControlLinkMenu, isLinkableControl } from './ControlLinkMenu';
 import { Knob } from './Knob';
 import { ParametricEqPanel } from './ParametricEqPanel';
+
+/** Parametric EQ bands are rendered by `ParametricEqPanel`, never as linkable rows. */
+const isParametricEqBlock = (block: Block): boolean => {
+  const name = block.id.split('\\').pop() ?? block.id;
+  return name === 'parametric_eq' || name.startsWith('parametric_eq-');
+};
 
 const familyLabel: Record<Block['family'], string> = {
   gate: 'Gate',
@@ -35,22 +42,34 @@ const Continuous = ({
   pending,
   onChange,
   size = 'lg',
+  linkable = false,
 }: {
   control: Control;
   pending: boolean;
   onChange: (value: number) => void;
   size?: 'sm' | 'md' | 'lg' | 'xl';
-}) => (
-  <div className="control-field">
-    <Knob
-      control={control}
-      size={size}
-      pending={pending}
-      onChange={onChange}
-      label={control.label}
-    />
-  </div>
-);
+  linkable?: boolean;
+}) => {
+  const knob = (
+    <div className="control-field">
+      <Knob
+        control={control}
+        size={size}
+        pending={pending}
+        onChange={onChange}
+        label={control.label}
+      />
+    </div>
+  );
+  if (!linkable || !isLinkableControl(control)) return knob;
+  return (
+    <div className="control-field-wrap">
+      {knob}
+      <ControlLinkBadge control={control} />
+      <ControlLinkMenu control={control} />
+    </div>
+  );
+};
 
 const Segmented = ({
   label,
@@ -91,16 +110,19 @@ const ControlField = ({
   control,
   pending,
   onChange,
+  linkable = false,
 }: {
   control: Control;
   pending: boolean;
   onChange: (value: number | string | boolean) => void;
+  linkable?: boolean;
 }) => {
   if (control.kind === 'float' || control.kind === 'pfloat' || control.kind === 'number') {
     return (
       <Continuous
         control={control}
         pending={pending}
+        linkable={linkable}
         onChange={(value) => onChange(value)}
       />
     );
@@ -156,11 +178,13 @@ const GroupSection = ({
   pending,
   onChange,
   onToggle,
+  linkable = false,
 }: {
   group: ControlGroup;
   pending: Set<string>;
   onChange: (id: string, value: number | string | boolean) => void;
   onToggle: (id: string, value: boolean) => void;
+  linkable?: boolean;
 }) => {
   const typeControl = group.controls.find(
     (control) => control.name === 'type' && control.visible !== false,
@@ -252,6 +276,7 @@ const GroupSection = ({
             key={control.id}
             control={control}
             pending={pending.has(control.id)}
+            linkable={linkable}
             onChange={(value) => onChange(control.id, value)}
           />
         ))}
@@ -263,6 +288,7 @@ const GroupSection = ({
           pending={pending}
           onChange={onChange}
           onToggle={onToggle}
+          linkable={linkable}
         />
       ))}
     </section>
@@ -328,6 +354,7 @@ export const Inspector = ({
   const visibleGroups = block.groups.filter(
     (group) => group.id !== parametricEq?.group.id,
   );
+  const linkable = !isParametricEqBlock(block);
 
   const toggleGroup = (id: string, value: boolean) => {
     if (id.endsWith('on_off')) {
@@ -508,6 +535,7 @@ export const Inspector = ({
               key={control.id}
               control={control}
               pending={pending.has(control.id)}
+              linkable={linkable}
               onChange={(value) => setControl(control.id, value)}
             />
           ))}
@@ -516,6 +544,7 @@ export const Inspector = ({
             key={modelControl.id}
             control={modelControl}
             pending={pending.has(modelControl.id)}
+            linkable={linkable}
             onChange={(value) => setControl(modelControl.id, value)}
           />
         )}
@@ -530,6 +559,7 @@ export const Inspector = ({
           pending={pending}
           onChange={(id, value) => setControl(id, value)}
           onToggle={toggleGroup}
+          linkable={linkable}
         />
       ))}
 
