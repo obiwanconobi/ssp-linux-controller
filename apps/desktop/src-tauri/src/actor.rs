@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 use stomp_device::{
-    parse_host_port, AuthStatus, ChainEdit, ConnectionInfo, Device, DeviceSnapshot, UploadProgress,
+    midi::MidiPcMapApplyResult, parse_host_port, AuthStatus, ChainEdit, ConnectionInfo, Device,
+    DeviceSnapshot, UploadProgress,
 };
 use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::ProtocolError;
@@ -149,6 +150,44 @@ pub enum ActorCommand {
         alias: String,
         reply: Reply<DeviceSnapshot>,
     },
+    SetMidiChannel {
+        value: u8,
+        reply: Reply<DeviceSnapshot>,
+    },
+    SetControllerSource {
+        controller_path: String,
+        source: String,
+        reply: Reply<DeviceSnapshot>,
+    },
+    SetControllerAddress {
+        controller_path: String,
+        value: f64,
+        reply: Reply<DeviceSnapshot>,
+    },
+    SetControllerLearn {
+        controller_path: String,
+        on: bool,
+        reply: Reply<DeviceSnapshot>,
+    },
+    SetControllerLink {
+        controller_path: String,
+        slot: u8,
+        target: Option<String>,
+        reply: Reply<DeviceSnapshot>,
+    },
+    SetControllerRange {
+        controller_path: String,
+        slot: u8,
+        min: f64,
+        max: f64,
+        reply: Reply<DeviceSnapshot>,
+    },
+    SetMidiPcMap {
+        entries: Vec<usize>,
+        expected_base: Option<Vec<usize>>,
+        force: bool,
+        reply: Reply<MidiPcMapApplyResult>,
+    },
     FactoryReset {
         reply: Reply<()>,
     },
@@ -231,6 +270,13 @@ impl ActorCommand {
                 | Self::SetEqType { .. }
                 | Self::SetEqEnabled { .. }
                 | Self::SetAlias { .. }
+                | Self::SetMidiChannel { .. }
+                | Self::SetControllerSource { .. }
+                | Self::SetControllerAddress { .. }
+                | Self::SetControllerLearn { .. }
+                | Self::SetControllerLink { .. }
+                | Self::SetControllerRange { .. }
+                | Self::SetMidiPcMap { .. }
                 | Self::FactoryReset { .. }
                 | Self::BeginUpload { .. }
                 | Self::DownloadListItem { .. }
@@ -726,6 +772,73 @@ impl Actor {
                 self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
                     device.set_value(r"root\sys\alias", serde_json::json!(alias))
                 });
+            }
+            ActorCommand::SetMidiChannel { value, reply } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.set_midi_channel(value)
+                });
+            }
+            ActorCommand::SetControllerSource {
+                controller_path,
+                source,
+                reply,
+            } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.set_controller_source(&controller_path, &source)
+                });
+            }
+            ActorCommand::SetControllerAddress {
+                controller_path,
+                value,
+                reply,
+            } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.set_controller_address(&controller_path, value)
+                });
+            }
+            ActorCommand::SetControllerLearn {
+                controller_path,
+                on,
+                reply,
+            } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.set_controller_learn(&controller_path, on)
+                });
+            }
+            ActorCommand::SetControllerLink {
+                controller_path,
+                slot,
+                target,
+                reply,
+            } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.set_controller_link(&controller_path, slot, target.as_deref())
+                });
+            }
+            ActorCommand::SetControllerRange {
+                controller_path,
+                slot,
+                min,
+                max,
+                reply,
+            } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.set_controller_range(&controller_path, slot, min, max)
+                });
+            }
+            ActorCommand::SetMidiPcMap {
+                entries,
+                expected_base,
+                force,
+                reply,
+            } => {
+                self.write_midi_pc_map(
+                    generation,
+                    reply,
+                    &entries,
+                    expected_base.as_deref(),
+                    force,
+                );
             }
             ActorCommand::FactoryReset { reply } => {
                 self.write_unit(generation, reply, DESTRUCTIVE_COOLDOWN, |device| {
@@ -1629,6 +1742,48 @@ impl Actor {
         let _ = reply.send(result);
     }
 
+    /// Apply a full 60-entry PC map through the generation guard, returning the
+    /// typed [`MidiPcMapApplyResult`] instead of a bare snapshot.
+    ///
+    /// A conflict is not an IPC error and never writes; it reads the current
+    /// array and returns it together with a fresh snapshot. Only an applied
+    /// write updates `last_snapshot` and pauses polling.
+    fn write_midi_pc_map(
+        &mut self,
+        generation: u64,
+        reply: Reply<MidiPcMapApplyResult>,
+        entries: &[usize],
+        expected_base: Option<&[usize]>,
+        force: bool,
+    ) {
+        let Some(reply) = self.gate(generation, reply) else {
+            return;
+        };
+        let result =
+            self.with_device(|device| device.apply_midi_pc_map(entries, expected_base, force));
+        match result {
+            Ok(MidiPcMapApplyResult::Applied { snapshot }) => {
+                self.after_write(WRITE_COOLDOWN);
+                let snapshot = self.stamp(snapshot);
+                self.last_snapshot = Some(snapshot.clone());
+                let _ = reply.send(Ok(MidiPcMapApplyResult::Applied { snapshot }));
+            }
+            Ok(MidiPcMapApplyResult::Conflict { current, snapshot }) => {
+                // The base was stale: nothing was written, so no cooldown is
+                // needed. Still stamp the snapshot for a consistent revision,
+                // but leave `last_snapshot` to the next poll/refresh.
+                let snapshot = self.stamp(snapshot);
+                let _ = reply.send(Ok(MidiPcMapApplyResult::Conflict { current, snapshot }));
+            }
+            Err(error) => {
+                // A read-back mismatch may leave the device half-written, so
+                // pause polling like any other failed write.
+                self.after_write(WRITE_COOLDOWN);
+                let _ = reply.send(Err(error));
+            }
+        }
+    }
+
     fn gate<T>(&self, generation: u64, reply: Reply<T>) -> Option<Reply<T>> {
         if generation == self.generation.load(Ordering::SeqCst) {
             Some(reply)
@@ -1740,6 +1895,8 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stomp_protocol::command;
+    use stomp_transport::{ScriptedTransport, Step, Transport};
 
     #[test]
     fn parses_serial_and_tcp_targets() {
@@ -2237,6 +2394,105 @@ mod tests {
             reconnect_attempts: 0,
             consecutive_errors: 0,
             last_error: None,
+        }
+    }
+
+    fn pc_map_identity() -> Vec<usize> {
+        (0..60).collect()
+    }
+
+    fn cpst_reply(entries: &[usize]) -> Vec<u8> {
+        let mut bytes = format!(
+            r"root\cpst:{}",
+            serde_json::json!({
+                "type": "ctrl",
+                "src": "midipc",
+                "ref": "root\\app\\preset",
+                "value": entries
+            })
+        )
+        .into_bytes();
+        bytes.push(0);
+        bytes
+    }
+
+    fn pc_map_actor(steps: Vec<Step>) -> Actor {
+        let mut transport = ScriptedTransport::new(steps);
+        transport.open().unwrap();
+        let mut actor = test_actor();
+        actor.device = Some(Device::new(transport));
+        actor
+    }
+
+    #[test]
+    fn midi_pc_map_conflict_returns_the_current_array_without_writing() {
+        let current = pc_map_identity();
+        let stale_base = vec![7usize; 60];
+        let mut actor = pc_map_actor(vec![Step::new(
+            command::read(r"root\cpst"),
+            cpst_reply(&current),
+        )]);
+
+        let (reply, response) = oneshot::channel();
+        actor.handle(ActorRequest {
+            generation: 0,
+            command: ActorCommand::SetMidiPcMap {
+                entries: stale_base.clone(),
+                expected_base: Some(stale_base),
+                force: false,
+                reply,
+            },
+        });
+
+        let result = response.blocking_recv().unwrap().unwrap();
+        match result {
+            MidiPcMapApplyResult::Conflict {
+                current: got,
+                snapshot,
+            } => {
+                assert_eq!(got, current);
+                assert_eq!(snapshot.midi.pc_map.as_ref().unwrap().entries, current);
+            }
+            other => panic!("expected a conflict, got {other:?}"),
+        }
+        // The script only queued a read; a write would have exhausted the
+        // script and failed the apply. The node store still holds the read.
+        assert_eq!(
+            stomp_device::midi::pc_entries(actor.device.as_ref().unwrap().nodes()),
+            Some(current)
+        );
+    }
+
+    #[test]
+    fn midi_pc_map_applied_writes_and_returns_the_new_entries() {
+        let current = pc_map_identity();
+        let entries: Vec<usize> = (0..60).map(|i| (i + 3) % 60).collect();
+        let mut actor = pc_map_actor(vec![
+            Step::new(command::read(r"root\cpst"), cpst_reply(&current)),
+            Step::new(
+                command::write_value(r"root\cpst", &serde_json::json!(entries)).unwrap(),
+                cpst_reply(&entries),
+            ),
+            Step::new(command::read(r"root\cpst"), cpst_reply(&entries)),
+        ]);
+
+        let (reply, response) = oneshot::channel();
+        actor.handle(ActorRequest {
+            generation: 0,
+            command: ActorCommand::SetMidiPcMap {
+                entries: entries.clone(),
+                expected_base: Some(current),
+                force: false,
+                reply,
+            },
+        });
+
+        let result = response.blocking_recv().unwrap().unwrap();
+        match result {
+            MidiPcMapApplyResult::Applied { snapshot } => {
+                assert_eq!(snapshot.midi.pc_map.as_ref().unwrap().entries, entries);
+            }
+            other => panic!("expected applied, got {other:?}"),
         }
     }
 }
