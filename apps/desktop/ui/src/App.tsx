@@ -3,6 +3,8 @@ import { CommandPalette } from './components/app/CommandPalette';
 import { ConnectionSheet } from './components/app/ConnectionSheet';
 import { DeviceConflictBar } from './components/app/DeviceConflictBar';
 import { ActivityDrawer } from './components/app/ActivityDrawer';
+import { MidiControllersDrawer } from './components/app/MidiControllersDrawer';
+import { MidiPcDialog } from './components/app/MidiPcDialog';
 import { NavTabs } from './components/app/NavTabs';
 import { ShortcutsDialog } from './components/app/ShortcutsDialog';
 import { TitleBar } from './components/app/TitleBar';
@@ -419,6 +421,8 @@ export const App = () => {
       <CommandPalette />
       <ConnectionSheet />
       <ActivityDrawer />
+      <MidiControllersDrawer />
+      <MidiPcDialog />
       <ShortcutsDialog />
       <Toasts />
 

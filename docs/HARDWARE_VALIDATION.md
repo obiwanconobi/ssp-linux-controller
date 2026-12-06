@@ -380,9 +380,25 @@ save was issued. Every write was followed by a node read-back:
 A fresh preset export after the probes confirmed the stored `.pst` still had an
 empty `ctl1\lnk3\lnk`, range 0/100, and address 32. `lrn` is not present in the
 stored `.pst` at all, so it is transient learn state and must not mark a preset
-edited by itself. Still to test with a MIDI source/controller: actual PC recall,
-real CC learn, save/reload of a preset link, and global-link persistence across a
-preset change.
+edited by itself.
+
+The reversible node probes above passed: every write was restored and read back
+exactly, and no preset was saved during the probe. Four end-to-end checks remain
+**open** because they need a real MIDI source/controller and a scratch preset:
+
+- [ ] **Actual PC recall** — send PC 0/59 and confirm the pedal loads the mapped
+  preset (not just that `root\cpst` accepts the array).
+- [ ] **Real CC LEARN** — move a physical CC/expression source while LEARN is on
+  and confirm `lrn` clears with the learned address and live position.
+- [ ] **Preset-link save/reload** — link a preset controller to a continuous
+  parameter in a scratch preset, save, reload, and confirm the link and range
+  survive in the `.pst`.
+- [ ] **Global-link persistence** — set a global link, change presets, and
+  confirm the stored global link stays and behaves as `inactive` when its target
+  is absent or `active` when present.
+
+Follow the step-by-step procedure in
+[`REMAINING_VALIDATION.md`](REMAINING_VALIDATION.md#v16--midi-controller-end-to-end).
 
 ## Remaining validation procedure
 
@@ -397,6 +413,10 @@ tuner, NAM delete/readback, rename, and downloads. The 2026-11-26 pass validated
 upload cancel/overwrite, device undo/redo, input gain, Preset Level, and
 Parametric EQ writes. Those are no longer listed below.
 
+- MIDI controller end-to-end checks: actual PC recall, real CC LEARN, preset-link
+  save/reload in a scratch preset, and global-link persistence across a preset
+  change. The reversible node probes passed on 2026-12-06; only these
+  source-driven and persistence checks remain open;
 - list deletion on hardware for presets, PNAM, and IR (NAM delete/readback
   passed on 2026-11-25). Verify the slot empties, indices do not shift, the ACK
   is completion, and deleting an active/current item does not leave the app or

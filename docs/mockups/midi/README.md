@@ -68,3 +68,13 @@ The current preset was re-exported afterwards and its stored controller fields
 were unchanged. Still unexercised: actual PC recall from a MIDI source, real CC
 LEARN, save/reload in a scratch preset, and global-link persistence across a
 preset change.
+
+## Implementation status
+
+The drawer, link menu, PC-map dialog, Settings → MIDI overview, and phone
+layouts are implemented. Automated coverage lives in the simulator/unit tests
+and the Playwright `midi`, `mobile`, `a11y`, `keyboard`, `visual-states`, and
+`performance` smokes. The four source-driven/persistence checks above are the
+remaining hardware gate; see
+[`HARDWARE_VALIDATION.md`](../../HARDWARE_VALIDATION.md) and
+[`REMAINING_VALIDATION.md`](../../REMAINING_VALIDATION.md#v16--midi-controller-end-to-end).

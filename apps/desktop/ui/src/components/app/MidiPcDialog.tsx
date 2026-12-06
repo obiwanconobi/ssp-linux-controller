@@ -145,7 +145,7 @@ export const MidiPcDialog = () => {
   const applyDisabled = !valid || !dirty || conflict !== null || applying;
 
   const grid = (
-    <div className="midi-pc__grid" role="grid" aria-label="Program change map">
+    <div className="midi-pc__grid" role="group" aria-label="Program change map">
       {Array.from({ length: BANKS }, (_, bank) => (
         <Fragment key={bank}>
           <span className="midi-pc__bank" aria-hidden="true">
@@ -168,7 +168,7 @@ export const MidiPcDialog = () => {
                 className={`midi-pc__cell${empty ? ' midi-pc__cell--empty' : ''}${
                   edited ? ' midi-pc__cell--edited' : ''
                 }`}
-                aria-label={`PC ${pc}, bank ${bankLabel(pc)}, preset ${name}`}
+                aria-label={`PC ${pc}, ${bankLabel(pc)}, ${name}`}
                 onClick={() => setPicker(pc)}
                 onKeyDown={(event) => {
                   let next = pc;
@@ -181,8 +181,8 @@ export const MidiPcDialog = () => {
                   if (next >= 0 && next < SLOT_COUNT) cellRefs.current[next]?.focus();
                 }}
               >
-                <span className="midi-pc__cell-pc mono">PC {pc}</span>
-                <span className="midi-pc__cell-bank mono">{bankLabel(pc)}</span>
+                <span className="midi-pc__cell-pc mono">PC {pc}, </span>
+                <span className="midi-pc__cell-bank mono">{bankLabel(pc)}, </span>
                 <span className="midi-pc__name">{name}</span>
               </button>
             );
@@ -206,7 +206,19 @@ export const MidiPcDialog = () => {
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog-content dialog-content--wide midi-pc-dialog">
+        <Dialog.Content
+          className="dialog-content dialog-content--wide midi-pc-dialog"
+          onCloseAutoFocus={(event) => {
+            // The dialog is opened from the preset rail's patch-actions menu item,
+            // which unmounts when the menu closes. Return focus to the stable
+            // patch-actions button in the preset rail.
+            const trigger = document.querySelector<HTMLElement>('[aria-label="Patch actions"]');
+            if (trigger) {
+              event.preventDefault();
+              trigger.focus();
+            }
+          }}
+        >
           <header className="midi-pc__head">
             <div>
               <Dialog.Title className="dialog-title">Program change map</Dialog.Title>

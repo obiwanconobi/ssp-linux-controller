@@ -423,7 +423,19 @@ export const MidiControllersDrawer = () => {
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="activity-drawer midi-drawer">
+        <Dialog.Content
+          className="activity-drawer midi-drawer"
+          onCloseAutoFocus={(event) => {
+            // The drawer has no Dialog.Trigger; it is opened imperatively from the
+            // Master strip (or Settings). Restore focus to the stable Master
+            // Controllers entry point instead of the element Radix guessed.
+            const trigger = document.querySelector<HTMLElement>('[aria-label^="Controllers"]');
+            if (trigger) {
+              event.preventDefault();
+              trigger.focus();
+            }
+          }}
+        >
           <header className="midi-drawer__head">
             <div>
               <Dialog.Title className="dialog-title">Controllers</Dialog.Title>

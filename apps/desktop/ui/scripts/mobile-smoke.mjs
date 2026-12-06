@@ -112,9 +112,63 @@ try {
   );
   await page.locator('.connection-sheet [aria-label="Close connection sheet"]').click();
 
+  // MIDI controllers: the Master strip entry point stays visible at the phone
+  // touch target and opens a full-screen sheet.
+  const controllersButton = page.locator('.master-strip__controllers');
+  assert(await controllersButton.isVisible(), 'mobile Master strip hides the Controllers button');
+  const controllersBox = await controllersButton.boundingBox();
+  assert(
+    controllersBox && controllersBox.height >= 44,
+    'mobile Controllers button is below the 44px touch target',
+  );
+  await controllersButton.click();
+  await page.waitForSelector('.midi-drawer');
+  const drawerBox = await page.locator('.midi-drawer').boundingBox();
+  const mobileViewport = page.viewportSize();
+  assert(
+    drawerBox && mobileViewport && Math.abs(drawerBox.width - mobileViewport.width) <= 2,
+    'mobile MIDI drawer is not full-screen',
+  );
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  assert((await page.locator('.midi-drawer').count()) === 0, 'Escape did not close the mobile MIDI drawer');
+
+  // The PC map is a full-screen sheet at phone width, with one bank per row.
+  await page.locator('#nav-tab-settings').click();
+  await page.waitForSelector('.settings-view');
+  await page.locator('.settings-nav__item', { hasText: 'MIDI' }).click();
+  await page.getByRole('button', { name: 'Edit PC map' }).click();
+  await page.waitForSelector('.midi-pc-dialog');
+  const pcDialogBox = await page.locator('.midi-pc-dialog').boundingBox();
+  assert(
+    pcDialogBox &&
+      mobileViewport &&
+      Math.abs(pcDialogBox.width - mobileViewport.width) <= 2 &&
+      Math.abs(pcDialogBox.height - mobileViewport.height) <= 2,
+    'mobile PC map dialog is not full-screen',
+  );
+  assert(
+    (await page.locator('.midi-pc__cell').count()) === 60,
+    'mobile PC map should show 60 cells',
+  );
+  assert(
+    (await page.locator('.midi-pc__bank').count()) === 20,
+    'mobile PC map should show 20 bank rows',
+  );
+  const pcOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  assert(pcOverflow <= 2, `mobile PC map has horizontal overflow (${pcOverflow}px)`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+  assert(
+    (await page.locator('.midi-pc-dialog').count()) === 0,
+    'Escape did not close the mobile PC map',
+  );
+
   // Narrower phone: the tab labels and chain grid must still fit.
   await page.setViewportSize({ width: 360, height: 640 });
-  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('#nav-tab-board').click();
   await page.waitForSelector('.mobile-block-card');
   const narrowOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,

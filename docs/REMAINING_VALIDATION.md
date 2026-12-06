@@ -35,6 +35,10 @@ Do not re-run these unless a related code path changes:
 - Input gain write/readback and input connection state (2026-11-26).
 - Preset Level write, save/reload, and export/import (2026-11-26).
 - Parametric EQ graph writes (2026-11-26).
+- MIDI controller reversible node probes: channel, source, address, LEARN,
+  preset/global link, range, and the 60-entry PC array all wrote and read back
+  exactly, then were restored without a preset save (2026-12-06). The four
+  end-to-end checks below remain open.
 
 ## Safety rules
 
@@ -385,6 +389,68 @@ matches the implemented policy.
 
 **Pass:** every graph/card edit round-trips through the block's own controls and
 does not touch the Global EQ or Graphic EQ paths.
+
+## V16 — MIDI controller end-to-end
+
+**Status:** open. The reversible node probes passed on 2026-12-06; these four
+checks need a real MIDI source/controller and a scratch preset.
+
+Use a scratch preset whose contents you can lose. Do not save over a working
+preset and do not leave the scratch links behind.
+
+### V16a — Actual PC recall
+
+1. Confirm `root\cpst` maps PC 0 and PC 59 to two different scratch presets.
+2. Send PC 0 from the MIDI source; confirm the named preset loads and the board,
+   preset rail, and master strip all update.
+3. Send PC 59; confirm the other named preset loads.
+4. Send an unmapped PC and confirm the pedal's documented fallback behavior.
+
+**Pass:** program changes recall the mapped presets; the app follows the load
+without a manual refresh.
+
+### V16b — Real CC LEARN
+
+1. Open **Master → Controllers** and select a preset controller with a free
+   slot.
+2. Set the source to **MIDI CC** and press **LEARN**.
+3. Move a physical CC or expression source.
+4. Confirm LEARN clears, the learned address appears, and the live meter tracks
+   the source.
+5. Clear the scratch value or restore the previous address afterwards.
+
+**Pass:** the pedal performs the learn, the address and `lrn` state read back,
+and the app's live value follows without a separate MIDI listener.
+
+### V16c — Preset-link save/reload
+
+1. In a scratch preset, link a preset controller to a continuous parameter
+   (for example Drive gain) and set a non-default range such as 20–80 %.
+2. Save the preset.
+3. Reload it (or reconnect and select it fresh) and reopen the drawer.
+4. Confirm the link target, range, and active state survive.
+5. Export the `.pst` and confirm the link and range are present in the stored
+   controller data.
+
+**Pass:** the link and range survive save/reload and export; the preset becomes
+dirty when the link is changed and clean after saving.
+
+### V16d — Global-link persistence
+
+1. Link a global controller to a continuous parameter that exists in the
+   current preset.
+2. Change to a preset that does not contain that block/parameter, then change
+   back.
+3. Confirm the link remains stored, reads as `inactive` when the target is
+   absent, and returns to `active` when the target is present.
+4. Reconnect and confirm the global link still resolves.
+
+**Pass:** the global link is stored independently of the preset, never silently
+cleared, and its four-state display is accurate.
+
+**Record:** source/controller model, firmware, scratch preset, PC numbers or CC
+numbers used, link paths and ranges before/after, `.pst` evidence, and whether
+any unrelated node changed.
 
 ## Evidence to capture
 
