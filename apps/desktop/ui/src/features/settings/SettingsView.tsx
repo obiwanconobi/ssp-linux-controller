@@ -32,6 +32,7 @@ import type {
   PortInfo,
   Tone3000DownloadSettings,
 } from '../../ipc/client';
+import { bankLabel, fallbackCount, slotName } from '../../lib/midiFormat';
 import { compareVersions, fetchLatestRelease, ISSUES_PAGE } from '../../lib/updates';
 import type { LatestRelease } from '../../lib/updates';
 import { THEMES } from '../../theme/themes';
@@ -160,28 +161,6 @@ const MiniControl = ({
       />
     </div>
   );
-};
-
-const MIDI_LETTERS = ['A', 'B', 'C'] as const;
-
-const midiBankLabel = (slot: number): string =>
-  `${String(Math.floor(slot / MIDI_LETTERS.length) + 1).padStart(2, '0')}${
-    MIDI_LETTERS[slot % MIDI_LETTERS.length]
-  }`;
-
-const midiSlotName = (names: string[], slot: number): string => {
-  const name = slot < names.length ? names[slot] : '';
-  return name && name.trim() ? name : `Empty slot ${slot}`;
-};
-
-const midiFallbackCount = (entries: number[]): number => {
-  const counts = new Map<number, number>();
-  entries.forEach((slot) => counts.set(slot, (counts.get(slot) ?? 0) + 1));
-  let fallback = 0;
-  counts.forEach((count) => {
-    if (count > 1) fallback += count - 1;
-  });
-  return fallback;
 };
 
 export const SettingsView = () => {
@@ -517,7 +496,7 @@ export const SettingsView = () => {
       total + controller.links.filter((link) => link.state === 'active').length,
     0,
   );
-  const midiFallback = midi.pcMap ? midiFallbackCount(midi.pcMap.entries) : 0;
+  const midiFallback = midi.pcMap ? fallbackCount(midi.pcMap.entries) : 0;
 
   return (
     <div className="settings-view">
@@ -1195,14 +1174,14 @@ export const SettingsView = () => {
                     {midi.pcMap ? `${midi.pcMap.entries.length} entries` : 'Not exposed'}
                   </span>
                 </header>
-                {midi.pcMap ? (
+                {midi.pcMap && midi.pcMap.entries.length > 0 ? (
                   <>
                     <div className="settings-row" style={{ paddingTop: 0 }}>
                       <div>
                         <strong>PC 0</strong>
                         <span className="hint">
-                          {midiBankLabel(midi.pcMap.entries[0])} ·{' '}
-                          {midiSlotName(preset.names, midi.pcMap.entries[0])}
+                          {bankLabel(midi.pcMap.entries[0])} ·{' '}
+                          {slotName(preset.names, midi.pcMap.entries[0])}
                         </span>
                       </div>
                       {midiFallback > 0 ? (
@@ -1220,7 +1199,11 @@ export const SettingsView = () => {
                     )}
                   </>
                 ) : (
-                  <p className="settings-note">This firmware does not expose a program change map.</p>
+                  <p className="settings-note">
+                    {midi.pcMap
+                      ? 'No program change entries are mapped.'
+                      : 'This firmware does not expose a program change map.'}
+                  </p>
                 )}
                 <div className="settings-row">
                   <div>

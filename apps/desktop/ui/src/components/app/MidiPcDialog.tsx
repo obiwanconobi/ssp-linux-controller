@@ -2,24 +2,14 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { AlertTriangle, Search, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
+import { bankLabel, fallbackCount, slotName } from '../../lib/midiFormat';
 
 const SLOT_COUNT = 60;
 const BANKS = 20;
 const CELLS_PER_BANK = 3;
-const LETTERS = ['A', 'B', 'C'] as const;
 
 const sameEntries = (a: number[], b: number[]): boolean =>
   a.length === b.length && a.every((value, index) => value === b[index]);
-
-const bankLabel = (slot: number): string =>
-  `${String(Math.floor(slot / CELLS_PER_BANK) + 1).padStart(2, '0')}${
-    LETTERS[slot % CELLS_PER_BANK]
-  }`;
-
-const slotName = (names: string[], slot: number): string => {
-  const name = slot < names.length ? names[slot] : '';
-  return name && name.trim() ? name : `Empty slot ${slot}`;
-};
 
 const isEmptySlot = (names: string[], slot: number): boolean => {
   const name = slot < names.length ? names[slot] : '';
@@ -93,14 +83,7 @@ export const MidiPcDialog = () => {
     return map;
   }, [draft]);
 
-  const fallbackCount = useMemo(() => {
-    if (!draft) return 0;
-    let extra = 0;
-    assignedPcs.forEach((pcs) => {
-      if (pcs.length > 1) extra += pcs.length - 1;
-    });
-    return extra;
-  }, [assignedPcs]);
+  const fallback = useMemo(() => fallbackCount(draft ?? []), [draft]);
 
   const handleOpenChange = (next: boolean) => {
     if (next) {
@@ -252,9 +235,9 @@ export const MidiPcDialog = () => {
             <>
               <div className="midi-pc__summary">
                 <span className="chip">{SLOT_COUNT} entries</span>
-                {fallbackCount > 0 && (
+                {fallback > 0 && (
                   <span className="chip midi-pc__chip-warn">
-                    <AlertTriangle size={11} aria-hidden="true" /> {fallbackCount} PCs fall back
+                    <AlertTriangle size={11} aria-hidden="true" /> {fallback} PCs fall back
                   </span>
                 )}
               </div>
