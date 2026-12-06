@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { useAppStore } from '../../stores/useAppStore';
 import type { MidiController, MidiLink, MidiScope, MidiTarget } from '../../types';
@@ -40,17 +40,23 @@ const initialScope = (midiScope: MidiScope | undefined, presetName: string): Mid
 const TargetPicker = ({
   controller,
   linkTargets,
+  full,
   onSelect,
-  onClose,
 }: {
   controller: MidiController;
   linkTargets: MidiTarget[];
+  full: boolean;
   onSelect: (target: MidiTarget) => void;
-  onClose: () => void;
 }) => {
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const linked = new Set(occupiedLinks(controller).map((link) => link.path));
   const normalized = query.trim().toLowerCase();
+
+  // Start each picker session from a clean search.
+  useEffect(() => {
+    if (!open) setQuery('');
+  }, [open]);
 
   const groups = new Map<string, MidiTarget[]>();
   for (const target of linkTargets) {
@@ -62,51 +68,71 @@ const TargetPicker = ({
   }
 
   return (
-    <div className="midi-picker" role="dialog" aria-label={`Add a link to ${controller.label}`}>
-      <div className="midi-picker__search">
-        <Search size={13} aria-hidden="true" />
-        <input
-          className="input"
-          value={query}
-          placeholder="Search blocks and controls"
-          aria-label="Search link targets"
-          autoFocus
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-      <div className="midi-picker__list">
-        {groups.size === 0 ? (
-          <p className="hint">No matching targets.</p>
-        ) : (
-          [...groups.entries()].map(([block, targets]) => (
-            <div key={block} className="midi-picker__group">
-              <span className="midi-picker__block">{block}</span>
-              {targets.map((target) => {
-                const already = linked.has(target.path);
-                return (
-                  <button
-                    key={target.path}
-                    type="button"
-                    className="midi-picker__item"
-                    disabled={already}
-                    onClick={() => onSelect(target)}
-                  >
-                    <span className="midi-picker__label">{target.label}</span>
-                    <span className="mono midi-picker__path">{target.path}</span>
-                    {already && <span className="midi-picker__linked">Already linked</span>}
-                  </button>
-                );
-              })}
-            </div>
-          ))
-        )}
-      </div>
-      <div className="midi-picker__foot">
-        <button type="button" className="btn btn--sm btn--ghost" onClick={onClose}>
-          Cancel
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger asChild>
+        <button type="button" className="btn btn--sm midi-link-add" disabled={full}>
+          + Add link
         </button>
-      </div>
-    </div>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Content className="dialog-content midi-picker-dialog">
+          <Dialog.Title className="midi-picker__title">
+            Add a link to {controller.label}
+          </Dialog.Title>
+          <Dialog.Description className="hint midi-picker__subtitle">
+            Choose a continuous parameter, grouped by block.
+          </Dialog.Description>
+          <div className="midi-picker__search">
+            <Search size={13} aria-hidden="true" />
+            <input
+              className="input"
+              value={query}
+              placeholder="Search blocks and controls"
+              aria-label="Search link targets"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <div className="midi-picker__list">
+            {groups.size === 0 ? (
+              <p className="hint">No matching targets.</p>
+            ) : (
+              [...groups.entries()].map(([block, targets]) => (
+                <div key={block} className="midi-picker__group">
+                  <span className="midi-picker__block">{block}</span>
+                  {targets.map((target) => {
+                    const already = linked.has(target.path);
+                    return (
+                      <button
+                        key={target.path}
+                        type="button"
+                        className="midi-picker__item"
+                        data-target-path={target.path}
+                        disabled={already}
+                        onClick={() => {
+                          setOpen(false);
+                          onSelect(target);
+                        }}
+                      >
+                        <span className="midi-picker__label">{target.label}</span>
+                        <span className="mono midi-picker__path">{target.path}</span>
+                        {already && <span className="midi-picker__linked">Already linked</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))
+            )}
+          </div>
+          <div className="midi-picker__foot">
+            <Dialog.Close asChild>
+              <button type="button" className="btn btn--sm btn--ghost">
+                Cancel
+              </button>
+            </Dialog.Close>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 };
 
@@ -123,6 +149,33 @@ const LinkRow = ({
 }) => {
   const copy = stateCopy(link);
   const editableRange = link.state === 'active' || link.state === 'inactive';
+  const [draft, setDraft] = useState({ min: link.min, max: link.max });
+  const draftRef = useRef(draft);
+  const draggingRef = useRef(false);
+
+  // When a fresh snapshot changes the stored range (and we are not mid-drag),
+  // adopt it so the sliders never render a stale cached value.
+  useEffect(() => {
+    if (!draggingRef.current) {
+      draftRef.current = { min: link.min, max: link.max };
+      setDraft({ min: link.min, max: link.max });
+    }
+  }, [link.min, link.max]);
+
+  const update = (patch: Partial<{ min: number; max: number }>) => {
+    draggingRef.current = true;
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  // Commit the pending range once, on pointer/keyboard release or focus loss.
+  const commit = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    setControllerRange(controller.path, link.slot, draftRef.current.min, draftRef.current.max);
+  };
+
   return (
     <li className={`midi-link${copy?.danger ? ' midi-link--danger' : ''}`}>
       <div className="midi-link__head">
@@ -151,14 +204,15 @@ const LinkRow = ({
               min={0}
               max={100}
               step={1}
-              value={Math.round(link.min)}
+              value={Math.round(draft.min)}
               aria-label={`${linkLabel(link)} minimum`}
-              aria-valuetext={`${Math.round(link.min)}%`}
-              onChange={(event) =>
-                setControllerRange(controller.path, link.slot, Number(event.target.value), link.max)
-              }
+              aria-valuetext={`${Math.round(draft.min)}%`}
+              onChange={(event) => update({ min: Number(event.target.value) })}
+              onPointerUp={commit}
+              onKeyUp={commit}
+              onBlur={commit}
             />
-            <span className="midi-link__range-value">{Math.round(link.min)}%</span>
+            <span className="midi-link__range-value">{Math.round(draft.min)}%</span>
           </label>
           <label className="midi-link__range">
             <span className="field-label">Max</span>
@@ -167,14 +221,15 @@ const LinkRow = ({
               min={0}
               max={100}
               step={1}
-              value={Math.round(link.max)}
+              value={Math.round(draft.max)}
               aria-label={`${linkLabel(link)} maximum`}
-              aria-valuetext={`${Math.round(link.max)}%`}
-              onChange={(event) =>
-                setControllerRange(controller.path, link.slot, link.min, Number(event.target.value))
-              }
+              aria-valuetext={`${Math.round(draft.max)}%`}
+              onChange={(event) => update({ max: Number(event.target.value) })}
+              onPointerUp={commit}
+              onKeyUp={commit}
+              onBlur={commit}
             />
-            <span className="midi-link__range-value">{Math.round(link.max)}%</span>
+            <span className="midi-link__range-value">{Math.round(draft.max)}%</span>
           </label>
         </div>
       )}
@@ -199,7 +254,6 @@ const ControllerCard = ({
   setControllerLink: (path: string, slot: number, target: string | null) => void;
   setControllerRange: (path: string, slot: number, min: number, max: number) => void;
 }) => {
-  const [pickerOpen, setPickerOpen] = useState(false);
   const isMidiCc = controller.source === 'MIDI CC';
   const occupied = occupiedLinks(controller);
   const full = occupied.length >= 3;
@@ -213,7 +267,6 @@ const ControllerCard = ({
     const empty = [1, 2, 3].find((slot) => !occupied.some((link) => link.slot === slot));
     if (empty == null) return;
     setControllerLink(controller.path, empty, target.path);
-    setPickerOpen(false);
   };
 
   return (
@@ -316,23 +369,12 @@ const ControllerCard = ({
         ))}
       </ul>
 
-      {pickerOpen ? (
-        <TargetPicker
-          controller={controller}
-          linkTargets={linkTargets}
-          onSelect={selectTarget}
-          onClose={() => setPickerOpen(false)}
-        />
-      ) : (
-        <button
-          type="button"
-          className="btn btn--sm midi-link-add"
-          disabled={full}
-          onClick={() => setPickerOpen(true)}
-        >
-          + Add link
-        </button>
-      )}
+      <TargetPicker
+        controller={controller}
+        linkTargets={linkTargets}
+        full={full}
+        onSelect={selectTarget}
+      />
     </section>
   );
 };
@@ -381,11 +423,13 @@ export const MidiControllersDrawer = () => {
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="activity-drawer midi-drawer" aria-describedby={undefined}>
+        <Dialog.Content className="activity-drawer midi-drawer">
           <header className="midi-drawer__head">
             <div>
               <Dialog.Title className="dialog-title">Controllers</Dialog.Title>
-              <p className="hint">Sources, learn, and parameter links. The pedal performs the learn.</p>
+              <Dialog.Description className="hint">
+                Sources, learn, and parameter links. The pedal performs the learn.
+              </Dialog.Description>
             </div>
             <Dialog.Close asChild>
               <button type="button" className="icon-btn" aria-label="Close controllers">

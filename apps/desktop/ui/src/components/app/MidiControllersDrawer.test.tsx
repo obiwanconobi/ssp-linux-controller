@@ -61,6 +61,19 @@ const click = async (el: Element): Promise<void> => {
   });
 };
 
+// Set a controlled range input's value through the native setter and fire the
+// `input` event React listens to, so onChange runs exactly as a drag tick would.
+const fireRange = (input: HTMLInputElement, value: number): void => {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(input, String(value));
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+const pickerItem = (path: string): Element | null =>
+  Array.from(document.body.querySelectorAll('[data-target-path]')).find(
+    (el) => el.getAttribute('data-target-path') === path,
+  ) ?? null;
+
 const demoTarget = (path: string, block: string, label: string): MidiTarget => ({
   path,
   block,
@@ -214,5 +227,103 @@ describe('MidiControllersDrawer', () => {
     expect(
       document.body.querySelector('button[aria-label="Close controllers"]'),
     ).toBeTruthy();
+  });
+
+  it('commits range changes on release, not on every input', async () => {
+    const setControllerRange = vi.fn();
+    useAppStore.setState({ setControllerRange });
+
+    const { root } = renderDrawer();
+    await act(async () => root.render(<MidiControllersDrawer />));
+
+    const minInput = card(PRESET_CTL1)!.querySelector<HTMLInputElement>(
+      'input[aria-label$="minimum"]',
+    );
+    expect(minInput).toBeTruthy();
+
+    await act(async () => {
+      fireRange(minInput!, 30);
+      fireRange(minInput!, 40);
+    });
+    expect(setControllerRange).not.toHaveBeenCalled();
+    expect(minInput!.value).toBe('40');
+
+    await act(async () => {
+      minInput!.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    });
+    expect(setControllerRange).toHaveBeenCalledTimes(1);
+    expect(setControllerRange).toHaveBeenCalledWith(PRESET_CTL1, 1, 40, 100);
+  });
+
+  it('commits range changes on keyboard release', async () => {
+    const setControllerRange = vi.fn();
+    useAppStore.setState({ setControllerRange });
+
+    const { root } = renderDrawer();
+    await act(async () => root.render(<MidiControllersDrawer />));
+
+    const maxInput = card(PRESET_CTL1)!.querySelector<HTMLInputElement>(
+      'input[aria-label$="maximum"]',
+    );
+    expect(maxInput).toBeTruthy();
+
+    await act(async () => {
+      fireRange(maxInput!, 80);
+    });
+    expect(setControllerRange).not.toHaveBeenCalled();
+
+    await act(async () => {
+      maxInput!.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(setControllerRange).toHaveBeenCalledTimes(1);
+    expect(setControllerRange).toHaveBeenCalledWith(PRESET_CTL1, 1, 0, 80);
+  });
+
+  it('Escape closes the picker, not the drawer, and returns focus', async () => {
+    const { root } = renderDrawer();
+    await act(async () => root.render(<MidiControllersDrawer />));
+
+    const ctl1Card = card(PRESET_CTL1)!;
+    const addLink = Array.from(ctl1Card.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Add link'),
+    ) as HTMLButtonElement;
+    expect(addLink).toBeTruthy();
+
+    addLink.focus();
+    await click(addLink);
+    expect(document.body.querySelector('.midi-picker-dialog')).toBeTruthy();
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    // Radix FocusScope restores focus in a setTimeout(0); let it drain first.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(document.body.querySelector('.midi-picker-dialog')).toBeNull();
+    expect(document.body.querySelector('.midi-drawer')).toBeTruthy();
+    expect(document.activeElement).toBe(addLink);
+  });
+
+  it('selecting a target writes the first empty slot', async () => {
+    const setControllerLink = vi.fn();
+    useAppStore.setState({ setControllerLink });
+
+    const { root } = renderDrawer();
+    await act(async () => root.render(<MidiControllersDrawer />));
+
+    const ctl1Card = card(PRESET_CTL1)!;
+    const addLink = Array.from(ctl1Card.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Add link'),
+    ) as HTMLButtonElement;
+    expect(addLink).toBeTruthy();
+    await click(addLink);
+
+    const target = pickerItem('root\\app\\drive\\level');
+    expect(target).toBeTruthy();
+    await click(target!);
+
+    expect(setControllerLink).toHaveBeenCalledWith(PRESET_CTL1, 2, 'root\\app\\drive\\level');
   });
 });

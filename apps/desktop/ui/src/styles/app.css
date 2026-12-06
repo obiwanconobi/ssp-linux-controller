@@ -6878,14 +6878,25 @@
   opacity: 0.45;
 }
 
-.midi-picker {
+.midi-picker-dialog {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border-radius: var(--radius-panel);
-  border: 1px solid var(--hairline);
-  background: var(--surface);
+  gap: 10px;
+  width: min(400px, calc(100vw - 32px));
+  max-height: min(72vh, 520px);
+  padding: 14px;
+  overflow: hidden;
+}
+
+.midi-picker__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.midi-picker__subtitle {
+  margin: -4px 0 0;
 }
 
 .midi-picker__search {
