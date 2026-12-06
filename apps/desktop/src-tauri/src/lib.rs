@@ -112,6 +112,7 @@ pub fn run() {
             commands::tone3000_status,
             commands::tone3000_begin_select,
             commands::tone3000_cancel_flow,
+            commands::tone3000_take_flow,
             commands::tone3000_list,
             commands::tone3000_get_tone,
             commands::tone3000_download_model,

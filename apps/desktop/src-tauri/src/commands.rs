@@ -914,6 +914,13 @@ pub async fn tone3000_cancel_flow(app: AppHandle, state: State<'_, AppState>) ->
 }
 
 #[tauri::command]
+pub async fn tone3000_take_flow(
+    state: State<'_, AppState>,
+) -> IpcResult<Option<crate::tone3000::Tone3000FlowEvent>> {
+    Ok(state.tone3000.take_flow().await)
+}
+
+#[tauri::command]
 pub async fn tone3000_list(
     state: State<'_, AppState>,
     kind: String,

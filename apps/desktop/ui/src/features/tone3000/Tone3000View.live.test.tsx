@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { INITIAL_LISTS } from '../../data/demoDevice';
 import type { Tone3000Download, Tone3000Tone } from '../../data/tone3000';
+import type { Tone3000FlowEvent } from '../../ipc/client';
 import { clearTone3000Cache } from '../../lib/tone3000Cache';
 
 const liveTone: Tone3000Tone = {
@@ -39,6 +40,7 @@ const list = vi.fn(async () => [liveTone]);
 const listDownloads = vi.fn(async () => [] as Tone3000Download[]);
 const beginSelect = vi.fn(async () => undefined);
 const cancelFlow = vi.fn(async () => undefined);
+const takeFlow = vi.fn(async () => null as Tone3000FlowEvent | null);
 const getTone = vi.fn(async () => ({
   ...liveTone,
   models: [
@@ -69,6 +71,7 @@ vi.mock('../../ipc/client', async (importOriginal) => {
       tone3000GetTone: getTone,
       tone3000BeginSelect: beginSelect,
       tone3000CancelFlow: cancelFlow,
+      tone3000TakeFlow: takeFlow,
     },
   };
 });
@@ -94,6 +97,8 @@ describe('Tone3000View live client', () => {
     getTone.mockClear();
     beginSelect.mockClear();
     cancelFlow.mockClear();
+    takeFlow.mockClear();
+    takeFlow.mockResolvedValue(null);
     useAppStore.setState({
       lists: INITIAL_LISTS.map((item) => ({
         ...item,
@@ -292,6 +297,44 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
+  it('opens the selected tone when Android resumes after a missed catalog callback', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    const browse = [...container.querySelectorAll('button')]
+      .filter((button) => button.textContent?.includes('Browse full catalog'))
+      .at(-1);
+    await act(async () => {
+      browse?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+    expect(beginSelect).toHaveBeenCalledWith(null, null, 'select_tone');
+
+    // The browser delivered the callback while the WebView was paused, so the
+    // event was lost. Rust keeps the last flow result for the resume bridge.
+    takeFlow.mockResolvedValueOnce({
+      status: 'complete',
+      toneId: 'live-1',
+      message: null,
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('stomp:app-resume'));
+    });
+    await flush();
+    await flush();
+
+    expect(getTone).toHaveBeenCalledWith('live-1');
+    expect(container.textContent).toContain('Amber Live · Standard');
+    expect(container.textContent).toContain('Back to TONE3000');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
   it('clears the browser-open chip when it is clicked', async () => {
     const container = document.createElement('div');
     document.body.append(container);
@@ -325,7 +368,7 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
-  it('clears the browser-open chip when the app regains focus', async () => {
+  it('checks for a saved catalog result when the app regains focus', async () => {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -341,13 +384,21 @@ describe('Tone3000View live client', () => {
     await flush();
     expect(container.textContent).toContain('Browser open');
 
+    takeFlow.mockResolvedValueOnce({
+      status: 'complete',
+      toneId: 'live-1',
+      message: null,
+    });
     await act(async () => {
       window.dispatchEvent(new Event('blur'));
       window.dispatchEvent(new Event('focus'));
     });
     await flush();
+    await flush();
 
-    expect(cancelFlow).toHaveBeenCalledTimes(1);
+    expect(cancelFlow).not.toHaveBeenCalled();
+    expect(takeFlow).toHaveBeenCalled();
+    expect(getTone).toHaveBeenCalledWith('live-1');
     expect(container.textContent).not.toContain('Browser open');
 
     await act(async () => root.unmount());

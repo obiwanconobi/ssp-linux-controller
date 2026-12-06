@@ -69,6 +69,7 @@ pub struct Tone3000Service {
     refresh_lock: Mutex<()>,
     flow: Mutex<Option<tokio::task::JoinHandle<()>>>,
     callback_received: AtomicBool,
+    last_flow: Mutex<Option<Tone3000FlowEvent>>,
 }
 
 impl Tone3000Service {
@@ -93,6 +94,7 @@ impl Tone3000Service {
             refresh_lock: Mutex::new(()),
             flow: Mutex::new(None),
             callback_received: AtomicBool::new(false),
+            last_flow: Mutex::new(None),
         }
     }
 
@@ -106,6 +108,22 @@ impl Tone3000Service {
         self.client_id.clone().ok_or_else(|| {
             IpcError::internal("TONE3000 is not configured: set STOMPSTATION_TONE3000_CLIENT_ID")
         })
+    }
+
+    /// Records a flow result before emitting it. Android pauses the WebView
+    /// while the system browser is open, so the event can be missed; the
+    /// frontend reads this copy when the app resumes.
+    async fn emit_flow(&self, app: &AppHandle, event: Tone3000FlowEvent) {
+        self.record_flow(&event).await;
+        let _ = app.emit("tone3000://flow", event);
+    }
+
+    async fn record_flow(&self, event: &Tone3000FlowEvent) {
+        *self.last_flow.lock().await = Some(event.clone());
+    }
+
+    pub async fn take_flow(&self) -> Option<Tone3000FlowEvent> {
+        self.last_flow.lock().await.take()
     }
 
     pub async fn status(&self) -> Tone3000Status {
@@ -173,6 +191,7 @@ impl Tone3000Service {
             previous.abort();
         }
         self.callback_received.store(false, Ordering::SeqCst);
+        *self.last_flow.lock().await = None;
 
         let url = authorize_url(
             &client_id,
@@ -203,14 +222,16 @@ impl Tone3000Service {
             )
             .await;
             if let Err(error) = result {
-                let _ = app_handle.emit(
-                    "tone3000://flow",
-                    Tone3000FlowEvent {
-                        status: "error".to_string(),
-                        tone_id: None,
-                        message: Some(error.to_string()),
-                    },
-                );
+                service
+                    .emit_flow(
+                        &app_handle,
+                        Tone3000FlowEvent {
+                            status: "error".to_string(),
+                            tone_id: None,
+                            message: Some(error.to_string()),
+                        },
+                    )
+                    .await;
             }
             *service.flow.lock().await = None;
         });
@@ -222,14 +243,15 @@ impl Tone3000Service {
         if !self.cancel_pending_flow().await {
             return Ok(());
         }
-        let _ = app.emit(
-            "tone3000://flow",
+        self.emit_flow(
+            app,
             Tone3000FlowEvent {
                 status: "cancelled".to_string(),
                 tone_id: None,
                 message: None,
             },
-        );
+        )
+        .await;
         Ok(())
     }
 
@@ -462,25 +484,29 @@ async fn run_select_flow(
         return Err(Tone3000Error::StateMismatch);
     }
     if params.canceled && params.code.is_none() {
-        let _ = app.emit(
-            "tone3000://flow",
-            Tone3000FlowEvent {
-                status: "cancelled".to_string(),
-                tone_id: None,
-                message: None,
-            },
-        );
+        service
+            .emit_flow(
+                &app,
+                Tone3000FlowEvent {
+                    status: "cancelled".to_string(),
+                    tone_id: None,
+                    message: None,
+                },
+            )
+            .await;
         return Ok(());
     }
     let Some(code) = params.code else {
-        let _ = app.emit(
-            "tone3000://flow",
-            Tone3000FlowEvent {
-                status: "cancelled".to_string(),
-                tone_id: None,
-                message: None,
-            },
-        );
+        service
+            .emit_flow(
+                &app,
+                Tone3000FlowEvent {
+                    status: "cancelled".to_string(),
+                    tone_id: None,
+                    message: None,
+                },
+            )
+            .await;
         return Ok(());
     };
 
@@ -500,14 +526,16 @@ async fn run_select_flow(
     }
     let account = service.fetch_account(&token.access_token).await;
     service.session.lock().await.account = account;
-    let _ = app.emit(
-        "tone3000://flow",
-        Tone3000FlowEvent {
-            status: "complete".to_string(),
-            tone_id: params.tone_id,
-            message: None,
-        },
-    );
+    service
+        .emit_flow(
+            &app,
+            Tone3000FlowEvent {
+                status: "complete".to_string(),
+                tone_id: params.tone_id,
+                message: None,
+            },
+        )
+        .await;
     Ok(())
 }
 
@@ -568,6 +596,7 @@ mod tests {
             refresh_lock: Mutex::new(()),
             flow: Mutex::new(None),
             callback_received: AtomicBool::new(false),
+            last_flow: Mutex::new(None),
         }
     }
 
@@ -578,6 +607,23 @@ mod tests {
 
         service.callback_received.store(true, Ordering::SeqCst);
         assert!(!service.cancel_pending_flow().await);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn keeps_the_last_flow_for_resume_once() {
+        let service = restored_service("http://127.0.0.1:1");
+        service
+            .record_flow(&Tone3000FlowEvent {
+                status: "complete".to_string(),
+                tone_id: Some("42".to_string()),
+                message: None,
+            })
+            .await;
+
+        let taken = service.take_flow().await.expect("flow");
+        assert_eq!(taken.status, "complete");
+        assert_eq!(taken.tone_id.as_deref(), Some("42"));
+        assert!(service.take_flow().await.is_none());
     }
 
     #[tokio::test(flavor = "current_thread")]
