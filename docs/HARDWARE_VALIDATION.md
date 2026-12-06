@@ -359,6 +359,64 @@ Save As creates a new preset slot on this firmware. Existing names are rejected
 since 0.4.1 by the dialog, the store, and the device core; the firmware does not
 overwrite an existing preset, and the UI no longer claims it will.
 
+## MIDI controller probes (2026-12-06, firmware 2.5.3)
+
+A read-only browse confirmed the MIDI tree: `midi_a`, `cpst`, `midi_tempo`,
+`_cc1..22`, three preset controllers (`app\output\pst\ctl1..3`), and three global
+controllers (`settings\misc\ctl3..5`). Each controller carries `src`,
+`opt1_address`, `lrn`, `_st`, and three `lnk`/`min`/`max` groups.
+
+Reversible writes were made against the live edit buffer and restored; no preset
+save was issued. Every write was followed by a node read-back:
+
+- channel `0 → 1 → 0`, source `MIDI CC → Ctrl → MIDI CC`, address `32 → 33 → 32`,
+  and learn `OFF → ON → OFF` all read back correctly;
+- preset link empty → `root\app\drive\gain` → empty and a 0–100 → 20–80 → 0–100
+  range change read back correctly;
+- global link empty → `root\app\drive\gain` → empty read back correctly;
+- `root\cpst` accepted a full 60-entry no-op write, a real PC0→preset-1 change,
+  and the original restore; all read back exactly.
+
+A fresh preset export after the probes confirmed the stored `.pst` still had an
+empty `ctl1\lnk3\lnk`, range 0/100, and address 32. `lrn` is not present in the
+stored `.pst` at all, so it is transient learn state and must not mark a preset
+edited by itself.
+
+The reversible node probes above passed: every write was restored and read back
+exactly, and no preset was saved during the probe. Four end-to-end checks remain
+**open** because they need a real MIDI source/controller and a scratch preset:
+
+- [ ] **Actual PC recall** — send PC 0/59 and confirm the pedal loads the mapped
+  preset (not just that `root\cpst` accepts the array).
+- [ ] **Real CC LEARN** — move a physical CC/expression source while LEARN is on
+  and confirm `lrn` clears with the learned address and live position.
+- [ ] **Preset-link save/reload** — link a preset controller to a continuous
+  parameter in a scratch preset, save, reload, and confirm the link and range
+  survive in the `.pst`.
+- [ ] **Global-link persistence** — set a global link, change presets, and
+  confirm the stored global link stays and behaves as `inactive` when its target
+  is absent or `active` when present.
+
+Follow the step-by-step procedure in
+[`REMAINING_VALIDATION.md`](REMAINING_VALIDATION.md#v16--midi-controller-end-to-end).
+
+## Wi-Fi credentials (pending)
+
+Goal: prove that a valid Wi-Fi SSID is not limited to letters and numbers.
+
+1. Connect over USB (preferred) or Bluetooth and note the current SSID, state,
+   and whether a password is set. Do not apply over the current Wi-Fi session.
+2. Create a phone hotspot whose SSID uses spaces, an apostrophe, double quotes,
+   a backslash, `#`, `&`, `+`, parentheses, and an accented character, within
+   32 UTF-8 bytes.
+3. Set the hotspot password with punctuation and apply it from Settings →
+   Connection → Wi-Fi network. Confirm the SSID and password read back exactly,
+   the state reaches `CONNECTED`, and the pedal is discoverable over mDNS.
+4. Test `}` separately. If the readback differs on 2.5.3, record it as a
+   firmware limitation rather than retrying blind writes.
+5. Restore the original network over USB/Bluetooth and confirm the pedal
+   reconnects.
+
 ## Remaining validation procedure
 
 Use [`REMAINING_VALIDATION.md`](REMAINING_VALIDATION.md) for the step-by-step
@@ -372,6 +430,10 @@ tuner, NAM delete/readback, rename, and downloads. The 2026-11-26 pass validated
 upload cancel/overwrite, device undo/redo, input gain, Preset Level, and
 Parametric EQ writes. Those are no longer listed below.
 
+- MIDI controller end-to-end checks: actual PC recall, real CC LEARN, preset-link
+  save/reload in a scratch preset, and global-link persistence across a preset
+  change. The reversible node probes passed on 2026-12-06; only these
+  source-driven and persistence checks remain open;
 - list deletion on hardware for presets, PNAM, and IR (NAM delete/readback
   passed on 2026-11-25). Verify the slot empties, indices do not shift, the ACK
   is completion, and deleting an active/current item does not leave the app or
@@ -382,6 +444,9 @@ Parametric EQ writes. Those are no longer listed below.
 - reconnect after unplugging USB mid-poll (10-minute idle polling passed
   read-only on 2026-11-22; the single-owner actor has capped reconnect backoff
   and rejects stale queued writes; hardware reconnect still needs a pass);
+- Wi-Fi credential writes with a punctuation-heavy SSID and password,
+  including the firmware-specific `}` character (readback and mDNS rejoin are
+  simulator/unit tested);
 - external preset/chain/control changes from the pedal while the app is open,
   including a local edit pending at the same time (the conflict bar and
   stale-write rollback are simulator/unit tested);

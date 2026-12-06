@@ -94,6 +94,52 @@ try {
   assert((await page.locator('.mobile-chain').count()) === 0, 'editor should replace the chain pane');
   const editorHeight = await page.locator('.inspector--mobile').boundingBox();
   assert(editorHeight && editorHeight.height > 320, 'mobile editor is not using the available height');
+
+  // The Inspector link menu is a bottom sheet on phones: full width, anchored
+  // to the bottom, scrollable, and with 44px rows.
+  const phoneViewport = page.viewportSize();
+  const mobileLinkTrigger = page.locator('.inspector--mobile .control-link-menu').first();
+  assert(await mobileLinkTrigger.isVisible(), 'mobile Inspector has no link-menu trigger');
+  const linkTriggerStyle = await mobileLinkTrigger.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      opacity: Number.parseFloat(getComputedStyle(element).opacity),
+      width: box.width,
+      height: box.height,
+    };
+  });
+  assert(
+    linkTriggerStyle.opacity >= 0.99,
+    `mobile link trigger is not visible without hover (opacity ${linkTriggerStyle.opacity})`,
+  );
+  assert(
+    linkTriggerStyle.width >= 44 && linkTriggerStyle.height >= 44,
+    `mobile link trigger is below the 44px touch target (${linkTriggerStyle.width}×${linkTriggerStyle.height})`,
+  );
+  await mobileLinkTrigger.click();
+  await page.waitForSelector('.menu--link');
+  const linkMenuBox = await page.locator('.menu--link').boundingBox();
+  assert(
+    linkMenuBox &&
+      phoneViewport &&
+      Math.abs(linkMenuBox.width - phoneViewport.width) <= 2 &&
+      Math.abs(linkMenuBox.y + linkMenuBox.height - phoneViewport.height) <= 2,
+    'mobile link menu is not a full-width bottom sheet',
+  );
+  const linkItemHeights = await page
+    .locator('.menu--link .menu__item')
+    .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
+  assert(
+    linkItemHeights.length > 0 && linkItemHeights.every((height) => height >= 44),
+    'mobile link-menu rows are below the 44px touch target',
+  );
+  const linkOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  assert(linkOverflow <= 2, `mobile link menu has horizontal overflow (${linkOverflow}px)`);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.menu--link', { state: 'detached' });
+
   await page.locator('.inspector__back-btn').click();
   await page.waitForSelector('.mobile-block-card');
 
@@ -112,9 +158,95 @@ try {
   );
   await page.locator('.connection-sheet [aria-label="Close connection sheet"]').click();
 
+  // MIDI controllers: the Master strip entry point stays visible at the phone
+  // touch target and opens a full-screen sheet.
+  const controllersButton = page.locator('.master-strip__controllers');
+  assert(await controllersButton.isVisible(), 'mobile Master strip hides the Controllers button');
+  const controllersBox = await controllersButton.boundingBox();
+  assert(
+    controllersBox && controllersBox.height >= 44,
+    'mobile Controllers button is below the 44px touch target',
+  );
+  await controllersButton.click();
+  await page.waitForSelector('.midi-drawer');
+  const drawerBox = await page.locator('.midi-drawer').boundingBox();
+  const mobileViewport = page.viewportSize();
+  assert(
+    drawerBox && mobileViewport && Math.abs(drawerBox.width - mobileViewport.width) <= 2,
+    'mobile MIDI drawer is not full-screen',
+  );
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  assert((await page.locator('.midi-drawer').count()) === 0, 'Escape did not close the mobile MIDI drawer');
+
+  // The PC map is a full-screen sheet at phone width, with one bank per row.
+  await page.locator('#nav-tab-settings').click();
+  await page.waitForSelector('.settings-view');
+  await page.locator('.settings-nav__item', { hasText: 'MIDI' }).click();
+  await page.getByRole('button', { name: 'Edit PC map' }).click();
+  await page.waitForSelector('.midi-pc-dialog');
+  const pcDialogBox = await page.locator('.midi-pc-dialog').boundingBox();
+  assert(
+    pcDialogBox &&
+      mobileViewport &&
+      Math.abs(pcDialogBox.width - mobileViewport.width) <= 2 &&
+      Math.abs(pcDialogBox.height - mobileViewport.height) <= 2,
+    'mobile PC map dialog is not full-screen',
+  );
+  assert(
+    (await page.locator('.midi-pc__cell').count()) === 60,
+    'mobile PC map should show 60 cells',
+  );
+  assert(
+    (await page.locator('.midi-pc__bank').count()) === 20,
+    'mobile PC map should show 20 bank rows',
+  );
+  const pcOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  assert(pcOverflow <= 2, `mobile PC map has horizontal overflow (${pcOverflow}px)`);
+  const pcButtonHeights = await page
+    .locator('.midi-pc-dialog .btn')
+    .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
+  assert(
+    pcButtonHeights.length > 0 && pcButtonHeights.every((height) => height >= 44),
+    'mobile PC map buttons are below the 44px touch target',
+  );
+
+  // The preset picker is a full-screen sheet with 44px rows on phones.
+  await page.locator('.midi-pc__cell').first().click();
+  await page.waitForSelector('.midi-pc-picker');
+  const pickerBox = await page.locator('.midi-pc-picker').boundingBox();
+  assert(
+    pickerBox &&
+      mobileViewport &&
+      Math.abs(pickerBox.width - mobileViewport.width) <= 2 &&
+      Math.abs(pickerBox.height - mobileViewport.height) <= 2,
+    'mobile PC preset picker is not a full-screen sheet',
+  );
+  const pickerHeights = await page
+    .locator('.midi-pc-picker__item')
+    .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
+  assert(
+    pickerHeights.length > 0 && pickerHeights.every((height) => height >= 44),
+    'mobile PC preset rows are below the 44px touch target',
+  );
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+  assert(
+    (await page.locator('.midi-pc-picker').count()) === 0,
+    'Escape did not close the mobile PC preset picker',
+  );
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+  assert(
+    (await page.locator('.midi-pc-dialog').count()) === 0,
+    'Escape did not close the mobile PC map',
+  );
+
   // Narrower phone: the tab labels and chain grid must still fit.
   await page.setViewportSize({ width: 360, height: 640 });
-  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('#nav-tab-board').click();
   await page.waitForSelector('.mobile-block-card');
   const narrowOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,

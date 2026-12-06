@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   AlertTriangle,
+  Cable,
   CopyPlus,
   Download,
   MoreHorizontal,
@@ -40,6 +41,7 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
   const deletePreset = useAppStore((state) => state.deletePreset);
   const exportPreset = useAppStore((state) => state.exportPreset);
   const addPreset = useAppStore((state) => state.addPreset);
+  const openMidiPcMap = useAppStore((state) => state.openMidiPcMap);
   const notify = useAppStore((state) => state.notify);
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
@@ -153,6 +155,16 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
                     <small>Manifest, .pst, and referenced captures</small>
                   </span>
                   <Download size={12} />
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  className="menu__item"
+                  onSelect={() => openMidiPcMap(patchActions.current)}
+                >
+                  <span>
+                    <strong>MIDI PC…</strong>
+                    <small>Program change map</small>
+                  </span>
+                  <Cable size={12} />
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>

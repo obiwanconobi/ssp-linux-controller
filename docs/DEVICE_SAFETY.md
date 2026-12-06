@@ -83,6 +83,19 @@ empty models are simulator fixtures only, never hardware uploads.
     `dwrite` per item, and verify the slot name cleared on read-back. Never
     delete without a confirmation; active/current items get an extra warning.
 
+## Wi-Fi credential writes
+
+- The app writes `root\sys\wifi\ssid` and `root\sys\wifi\password`. Never write
+  these while connected to the pedal over Wi-Fi; applying credentials can drop
+  that session before the UI can confirm the result. Use USB or Bluetooth.
+- Read both values back after writing. Some firmware cannot persist the
+  character `}`; a silent truncation must be reported, not treated as success.
+- Never log, screenshot, copy into diagnostics, or include
+  `root\sys\wifi\password` in an error message. The Wi-Fi card exposes only
+  whether a password is set.
+- Keep the previous SSID visible while applying. If the new network fails, the
+  recovery path is USB or Bluetooth, not another guess over Wi-Fi.
+
 ## Format facts learned from real firmware
 
 ### NAM A1 (WaveNet / LSTM)

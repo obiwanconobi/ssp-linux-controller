@@ -36,7 +36,21 @@ export const MasterStrip = () => {
   const meters = useAppStore((state) => state.meters);
   const uploads = useAppStore((state) => state.uploads);
   const connected = useAppStore((state) => state.connection.connected);
+  const midi = useAppStore((state) => state.midi);
+  const openMidiControllers = useAppStore((state) => state.openMidiControllers);
   const pending = new Set(useAppStore((state) => state.pending));
+
+  const presetControllers = midi.controllers.filter((controller) => controller.scope === 'preset');
+  const activeLinkCount = presetControllers.reduce(
+    (total, controller) =>
+      total +
+      controller.links.filter((link) => link.path !== null && link.state === 'active').length,
+    0,
+  );
+  const globalHasLinks = midi.controllers.some(
+    (controller) =>
+      controller.scope === 'global' && controller.links.some((link) => link.path !== null),
+  );
 
   const activeUploads = uploads.filter((upload) => upload.state === 'uploading').length;
   const presetLevelAvailable = master.presetLevelAvailable !== false;
@@ -165,6 +179,29 @@ export const MasterStrip = () => {
         <LevelMeter input={meters.input} output={meters.output} active={connected} />
       </div>
       <div className="master-strip__actions">
+        <button
+          type="button"
+          className="btn btn--sm master-strip__controllers"
+          title="MIDI controllers"
+          aria-label={`Controllers${
+            activeLinkCount > 0
+              ? ` ${activeLinkCount} active link${activeLinkCount === 1 ? '' : 's'}`
+              : ''
+          }${globalHasLinks ? ', global links present' : ''}`}
+          onClick={(event) => openMidiControllers(undefined, event.currentTarget)}
+        >
+          <SlidersHorizontal size={12} aria-hidden="true" />
+          <span>Controllers</span>
+          {activeLinkCount > 0 && (
+            <>
+              {' '}
+              <span className="master-strip__controllers-count" aria-hidden="true">
+                {activeLinkCount}
+              </span>
+            </>
+          )}
+          {globalHasLinks && <span className="master-strip__controllers-dot" aria-hidden="true" />}
+        </button>
         <button type="button" className="btn btn--sm" onClick={() => savePreset()} disabled={!edited}>
           <Save size={12} />
           {saving ? 'Saving…' : 'Save'}

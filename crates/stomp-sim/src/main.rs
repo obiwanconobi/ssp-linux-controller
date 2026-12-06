@@ -175,6 +175,34 @@ fn seed_payloads(state: &mut SimState) {
     }
 }
 
+/// Fixed MIDI CC reference targets, indexed by CC number (1..=22).
+///
+/// CCs 17–19 are not present in the live 2.5.3 tree and stay unassigned.
+const FIXED_CC_TARGETS: [&str; 22] = [
+    r"root\app\drive\on_off",       // CC 1  drive
+    r"root\app\mod_pre\on_off",     // CC 2  modulation (pre)
+    r"root\app\amp\on_off",         // CC 3  amp
+    r"root\app\ir\on_off",          // CC 4  IR
+    r"root\app\reverb\on_off",      // CC 5  reverb
+    r"root\app\mod\on_off",         // CC 6  mod
+    r"root\app\tremolo\on_off",     // CC 7  tremolo
+    r"root\app\comp\on_off",        // CC 8  compressor
+    r"root\app\gate\on_off",        // CC 9  gate
+    r"root\app\delay\on_off",       // CC 10 delay
+    r"root\settings\tuner\on_off",  // CC 11 tuner
+    r"root\app\exp\on_off",         // CC 12 expression pedal
+    r"root\app\exp\vfold\on_off",   // CC 13 expression boost
+    r"root\app\exp\wfolder\on_off", // CC 14 expression wah
+    r"root\app\eq\on_off",          // CC 15 EQ
+    r"root\app\pitch\on_off",       // CC 16 pitch
+    "",                             // CC 17 not in the live tree
+    "",                             // CC 18 not in the live tree
+    "",                             // CC 19 not in the live tree
+    r"root\app\output\vol",         // CC 20 volume
+    r"root\pst_up",                 // CC 21 preset up
+    r"root\pst_down",               // CC 22 preset down
+];
+
 pub fn demo_store() -> NodeStore {
     let mut store = NodeStore::new();
     let mut add = |path: &str, fields: Value| {
@@ -560,6 +588,19 @@ pub fn demo_store() -> NodeStore {
         r"root\sys\alias",
         json!({"type":"text","value":"Studio board"}),
     );
+    add(r"root\sys\wifi", json!({"type":"item"}));
+    add(
+        r"root\sys\wifi\ssid",
+        json!({"type":"string","value":"Studio Wi-Fi"}),
+    );
+    add(
+        r"root\sys\wifi\password",
+        json!({"type":"string","value":"stompstation-demo"}),
+    );
+    add(
+        r"root\sys\wifi\state",
+        json!({"type":"string","value":"CONNECTED"}),
+    );
     add(r"root\usb\_status", json!({"type":"item","value":"ON"}));
     add(r"root\sys\_meters", json!({"type":"item"}));
     for (key, value) in [
@@ -664,6 +705,89 @@ pub fn demo_store() -> NodeStore {
         r"root\settings\tuner\tuner\lvl",
         json!({"type":"float","value":-18.0,"def":0.0,"min":-60.0,"max":0.0,"desc":"Level","unit":"dB"}),
     );
+
+    // MIDI controller configuration (firmware 2.5.3 live shapes).
+    add(
+        r"root\settings\misc\midi_a",
+        json!({
+            "type":"enum","value":"0","def":"0","desc":"MIDI Address",
+            "options":["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]
+        }),
+    );
+    let pc_map: Vec<Value> = (0..60).map(|value| json!(value)).collect();
+    add(
+        r"root\cpst",
+        json!({"type":"ctrl","src":"midipc","ref":"root\\app\\preset","desc":"Midi PC","value":pc_map}),
+    );
+    add(
+        r"root\midi_tempo",
+        json!({"type":"ctrl","src":"midick","ref":"root\\app\\output\\tempo_bpm","desc":"MIDI Clock","value":0.0}),
+    );
+
+    // Fixed MIDI CC reference (read-only). `value` is the CC number, `ref` is
+    // the target parameter path from the live 2.5.3 tree.
+    for (index, target) in FIXED_CC_TARGETS.iter().enumerate() {
+        let cc = index + 1;
+        add(
+            &format!(r"root\_cc{cc}"),
+            json!({"type":"ctrl","src":"midicc","desc":"Midi CC","value":cc,"ref":target}),
+        );
+    }
+
+    // Assignable controllers: three preset, three global. Each is an
+    // `item_type=module` with `value=mctrl`, matching the live discovery rule.
+    for (base, desc, link) in [
+        (
+            r"root\app\output\pst\ctl1",
+            "Controller 1",
+            Some(r"root\app\drive\gain"),
+        ),
+        (r"root\app\output\pst\ctl2", "Controller 2", None),
+        (r"root\app\output\pst\ctl3", "Controller 3", None),
+        (r"root\settings\misc\ctl3", "Global Controller 1", None),
+        (r"root\settings\misc\ctl4", "Global Controller 2", None),
+        (r"root\settings\misc\ctl5", "Global Controller 3", None),
+    ] {
+        add(
+            base,
+            json!({"type":"item","item_type":"module","value":"mctrl","def":"mctrl","desc":desc}),
+        );
+        add(
+            &format!("{base}\\src"),
+            json!({"type":"enum","value":"MIDI CC","def":"MIDI CC","options":["Ctrl","MIDI CC"]}),
+        );
+        add(
+            &format!("{base}\\opt1_address"),
+            json!({"type":"float","value":32.0,"min":32.0,"max":127.0,"dec":0}),
+        );
+        add(
+            &format!("{base}\\lrn"),
+            json!({"type":"enum","value":"OFF","def":"OFF","options":["ON","OFF"]}),
+        );
+        add(
+            &format!("{base}\\_st"),
+            json!({"type":"float","value":0.0,"min":0.0,"max":100.0,"unit":"%"}),
+        );
+        for slot in 1..=3 {
+            add(
+                &format!("{base}\\lnk{slot}"),
+                json!({"type":"item","item_type":"vfolder_tc","desc":format!("Link {slot}")}),
+            );
+            let target = if slot == 1 { link.unwrap_or("") } else { "" };
+            add(
+                &format!("{base}\\lnk{slot}\\lnk"),
+                json!({"type":"item","item_type":"link","value":target}),
+            );
+            add(
+                &format!("{base}\\lnk{slot}\\min"),
+                json!({"type":"float","value":0.0,"min":0.0,"max":100.0,"unit":"%"}),
+            );
+            add(
+                &format!("{base}\\lnk{slot}\\max"),
+                json!({"type":"float","value":100.0,"min":0.0,"max":100.0,"unit":"%"}),
+            );
+        }
+    }
 
     store
 }
@@ -825,6 +949,32 @@ fn respond_body(command: &str, state: &mut SimState) -> Vec<String> {
                     ));
                 }
             }
+            // Live controller deltas so the poll sees learn/address/position
+            // changes that happen on the device (e.g. LEARN locking an address).
+            let controller_paths: Vec<String> = [r"root\app\output\pst", r"root\settings\misc"]
+                .into_iter()
+                .flat_map(|dir| {
+                    state
+                        .nodes
+                        .children(dir)
+                        .into_iter()
+                        .filter(|(_, node)| {
+                            node.node_type() == "item"
+                                && node.item_type() == "module"
+                                && node.value_str() == Some("mctrl")
+                        })
+                        .map(|(path, _)| path.clone())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for controller in controller_paths {
+                for field in ["_st", "lrn", "opt1_address"] {
+                    let live_path = format!(r"{controller}\{field}");
+                    if let Some(node) = state.nodes.get(&live_path) {
+                        lines.push(format!("{live_path}:{}", Value::Object(node.raw().clone())));
+                    }
+                }
+            }
             return lines;
         }
         return match state.nodes.get(&path) {
@@ -875,6 +1025,11 @@ fn respond_body(command: &str, state: &mut SimState) -> Vec<String> {
         };
         if let Some(value) = object.get("value") {
             state.nodes.set_value(&path, value.clone());
+            if path == r"root\sys\wifi\ssid" || path == r"root\sys\wifi\password" {
+                state
+                    .nodes
+                    .set_value(r"root\sys\wifi\state", Value::String("CONNECTED".into()));
+            }
         }
         return vec![format!("{path}:{}", Value::Object(object))];
     }
@@ -1054,6 +1209,11 @@ mod tests {
         assert!(store.contains(r"root\app\output\global_eq\band_2"));
         assert!(store.contains(r"root\app\amp\nam2\model"));
         assert!(store.contains(r"root\vxamp_list"));
+        assert_eq!(store.value_str(r"root\sys\wifi\ssid"), Some("Studio Wi-Fi"));
+        assert_eq!(store.value_str(r"root\sys\wifi\state"), Some("CONNECTED"));
+        assert!(store
+            .value_str(r"root\sys\wifi\password")
+            .is_some_and(|password| !password.is_empty()));
         assert_eq!(
             store
                 .get(r"root\presets")
@@ -1061,6 +1221,151 @@ mod tests {
                 .and_then(Value::as_array)
                 .map(Vec::len),
             Some(52)
+        );
+    }
+
+    #[test]
+    fn demo_store_has_the_midi_controller_nodes() {
+        let store = demo_store();
+
+        // MIDI channel enum.
+        let midi_a = store.get(r"root\settings\misc\midi_a").expect("midi_a");
+        assert_eq!(midi_a.node_type(), "enum");
+        assert_eq!(midi_a.value_str(), Some("0"));
+        assert_eq!(midi_a.options().len(), 16);
+
+        // 60-entry PC map.
+        let cpst = store.get(r"root\cpst").expect("cpst");
+        assert_eq!(
+            cpst.value().and_then(Value::as_array).map(Vec::len),
+            Some(60)
+        );
+
+        // MIDI clock.
+        assert!(store.contains(r"root\midi_tempo"));
+
+        // Six `mctrl` modules: three preset + three global.
+        let is_mctrl = |path: &str| {
+            store.get(path).is_some_and(|node| {
+                node.node_type() == "item"
+                    && node.item_type() == "module"
+                    && node.value_str() == Some("mctrl")
+            })
+        };
+        let preset = ["ctl1", "ctl2", "ctl3"]
+            .iter()
+            .filter(|name| is_mctrl(&format!(r"root\app\output\pst\{name}")))
+            .count();
+        let global = ["ctl3", "ctl4", "ctl5"]
+            .iter()
+            .filter(|name| is_mctrl(&format!(r"root\settings\misc\{name}")))
+            .count();
+        assert_eq!(preset, 3);
+        assert_eq!(global, 3);
+
+        // Fixed CC reference `_cc1..22`.
+        for index in 1..=22 {
+            assert!(store.contains(&format!(r"root\_cc{index}")), "_cc{index}");
+        }
+    }
+
+    #[test]
+    fn read_root_reports_live_controller_nodes() {
+        let mut state = SimState::new();
+
+        // Learn writes must be visible through the polled `read root` delta.
+        respond(
+            r#"write root\app\output\pst\ctl1\lrn:{"value":"ON"}"#,
+            &mut state,
+        );
+        respond(
+            r#"write root\app\output\pst\ctl1\opt1_address:{"value":45}"#,
+            &mut state,
+        );
+
+        let reply = respond("read root", &mut state);
+        let text = String::from_utf8_lossy(&reply);
+        assert!(text.contains(r"root\app\output\pst\ctl1\lrn"), "{text}");
+        assert!(text.contains("\"ON\""), "{text}");
+        assert!(
+            text.contains(r"root\app\output\pst\ctl1\opt1_address"),
+            "{text}"
+        );
+        assert!(text.contains("45"), "{text}");
+        // The live position node is reported for every controller.
+        assert!(text.contains(r"root\app\output\pst\ctl1\_st"), "{text}");
+        assert!(text.contains(r"root\settings\misc\ctl5\_st"), "{text}");
+    }
+
+    #[test]
+    fn fixed_cc_targets_match_the_live_table() {
+        // Literal expected targets from the live 2.5.3 browse, independent of
+        // the production `FIXED_CC_TARGETS` const so an emptied production
+        // target still fails. CC 17–19 are not present in the live tree.
+        let expected: [(&str, &str); 22] = [
+            ("1", r"root\app\drive\on_off"),
+            ("2", r"root\app\mod_pre\on_off"),
+            ("3", r"root\app\amp\on_off"),
+            ("4", r"root\app\ir\on_off"),
+            ("5", r"root\app\reverb\on_off"),
+            ("6", r"root\app\mod\on_off"),
+            ("7", r"root\app\tremolo\on_off"),
+            ("8", r"root\app\comp\on_off"),
+            ("9", r"root\app\gate\on_off"),
+            ("10", r"root\app\delay\on_off"),
+            ("11", r"root\settings\tuner\on_off"),
+            ("12", r"root\app\exp\on_off"),
+            ("13", r"root\app\exp\vfold\on_off"),
+            ("14", r"root\app\exp\wfolder\on_off"),
+            ("15", r"root\app\eq\on_off"),
+            ("16", r"root\app\pitch\on_off"),
+            ("17", ""),
+            ("18", ""),
+            ("19", ""),
+            ("20", r"root\app\output\vol"),
+            ("21", r"root\pst_up"),
+            ("22", r"root\pst_down"),
+        ];
+
+        let store = demo_store();
+        for (cc, target) in expected {
+            let path = format!(r"root\_cc{cc}");
+            let node = store.get(&path).unwrap_or_else(|| panic!("missing {path}"));
+            assert_eq!(
+                node.reference().unwrap_or_default(),
+                target,
+                "_cc{cc} target mismatch"
+            );
+        }
+    }
+
+    #[test]
+    fn simulator_wifi_writes_update_the_ssid_state_and_password() {
+        let mut state = SimState::new();
+        let ssid = "Conner's \"5G\" \\ café";
+        let reply = respond(
+            &format!(r#"write root\sys\wifi\ssid:{{"value":{}}}"#, json!(ssid)),
+            &mut state,
+        );
+        let text = String::from_utf8_lossy(&reply);
+        assert!(text.contains("root\\sys\\wifi\\ssid"), "{text}");
+        assert_eq!(state.nodes.value_str(r"root\sys\wifi\ssid"), Some(ssid));
+        assert_eq!(
+            state.nodes.value_str(r"root\sys\wifi\state"),
+            Some("CONNECTED")
+        );
+
+        let password = "p@ss'w0rd #1";
+        respond(
+            &format!(
+                r#"write root\sys\wifi\password:{{"value":{}}}"#,
+                json!(password)
+            ),
+            &mut state,
+        );
+        assert_eq!(
+            state.nodes.value_str(r"root\sys\wifi\password"),
+            Some(password)
         );
     }
 

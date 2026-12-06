@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium } from 'playwright';
+import { createServer } from 'vite';
 
 const root = resolve(process.cwd());
 const entry = resolve(root, 'index.html');
@@ -13,15 +13,25 @@ if (!existsSync(entry)) {
 
 const port = process.env.STATE_SMOKE_PORT ?? '4184';
 const base = `http://127.0.0.1:${port}`;
-const vite = resolve(root, 'node_modules/vite/bin/vite.js');
-const server = spawn(
-  process.execPath,
-  [vite, '--port', port, '--strictPort', '--host', '127.0.0.1'],
-  { stdio: ['ignore', 'pipe', 'pipe'] },
-);
+
+// This smoke needs the dev-only `window.__stompTest` hook. Run Vite through its
+// JS API so a worktree whose node_modules is a symlink can still load the font
+// files from the real node_modules directory (the CLI default fs allow list
+// rejects paths outside the project root).
+const server = await createServer({
+  root,
+  server: {
+    port: Number(port),
+    strictPort: true,
+    host: '127.0.0.1',
+    fs: {
+      allow: [root, realpathSync(resolve(root, 'node_modules'))],
+    },
+  },
+});
+await server.listen();
 let serverLog = '';
-server.stdout.on('data', (chunk) => (serverLog += chunk));
-server.stderr.on('data', (chunk) => (serverLog += chunk));
+server.httpServer?.on('error', (error) => (serverLog += `${error.message}\n`));
 
 const waitForServer = async () => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -245,5 +255,5 @@ try {
   console.log('VISUAL STATES SMOKE PASSED');
 } finally {
   await browser?.close();
-  server.kill();
+  await server.close();
 }

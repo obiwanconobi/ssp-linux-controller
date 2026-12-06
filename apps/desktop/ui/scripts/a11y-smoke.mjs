@@ -169,6 +169,21 @@ try {
     await page.waitForTimeout(250);
     await scan(`${theme}/clear-chain-dialog`);
     await page.keyboard.press('Escape');
+
+    // MIDI controllers drawer and program-change map are the remaining overlay
+    // surfaces; they must pass the axe scan in every theme too.
+    await page.locator('.master-strip__controllers').click();
+    await page.waitForSelector('.midi-drawer');
+    await page.waitForTimeout(250);
+    await scan(`${theme}/midi-controllers`);
+    await page.keyboard.press('Escape');
+
+    await page.locator('[aria-label="Patch actions"]').click();
+    await page.getByRole('menuitem', { name: /MIDI PC/ }).click();
+    await page.waitForSelector('.midi-pc-dialog');
+    await page.waitForTimeout(250);
+    await scan(`${theme}/midi-pc-map`);
+    await page.keyboard.press('Escape');
   }
 
   // The narrow-window preset drawer is the only way to reach patches there.

@@ -122,6 +122,13 @@ export interface RustLibraryList {
   slots: RustLibrarySlot[];
 }
 
+export interface WifiStatus {
+  available: boolean;
+  ssid: string;
+  password_set: boolean;
+  state: string;
+}
+
 export interface RustSnapshot {
   revision: number;
   connected: boolean;
@@ -142,7 +149,86 @@ export interface RustSnapshot {
   eq: RustEq | null;
   lists: RustLibraryList[];
   auth?: AuthStatus;
+  midi?: RustMidi;
 }
+
+export interface RustMidiChannel {
+  path: string;
+  value: number;
+  min: number;
+  max: number;
+}
+
+export interface RustMidiPcMap {
+  path: string;
+  entries: number[];
+  preset_count: number;
+}
+
+export interface RustMidiController {
+  path: string;
+  label: string;
+  scope: 'preset' | 'global';
+  index: number;
+  source: string;
+  source_options: string[];
+  address: RustControlValue | null;
+  address_set: boolean;
+  learn: boolean;
+  position: number | null;
+  links: RustMidiLink[];
+}
+
+export interface RustMidiLink {
+  slot: number;
+  path: string | null;
+  target: RustMidiTarget | null;
+  min: number;
+  max: number;
+  state: 'active' | 'inactive' | 'unsupported' | 'missing' | null;
+  detail: string | null;
+}
+
+export interface RustMidiTarget {
+  path: string;
+  block: string;
+  label: string;
+  kind: string;
+  unit: string;
+  min: number;
+  max: number;
+  active: boolean;
+  linkable: boolean;
+}
+
+export interface RustFixedCc {
+  cc: number;
+  path: string;
+  label: string;
+  behavior: string;
+  target_path: string;
+  available: boolean;
+}
+
+export interface RustMidiClock {
+  path: string;
+  value: number;
+  active: boolean;
+}
+
+export interface RustMidi {
+  channel: RustMidiChannel | null;
+  pc_map: RustMidiPcMap | null;
+  controllers: RustMidiController[];
+  link_targets: RustMidiTarget[];
+  fixed_cc: RustFixedCc[];
+  clock: RustMidiClock | null;
+}
+
+/** Result of a PC-map Apply attempt. A conflict is not an IPC error. */
+export type MidiPcMapApplyResult =
+  | { status: 'applied'; snapshot: RustSnapshot }
+  | { status: 'conflict'; current: number[]; snapshot: RustSnapshot };
 
 export interface RustTunerView {
   available: boolean;
@@ -533,6 +619,22 @@ export const tauriClient = {
     invoke<RustSnapshot>('set_eq_type', { index, value }),
   setEqEnabled: (enabled: boolean) => invoke<RustSnapshot>('set_eq_enabled', { enabled }),
   setAlias: (alias: string) => invoke<RustSnapshot>('set_alias', { alias }),
+  setMidiChannel: (value: number) => invoke<RustSnapshot>('set_midi_channel', { value }),
+  setControllerSource: (controllerPath: string, source: string) =>
+    invoke<RustSnapshot>('set_controller_source', { controllerPath, source }),
+  setControllerAddress: (controllerPath: string, value: number) =>
+    invoke<RustSnapshot>('set_controller_address', { controllerPath, value }),
+  setControllerLearn: (controllerPath: string, on: boolean) =>
+    invoke<RustSnapshot>('set_controller_learn', { controllerPath, on }),
+  setControllerLink: (controllerPath: string, slot: number, target: string | null) =>
+    invoke<RustSnapshot>('set_controller_link', { controllerPath, slot, target }),
+  setControllerRange: (controllerPath: string, slot: number, min: number, max: number) =>
+    invoke<RustSnapshot>('set_controller_range', { controllerPath, slot, min, max }),
+  setMidiPcMap: (entries: number[], expectedBase: number[] | null, force: boolean) =>
+    invoke<MidiPcMapApplyResult>('set_midi_pc_map', { entries, expectedBase, force }),
+  getWifiStatus: () => invoke<WifiStatus>('get_wifi_status'),
+  setWifiCredentials: (ssid: string, password: string | null) =>
+    invoke<WifiStatus>('set_wifi_credentials', { ssid, password }),
   tunerOpen: () => invoke<RustTunerView>('tuner_open'),
   tunerPoll: () => invoke<RustTunerView>('tuner_poll'),
   tunerClose: () => invoke('tuner_close'),

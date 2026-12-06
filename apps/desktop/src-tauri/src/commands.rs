@@ -5,7 +5,8 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use stomp_device::{
-    validate_alias, AuthStatus, ChainEdit, ConnectionInfo, Device, DeviceSnapshot, UploadResult,
+    midi::MidiPcMapApplyResult, validate_alias, validate_wifi_password, validate_wifi_ssid,
+    AuthStatus, ChainEdit, ConnectionInfo, Device, DeviceSnapshot, UploadResult, WifiStatus,
 };
 use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::{
@@ -448,6 +449,146 @@ pub async fn set_alias(state: State<'_, AppState>, alias: String) -> IpcResult<D
     state
         .actor
         .call(|reply| ActorCommand::SetAlias { alias, reply })
+        .await
+}
+
+#[tauri::command]
+pub async fn get_wifi_status(state: State<'_, AppState>) -> IpcResult<WifiStatus> {
+    state
+        .actor
+        .call(|reply| ActorCommand::WifiStatus { reply })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_midi_channel(state: State<'_, AppState>, value: u8) -> IpcResult<DeviceSnapshot> {
+    state
+        .actor
+        .call(|reply| ActorCommand::SetMidiChannel { value, reply })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_controller_source(
+    state: State<'_, AppState>,
+    controller_path: String,
+    source: String,
+) -> IpcResult<DeviceSnapshot> {
+    state
+        .actor
+        .call(|reply| ActorCommand::SetControllerSource {
+            controller_path,
+            source,
+            reply,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_controller_address(
+    state: State<'_, AppState>,
+    controller_path: String,
+    value: f64,
+) -> IpcResult<DeviceSnapshot> {
+    state
+        .actor
+        .call(|reply| ActorCommand::SetControllerAddress {
+            controller_path,
+            value,
+            reply,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_controller_learn(
+    state: State<'_, AppState>,
+    controller_path: String,
+    on: bool,
+) -> IpcResult<DeviceSnapshot> {
+    state
+        .actor
+        .call(|reply| ActorCommand::SetControllerLearn {
+            controller_path,
+            on,
+            reply,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_controller_link(
+    state: State<'_, AppState>,
+    controller_path: String,
+    slot: u8,
+    target: Option<String>,
+) -> IpcResult<DeviceSnapshot> {
+    state
+        .actor
+        .call(|reply| ActorCommand::SetControllerLink {
+            controller_path,
+            slot,
+            target,
+            reply,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_controller_range(
+    state: State<'_, AppState>,
+    controller_path: String,
+    slot: u8,
+    min: f64,
+    max: f64,
+) -> IpcResult<DeviceSnapshot> {
+    state
+        .actor
+        .call(|reply| ActorCommand::SetControllerRange {
+            controller_path,
+            slot,
+            min,
+            max,
+            reply,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_midi_pc_map(
+    state: State<'_, AppState>,
+    entries: Vec<usize>,
+    expected_base: Option<Vec<usize>>,
+    force: bool,
+) -> IpcResult<MidiPcMapApplyResult> {
+    state
+        .actor
+        .call(|reply| ActorCommand::SetMidiPcMap {
+            entries,
+            expected_base,
+            force,
+            reply,
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_wifi_credentials(
+    state: State<'_, AppState>,
+    ssid: String,
+    password: Option<String>,
+) -> IpcResult<WifiStatus> {
+    validate_wifi_ssid(&ssid)?;
+    if let Some(password) = password.as_deref() {
+        validate_wifi_password(password)?;
+    }
+    state
+        .actor
+        .call(|reply| ActorCommand::SetWifiCredentials {
+            ssid,
+            password,
+            reply,
+        })
         .await
 }
 
