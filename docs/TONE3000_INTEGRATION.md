@@ -43,9 +43,9 @@ deliberately narrow.
 
 **Recommended v1: the TONE3000 Select flow, backed by a small Rust client.**
 
-- The app opens TONE3000's hosted Select flow in the system browser. TONE3000
-  owns sign-in, catalog browsing, search, filters, and optional audition
-  previews.
+- The app opens TONE3000's hosted Select flow in the system browser on desktop
+  and in an Android Custom Tab on mobile. TONE3000 owns sign-in, catalog
+  browsing, search, filters, and optional audition previews.
 - TONE3000 redirects back to a loopback URL on `127.0.0.1` with an authorization
   code and the selected `tone_id`.
 - Rust exchanges the code (OAuth 2.0 + PKCE), fetches the tone and its models,
@@ -423,15 +423,19 @@ Amp room NAM lane / Library
 
 The browser shows a small "You can close this tab and return to StompStation"
 page after the callback. The app can show an in-app toast when it resumes and
-finds the flow complete, but on Android the user may need to switch back
-manually. If that friction proves unacceptable, add a custom-scheme deep link
-later (section 5.2).
+finds the flow complete. On Android the flow opens a Custom Tab with a
+back/close control, so the user returns to StompStation without switching apps
+manually. The callback is recorded and its code is exchanged only after
+StompStation resumes: Android can freeze the app and cut its network while
+Chrome is in front, so exchanging it in the background made the token request
+fail. For an automatic return with no tap, add a custom-scheme deep link later
+(section 5.2).
 
 ### 5.2 Auth transport: loopback vs deep link vs embedded browser
 
 | Transport | How | Pros | Cons | Recommendation |
 | --- | --- | --- | --- | --- |
-| **Loopback + system browser** | Bind `127.0.0.1:<port>`; open authorize URL in default browser; receive callback | No redirect registration; works on Linux/Windows/macOS/Android; AppImage-friendly; OAuth-recommended for native apps | User leaves app and must return; listener dies if app is killed; firewall prompts possible | **v1** |
+| **Loopback + system browser** | Bind `127.0.0.1:<port>`; open authorize URL in the default browser (Android Custom Tab on mobile); receive callback | No redirect registration; works on Linux/Windows/macOS/Android; AppImage-friendly; OAuth-recommended for native apps | User briefly leaves app; listener dies if app is killed; firewall prompts possible | **v1** |
 | **Custom scheme deep link** | `stompstation://oauth/callback`; register scheme with TONE3000 and OS | Auto-returns to app; good mobile UX | Extra plugin/config; Linux/Windows registration/AppImage caveats; Tauri deep-link plugin docs require Rust 1.90 vs the workspace's 1.89 MSRV; custom scheme must be registered | Phase 2, if needed |
 | **Embedded webview** | Second `WebviewWindow` with `on_navigation` intercept | Stays in app; persistent browser session | Desktop straightforward; Android needs an extra `TauriActivity`/manifest setup; must isolate the webview from app IPC; more security surface | Optional desktop-only later |
 | **Device Authorization** | Show code; user approves on any device | No callback; works headless | Cannot Select; requires custom tone browser; wrong fit for a browser-capable app | Fallback |
@@ -678,12 +682,15 @@ Tone images/avatars:
   Keystore AES-GCM and stored as ciphertext in private preferences excluded from
   Android backup/transfer. The same store holds remembered device passwords.
 - The app already has `INTERNET`; no new network permission is needed for TONE3000.
-- Loopback is expected to work with Chrome/Custom Tabs; validate on a physical
-  device. If the app is killed during the browser flow, the callback fails.
+- The Select flow opens a Chrome Custom Tab on Android; the callback is served
+  by the loopback listener and the tab's back/close control returns to the app.
+  The callback code is held in memory and exchanged once the app resumes, so a
+  background network freeze cannot break the token request. If the app is
+  killed during the browser flow, the callback fails.
 - The app data library persists; "Save to device" uses the existing SAF bridge.
 - If the phone is on a pedal Wi-Fi network without internet, download first,
   then reconnect to the pedal and upload. Do not require both at once.
-- If loopback return friction is a problem, add custom-scheme deep linking in a
+- For an automatic return with no back tap, add custom-scheme deep linking in a
   later phase; Tauri's deep-link plugin requires extra manifest/plugin work and a
   Rust 1.90 MSRV bump.
 

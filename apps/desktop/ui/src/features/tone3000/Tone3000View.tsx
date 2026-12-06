@@ -7,7 +7,6 @@ import {
   FolderOpen,
   LoaderCircle,
   RefreshCw,
-  ShieldCheck,
   Trash2,
   UploadCloud,
   X,
@@ -193,7 +192,6 @@ const ToneDetail = ({
             <div className={`tone3000-hero__art tone3000-card__art--${tone.palette}`}>
               <span className="chip chip--muted">TONE3000 image</span>
               <ToneArtwork tone={tone} className="tone3000-hero__image" />
-              <span className="tone3000-hero__caption">assets.tone3000.com</span>
             </div>
             <div className="tone3000-hero__info">
               <span className="eyebrow">
@@ -271,12 +269,6 @@ const ToneDetail = ({
                   </button>
                 );
               })}
-            </div>
-            <div className="tone3000-models__foot">
-              <span>Captured through a 2×12 cab</span>
-              <span>·</span>
-              <span>57 / 121 blend</span>
-              <span>Model list is demo data · live API not connected</span>
             </div>
           </section>
         </div>
@@ -1210,13 +1202,7 @@ export const Tone3000View = () => {
             )}
 
             <footer className="tone3000-main__foot">
-              <span>
-                <ShieldCheck size={12} />{' '}
-                {isLive
-                  ? 'Live authenticated list · no catalog cache'
-                  : 'Demo catalog · no live TONE3000 request'}
-              </span>
-              <span>Full search and preview stay on tone3000.com</span>
+              <span>Full search and preview via tone3000.com</span>
             </footer>
           </section>
 

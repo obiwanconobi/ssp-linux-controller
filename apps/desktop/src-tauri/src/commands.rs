@@ -120,12 +120,14 @@ pub struct TunerView {
 #[tauri::command]
 pub fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Bootstrap {
     let ports = stomp_transport::list_serial_ports();
+    let connected = state.is_connected();
+    let demo_allowed = state.demo_allowed.load(std::sync::atomic::Ordering::SeqCst);
     Bootstrap {
         product: "StompStation PRO".to_string(),
         version: app.package_info().version.to_string(),
         platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        connected: state.is_connected(),
-        demo_allowed: state.demo_allowed.load(std::sync::atomic::Ordering::SeqCst),
+        connected,
+        demo_allowed,
         transports: vec![
             "Wi-Fi".to_string(),
             "USB".to_string(),
@@ -873,7 +875,8 @@ pub fn open_tone3000_downloads_folder(app: AppHandle) -> IpcResult<()> {
         })
 }
 
-/// Open a tone3000.com page in the user's default browser.
+/// Open a tone3000.com page in the in-app browser on Android (a Custom Tab
+/// with a back arrow), or the default browser on desktop.
 #[tauri::command]
 pub fn open_tone3000_page(app: AppHandle, url: String) -> IpcResult<()> {
     if !tone3000_page_allowed(&url) {
@@ -882,7 +885,7 @@ pub fn open_tone3000_page(app: AppHandle, url: String) -> IpcResult<()> {
         )));
     }
     app.opener()
-        .open_url(url, None::<&str>)
+        .open_url(url, Some("inAppBrowser"))
         .map_err(|error| IpcError::internal(format!("could not open the TONE3000 page: {error}")))
 }
 
@@ -919,6 +922,16 @@ pub async fn tone3000_begin_select(
 #[tauri::command]
 pub async fn tone3000_cancel_flow(app: AppHandle, state: State<'_, AppState>) -> IpcResult<()> {
     state.tone3000.cancel_flow(&app).await
+}
+
+#[tauri::command]
+pub async fn tone3000_set_foreground(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    foreground: bool,
+) -> IpcResult<()> {
+    state.tone3000.set_foreground(&app, foreground).await;
+    Ok(())
 }
 
 #[tauri::command]

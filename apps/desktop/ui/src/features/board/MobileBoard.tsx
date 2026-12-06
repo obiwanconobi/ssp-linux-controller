@@ -100,7 +100,11 @@ export const MobileBoard = () => {
             <h1>Signal chain</h1>
             <span className="mobile-chain__meta mono">
               {blocks.length} blocks · {fixed} fixed ·{' '}
-              {connection.connected ? 'live' : 'offline'}
+              {connection.connected
+                ? 'live'
+                : connection.autoSearch === 'searching'
+                  ? 'reconnecting'
+                  : 'offline'}
             </span>
           </div>
           <div className="mobile-chain__actions">

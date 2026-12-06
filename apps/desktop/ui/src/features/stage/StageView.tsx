@@ -49,8 +49,17 @@ export const StageView = () => {
           </div>
         </div>
         <div className="stage-transport">
-          <span className={`led ${connection.connected ? 'led--on' : 'led--off'}`} aria-hidden="true" />
-          <span>{connection.connected ? 'USB · Connected' : 'Offline'}</span>
+          <span
+            className={`led ${connection.connected ? 'led--on' : connection.autoSearch === 'searching' ? 'led--amber' : 'led--off'}`}
+            aria-hidden="true"
+          />
+          <span>
+            {connection.connected
+              ? 'USB · Connected'
+              : connection.autoSearch === 'searching'
+                ? 'Reconnecting'
+                : 'Offline'}
+          </span>
         </div>
         <button type="button" className="btn stage-exit" onClick={() => setView('board')}>
           <LogOut size={13} /> Exit stage

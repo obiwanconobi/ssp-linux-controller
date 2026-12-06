@@ -110,6 +110,11 @@ export const App = () => {
             await new Promise((resolve) => window.setTimeout(resolve, 700));
             return;
           }
+          // A recreated WebView loses the React store but the Rust actor can
+          // still own a live pedal session. Adopt it instead of rediscovering.
+          if (bootstrap.connected && (await useAppStore.getState().restoreDevice())) {
+            return;
+          }
           useAppStore.getState().setConnectionOpen(true);
           await useAppStore.getState().connectAuto();
         })();
@@ -202,12 +207,22 @@ export const App = () => {
   useEffect(() => {
     type AndroidWindow = Window & {
       __stompOnResume?: () => boolean;
+      __stompOnPause?: () => boolean;
       __stompLocalNetworkPermission?: (granted: boolean) => void;
     };
     const target = window as AndroidWindow;
+    target.__stompOnPause = () => {
+      // Chrome/Custom Tabs pauses the activity. Do not exchange a TONE3000
+      // callback while Android can freeze the process or cut its network.
+      void tauriClient.tone3000SetForeground(false).catch(() => undefined);
+      return true;
+    };
     target.__stompOnResume = () => {
-      window.dispatchEvent(new Event('stomp:app-resume'));
+      // Complete a callback the browser delivered while the app was paused.
+      void tauriClient.tone3000SetForeground(true).catch(() => undefined);
       const state = useAppStore.getState();
+      state.beginResume();
+      window.dispatchEvent(new Event('stomp:app-resume'));
       if (state.connection.mode !== 'device' || state.connection.connecting) {
         return false;
       }
@@ -245,6 +260,7 @@ export const App = () => {
     };
     return () => {
       delete target.__stompOnResume;
+      delete target.__stompOnPause;
       delete target.__stompLocalNetworkPermission;
     };
   }, []);
@@ -346,7 +362,7 @@ export const App = () => {
       </a>
       {view !== 'stage' && <TitleBar />}
       {view !== 'stage' && <NavTabs />}
-      {!connection.connected && view !== 'stage' && (
+      {!connection.connected && connection.autoSearch !== 'searching' && view !== 'stage' && (
         <div className="offline-banner" role="status">
           <span className="led led--amber" aria-hidden="true" />
           {blocks.length === 0

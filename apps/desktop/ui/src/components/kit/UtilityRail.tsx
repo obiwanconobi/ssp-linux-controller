@@ -16,7 +16,11 @@ export const UtilityRail = () => {
           <span className="eyebrow">Device</span>
           <span className={`chip ${connection.connected ? 'chip--good' : 'chip--warn'}`}>
             <CircleDot size={9} />
-            {connection.connected ? 'Online' : 'Offline'}
+            {connection.connected
+              ? 'Online'
+              : connection.autoSearch === 'searching'
+                ? 'Reconnecting'
+                : 'Offline'}
           </span>
         </header>
         <div className="device-row">

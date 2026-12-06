@@ -869,6 +869,13 @@ impl Actor {
     }
 
     fn auto_connect(&mut self, password: Option<String>) -> IpcResult<ConnectionInfo> {
+        // A recreated WebView re-runs the boot auto-connect while the actor may
+        // still own a live session. Adopt it instead of tearing it down and
+        // rediscovering, which made Android briefly show Offline after Chrome
+        // opened and the activity was recreated.
+        if let (Some(info), true) = (self.last_info.clone(), self.device.is_some()) {
+            return Ok(info);
+        }
         self.last_target = None;
         self.last_password = None;
         self.last_info = None;
@@ -1766,6 +1773,25 @@ mod tests {
         actor.last_target = None;
         let error = actor.reconnect().unwrap_err();
         assert_eq!(error.code, "no_device");
+    }
+
+    #[test]
+    fn auto_connect_reuses_an_already_live_session() {
+        let mut actor = test_actor();
+        actor.device = Some(Device::scripted(Vec::new()));
+        actor.last_info = Some(test_info());
+        actor.connected.store(true, Ordering::SeqCst);
+
+        let started = Instant::now();
+        let info = actor
+            .auto_connect(None)
+            .expect("the live session should be adopted");
+        assert_eq!(info.address, "tcp:127.0.0.1:45678");
+        assert!(actor.device.is_some());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "auto-connect should not rediscover while the actor is still connected"
+        );
     }
 
     #[test]

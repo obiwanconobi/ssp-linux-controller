@@ -9,12 +9,16 @@ export const StatusBar = () => {
   const copyDiagnostics = useAppStore((state) => state.copyDiagnostics);
   const refreshSnapshot = useAppStore((state) => state.refreshSnapshot);
   const activity = useAppStore((state) => state.activity);
+  const searching = connection.autoSearch === 'searching';
 
   return (
     <footer className="status-bar" aria-label="Status">
       <div className="status-bar__left">
-        <span className={`status-dot${connection.connected ? ' status-dot--on' : ''}`} aria-hidden="true" />
-        <span>{connection.connected ? 'Synced' : 'Offline'}</span>
+        <span
+          className={`status-dot${connection.connected ? ' status-dot--on' : searching ? ' status-dot--searching' : ''}`}
+          aria-hidden="true"
+        />
+        <span>{connection.connected ? 'Synced' : searching ? 'Reconnecting' : 'Offline'}</span>
         <span className="status-bar__sep" />
         <button type="button" className="status-link" onClick={() => setConnectionOpen(true)}>
           <Radio size={11} />

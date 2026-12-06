@@ -34,7 +34,12 @@ export const BoardView = () => {
             <span className="eyebrow">Board / signal path</span>
             <h1>Signal chain</h1>
             <span className="view-head__meta mono">
-              {blocks.length} blocks · {fixed} fixed · {connection.connected ? 'live' : 'offline'}
+              {blocks.length} blocks · {fixed} fixed ·{' '}
+              {connection.connected
+                ? 'live'
+                : connection.autoSearch === 'searching'
+                  ? 'reconnecting'
+                  : 'offline'}
             </span>
           </div>
           <div className="view-head__actions">

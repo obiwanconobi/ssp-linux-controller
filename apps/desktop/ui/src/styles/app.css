@@ -1524,6 +1524,11 @@
   box-shadow: 0 0 5px color-mix(in srgb, var(--led) 60%, transparent);
 }
 
+.status-dot--searching {
+  background: var(--amber);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--amber) 60%, transparent);
+}
+
 .status-link {
   display: inline-flex;
   align-items: center;
@@ -2772,12 +2777,6 @@
   font-size: 8px;
 }
 
-.tone3000-main__foot span:first-child {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
 .tone3000-main__foot span:last-child {
   margin-left: auto;
 }
@@ -3068,18 +3067,6 @@
   box-shadow: none;
 }
 
-.tone3000-hero__caption {
-  position: absolute;
-  z-index: 1;
-  right: 8px;
-  bottom: 7px;
-  left: 8px;
-  color: rgba(245, 236, 221, 0.38);
-  font-family: var(--font-mono);
-  font-size: 7px;
-  text-align: center;
-}
-
 .tone3000-hero__info {
   min-width: 0;
   display: flex;
@@ -3271,22 +3258,6 @@
 .tone3000-model-row__action {
   justify-self: end;
   pointer-events: none;
-}
-
-.tone3000-models__foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: auto;
-  padding: 9px 12px;
-  border-top: 1px solid var(--hairline-soft);
-  color: var(--muted-2);
-  font-family: var(--font-mono);
-  font-size: 8px;
-}
-
-.tone3000-models__foot span:last-child {
-  margin-left: auto;
 }
 
 .tone3000-detail__side {

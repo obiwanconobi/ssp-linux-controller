@@ -367,7 +367,7 @@ export const SettingsView = () => {
     `device   ${connection.deviceName}`,
     `firmware ${connection.firmware || '—'}`,
     `poll     ${connection.pollMs} ms · ${connection.lastPollMs.toFixed(1)} ms last`,
-    `state    ${connection.connected ? 'connected' : 'offline'}`,
+    `state    ${connection.connected ? 'connected' : connection.autoSearch === 'searching' ? 'reconnecting' : 'offline'}`,
     connection.error ? `error    ${connection.error}` : '',
   ]
     .filter(Boolean)
@@ -420,7 +420,11 @@ export const SettingsView = () => {
         </div>
         <div className="view-head__actions">
           <span className={`chip ${connection.connected ? 'chip--good' : 'chip--warn'}`}>
-            {connection.connected ? 'Connected' : 'Offline'}
+            {connection.connected
+              ? 'Connected'
+              : connection.autoSearch === 'searching'
+                ? 'Reconnecting'
+                : 'Offline'}
           </span>
           <button type="button" className="btn btn--sm" onClick={() => setConnectionOpen(true)}>
             <Cable size={12} /> Connection sheet
@@ -774,11 +778,19 @@ export const SettingsView = () => {
                 </dl>
                 <div className="settings-row" style={{ marginTop: 10 }}>
                   <div>
-                    <strong>{connection.connected ? 'Connected' : 'Offline'}</strong>
+                    <strong>
+                      {connection.connected
+                        ? 'Connected'
+                        : connection.autoSearch === 'searching'
+                          ? 'Reconnecting'
+                          : 'Offline'}
+                    </strong>
                     <span className="hint">
                       {connection.connected
                         ? connection.address || connection.transport
-                        : 'No active session'}
+                        : connection.autoSearch === 'searching'
+                          ? 'Reconnecting to the pedal…'
+                          : 'No active session'}
                     </span>
                   </div>
                   <button

@@ -217,7 +217,9 @@ interface AppStore {
   refreshDevice: (fullRefresh?: boolean) => Promise<void>;
   refreshSnapshot: () => void;
   applyDeviceSnapshot: (snapshot: RustSnapshot) => void;
+  beginResume: () => void;
   resumeDevice: () => Promise<void>;
+  restoreDevice: () => Promise<boolean>;
   disconnect: () => void;
   addUpload: (file: {
     name: string;
@@ -599,6 +601,7 @@ let lastTunerPoll = 0;
 let tunerPollInFlight = false;
 /** True after an explicit Disconnect so resume does not silently reconnect. */
 let userDisconnected = false;
+const RESUME_SEARCH_MESSAGE = 'Reconnecting to the pedal…';
 let lastExternalSignature = '';
 let lastDeviceSnapshot: RustSnapshot | null = null;
 const pendingBlockWrites = new Map<string, { on: boolean; until: number }>();
@@ -3302,6 +3305,25 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
   },
 
+  beginResume: () => {
+    const current = get();
+    if (
+      current.connection.mode !== 'device' ||
+      current.connection.connecting ||
+      userDisconnected ||
+      current.connection.connected
+    ) {
+      return;
+    }
+    set((state) => ({
+      connection: {
+        ...state.connection,
+        autoSearch: 'searching',
+        autoSearchMessage: RESUME_SEARCH_MESSAGE,
+      },
+    }));
+  },
+
   resumeDevice: async () => {
     const current = get();
     if (
@@ -3311,28 +3333,135 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     ) {
       return;
     }
+    get().beginResume();
+    const clearResume = () => {
+      if (get().connection.autoSearchMessage !== RESUME_SEARCH_MESSAGE) return;
+      set((state) => ({
+        connection: { ...state.connection, autoSearch: 'idle', autoSearchMessage: '' },
+      }));
+    };
     try {
-      const snapshot = await tauriClient.refresh();
-      get().applyDeviceSnapshot(snapshot);
-      return;
-    } catch {
-      // The actor may have lost the transport while the activity was paused.
-    }
-    if (userDisconnected) return;
-    try {
-      await tauriClient.reconnect();
-      const snapshot = await tauriClient.refresh();
-      get().applyDeviceSnapshot(snapshot);
-      return;
-    } catch (error) {
-      if (ipcErrorCode(error) !== 'no_device') {
-        // The actor keeps retrying the last target with backoff. Starting
-        // discovery here would clear that target and make the pedal look
-        // disconnected after every Android resume.
+      try {
+        const snapshot = await tauriClient.refresh();
+        get().applyDeviceSnapshot(snapshot);
         return;
+      } catch {
+        // The actor may have lost the transport while the activity was paused.
       }
+      // The actor can still have the last target while its socket is gone;
+      // reconnect before falling back to a full discovery scan.
+      get().beginResume();
+      if (userDisconnected) return;
+      try {
+        await tauriClient.reconnect();
+        const snapshot = await tauriClient.refresh();
+        get().applyDeviceSnapshot(snapshot);
+        return;
+      } catch (error) {
+        if (ipcErrorCode(error) !== 'no_device') {
+          // The actor keeps retrying the last target with backoff. Starting
+          // discovery here would clear that target and make the pedal look
+          // disconnected after every Android resume.
+          return;
+        }
+      }
+      clearResume();
+      await get().connectAuto();
+    } finally {
+      clearResume();
     }
-    await get().connectAuto();
+  },
+
+  /**
+   * Adopt the live session the Rust actor still owns after the WebView was
+   * recreated (for example when Android rebuilt the activity while Chrome was
+   * open). Rediscovering would close the healthy connection and show Offline
+   * for the length of the mDNS/BLE scan.
+   */
+  restoreDevice: async () => {
+    const current = get();
+    if (current.connection.mode === 'demo') return false;
+    let info: ConnectionInfo;
+    try {
+      info = await tauriClient.reconnect();
+    } catch {
+      return false;
+    }
+    set((state) => ({
+      connection: {
+        ...state.connection,
+        mode: 'device',
+        connected: true,
+        connecting: false,
+        transport: info.transport,
+        deviceName: info.device_name || state.connection.deviceName,
+        firmware: info.firmware || state.connection.firmware,
+        address: info.address,
+        autoSearch: 'idle',
+        autoSearchMessage: '',
+        error: undefined,
+        requiresPassword: info.auth?.required ?? false,
+        authenticated: info.auth?.authenticated ?? true,
+        authError: undefined,
+      },
+      connectionOpen: false,
+    }));
+    try {
+      const { snapshot, editors } = await collectDevice();
+      lastDeviceSnapshot = snapshot;
+      const connection = get().connection;
+      const mapped = mapSnapshot(snapshot, editors, info, {
+        preset: current.preset,
+        connection,
+        eq: current.eq,
+      });
+      const selected =
+        mapped.blocks.find((block) => block.id === current.selectedBlockId)?.id ??
+        mapped.blocks[0]?.id ??
+        null;
+      const locked =
+        mapped.connection.requiresPassword && !mapped.connection.authenticated;
+      set((state) => ({
+        ...mapped,
+        emptySlots: snapshot.chain.slots
+          .filter((slot) => !slot.path && !slot.fixed)
+          .map((slot) => ({ row: slot.row, col: slot.col })),
+        selectedBlockId: selected,
+        undoStack: [],
+        redoStack: [],
+        uploads: [],
+        recentUpload: null,
+        activity: [],
+        connection: {
+          ...mapped.connection,
+          autoSearch: 'idle',
+          autoSearchMessage: '',
+          error: undefined,
+          authError: undefined,
+        },
+        connectionOpen: false,
+        save: {
+          ...state.save,
+          edited: false,
+          saving: false,
+          revision: snapshot.revision,
+          lastSaved: now(),
+        },
+      }));
+      get().addActivity(
+        locked ? 'Device locked' : 'Session restored',
+        locked
+          ? 'connected read-only · password required for writes'
+          : `${info.node_count} nodes · ${info.transport}`,
+        locked ? 'warn' : 'good',
+      );
+      return true;
+    } catch {
+      set((state) => ({
+        connection: { ...state.connection, connected: false, connecting: false },
+      }));
+      return false;
+    }
   },
 
   refreshDevice: async (fullRefresh = false) => {

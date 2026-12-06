@@ -95,7 +95,11 @@ export const NavTabs = () => {
         <span className="nav-tabs__preset">{preset.current}</span>
         <span className="nav-tabs__meta mono">
           {preset.names.filter(Boolean).length} patches
-          {connection.connected ? ' · synced' : ' · offline'}
+          {connection.connected
+            ? ' · synced'
+            : connection.autoSearch === 'searching'
+              ? ' · reconnecting'
+              : ' · offline'}
         </span>
       </div>
     </nav>

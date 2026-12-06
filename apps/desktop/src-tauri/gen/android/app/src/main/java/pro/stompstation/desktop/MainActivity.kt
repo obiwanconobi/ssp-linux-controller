@@ -26,6 +26,7 @@ class MainActivity : TauriActivity() {
   private var contentWebView: WebView? = null
   private var pendingLocalNetworkGrant: Boolean? = null
   private var permissionDispatchInFlight = false
+  private var activityResumed = false
 
   // Wry's default callback navigates WebView history. This app uses
   // replaceState for view changes and renders overlays as React dialogs, so
@@ -41,6 +42,7 @@ class MainActivity : TauriActivity() {
     contentWebView = webView
     webView.addJavascriptInterface(AndroidFileBridge(), "StompAndroid")
     dispatchPendingLocalNetworkPermission()
+    if (activityResumed) dispatchAppResume()
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,14 +88,48 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
+    activityResumed = true
     // The WebView may be destroyed/recreated while the activity is backgrounded.
     // Re-dispatch permission state, then ask the React shell to refresh or
     // reconnect the device session.
     dispatchPendingLocalNetworkPermission()
+    dispatchAppResume()
+  }
+
+  override fun onPause() {
+    activityResumed = false
     contentWebView?.evaluateJavascript(
-      "(window.__stompOnResume && window.__stompOnResume()) === true",
+      "(window.__stompOnPause && window.__stompOnPause()) === true",
       null,
     )
+    super.onPause()
+  }
+
+  /**
+   * The first onResume after a WebView load can run before React has installed
+   * `__stompOnResume`. Retry briefly so the shell still gets the foreground
+   * signal (it completes a TONE3000 callback and resumes the pedal session).
+   */
+  private fun dispatchAppResume(attempt: Int = 0) {
+    if (!activityResumed) return
+    val webView = contentWebView ?: return
+    if (attempt >= 120) {
+      return
+    }
+    webView.evaluateJavascript(
+      "typeof window.__stompOnResume === 'function'"
+    ) { result ->
+      if (result == "true") {
+        if (activityResumed && contentWebView === webView) {
+          webView.evaluateJavascript(
+            "(window.__stompOnResume && window.__stompOnResume()) === true",
+            null,
+          )
+        }
+      } else if (activityResumed && contentWebView === webView) {
+        webView.postDelayed({ dispatchAppResume(attempt + 1) }, 250)
+      }
+    }
   }
 
   override fun onDestroy() {

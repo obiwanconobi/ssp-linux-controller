@@ -62,14 +62,26 @@ impl Default for Session {
     }
 }
 
+struct PendingFlow {
+    client_id: String,
+    code: String,
+    verifier: String,
+    redirect_uri: String,
+    tone_id: Option<String>,
+    received_at: Instant,
+}
+
 pub struct Tone3000Service {
     client: Option<Tone3000Client>,
     client_id: Option<String>,
+    api_base: String,
     session: Mutex<Session>,
     refresh_lock: Mutex<()>,
     flow: Mutex<Option<tokio::task::JoinHandle<()>>>,
     callback_received: AtomicBool,
     last_flow: Mutex<Option<Tone3000FlowEvent>>,
+    pending_flow: Mutex<Option<PendingFlow>>,
+    foreground: AtomicBool,
 }
 
 impl Tone3000Service {
@@ -87,6 +99,7 @@ impl Tone3000Service {
         Self {
             client: Tone3000Client::new().ok(),
             client_id,
+            api_base: API_BASE.to_string(),
             session: Mutex::new(Session {
                 refresh_token,
                 ..Session::default()
@@ -95,6 +108,11 @@ impl Tone3000Service {
             flow: Mutex::new(None),
             callback_received: AtomicBool::new(false),
             last_flow: Mutex::new(None),
+            pending_flow: Mutex::new(None),
+            // Desktop is always foreground. On Android MainActivity drives this
+            // from onPause/onResume so a backgrounded callback is not exchanged
+            // while the process can be frozen or cut off the network.
+            foreground: AtomicBool::new(cfg!(not(target_os = "android"))),
         }
     }
 
@@ -124,6 +142,95 @@ impl Tone3000Service {
 
     pub async fn take_flow(&self) -> Option<Tone3000FlowEvent> {
         self.last_flow.lock().await.take()
+    }
+
+    /// Completes a callback that arrived while the app was backgrounded. This
+    /// only runs once the app is foreground again, because Android can freeze
+    /// the process and revoke network access while Chrome is open. Exchanging
+    /// the code in the background made the callback fail even though the
+    /// browser had just delivered it.
+    async fn take_pending_flow(&self) -> Option<Tone3000FlowEvent> {
+        let pending = {
+            let mut guard = self.pending_flow.lock().await;
+            guard.take()
+        }?;
+        if pending.received_at.elapsed() > AUTH_TIMEOUT {
+            return Some(Tone3000FlowEvent {
+                status: "error".to_string(),
+                tone_id: None,
+                message: Some("TONE3000 sign-in expired; start again".to_string()),
+            });
+        }
+        let client = match self.client() {
+            Ok(client) => client,
+            Err(error) => {
+                return Some(Tone3000FlowEvent {
+                    status: "error".to_string(),
+                    tone_id: None,
+                    message: Some(error.message),
+                });
+            }
+        };
+        let mut attempts = 0u32;
+        let token = loop {
+            match auth::exchange_code(
+                client.http(),
+                &self.api_base,
+                &pending.client_id,
+                &pending.code,
+                &pending.verifier,
+                &pending.redirect_uri,
+            )
+            .await
+            {
+                Ok(token) => break token,
+                Err(error)
+                    if matches!(error, Tone3000Error::Http(_) | Tone3000Error::Io(_))
+                        && attempts < 2 =>
+                {
+                    attempts += 1;
+                    tokio::time::sleep(Duration::from_millis(500 * u64::from(attempts))).await;
+                }
+                Err(error) => {
+                    return Some(Tone3000FlowEvent {
+                        status: "error".to_string(),
+                        tone_id: None,
+                        message: Some(error.to_string()),
+                    });
+                }
+            }
+        };
+        {
+            let mut session = self.session.lock().await;
+            session.access_token = Some(token.access_token.clone());
+            session.expires_at = Some(
+                Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(60).max(30)),
+            );
+            if let Some(refresh) = token.refresh_token.clone() {
+                session.refresh_token = Some(refresh.clone());
+                if let Err(error) = credentials::save_tone3000(&refresh) {
+                    eprintln!("TONE3000 token save failed: {error}");
+                }
+            }
+        }
+        Some(Tone3000FlowEvent {
+            status: "complete".to_string(),
+            tone_id: pending.tone_id,
+            message: None,
+        })
+    }
+
+    /// Called from the Android lifecycle bridge. Pausing the activity clears
+    /// the foreground flag; resuming completes any callback the browser left
+    /// behind while Chrome was in front.
+    pub async fn set_foreground(&self, app: &AppHandle, foreground: bool) {
+        self.foreground.store(foreground, Ordering::SeqCst);
+        if !foreground {
+            return;
+        }
+        if let Some(event) = self.take_pending_flow().await {
+            self.emit_flow(app, event).await;
+        }
     }
 
     pub async fn status(&self) -> Tone3000Status {
@@ -181,7 +288,7 @@ impl Tone3000Service {
         prompt: Option<String>,
     ) -> Result<(), IpcError> {
         let client_id = self.client_id()?;
-        let client = self.client()?;
+        let _ = self.client()?;
         let loopback = LoopbackListener::bind().await.map_err(ipc_error)?;
         let redirect_uri = loopback.redirect_uri();
         let pkce = auth::generate_pkce();
@@ -192,6 +299,7 @@ impl Tone3000Service {
         }
         self.callback_received.store(false, Ordering::SeqCst);
         *self.last_flow.lock().await = None;
+        *self.pending_flow.lock().await = None;
 
         let url = authorize_url(
             &client_id,
@@ -202,18 +310,18 @@ impl Tone3000Service {
             format.as_deref(),
             prompt.as_deref(),
         );
-        app.opener().open_url(url, None::<&str>).map_err(|error| {
-            IpcError::internal(format!("could not open the TONE3000 sign-in page: {error}"))
-        })?;
+        app.opener()
+            .open_url(url, Some("inAppBrowser"))
+            .map_err(|error| {
+                IpcError::internal(format!("could not open the TONE3000 sign-in page: {error}"))
+            })?;
 
         let service = Arc::clone(self);
         let app_handle = app.clone();
-        let http = client.http().clone();
         let task = tokio::spawn(async move {
             let result = run_select_flow(
                 service.clone(),
                 app_handle.clone(),
-                http,
                 loopback,
                 client_id,
                 state,
@@ -240,7 +348,9 @@ impl Tone3000Service {
     }
 
     pub async fn cancel_flow(self: &Arc<Self>, app: &AppHandle) -> Result<(), IpcError> {
-        if !self.cancel_pending_flow().await {
+        let had_pending = self.pending_flow.lock().await.take().is_some();
+        let aborted = self.cancel_pending_flow().await;
+        if !had_pending && !aborted {
             return Ok(());
         }
         self.emit_flow(
@@ -408,6 +518,8 @@ impl Tone3000Service {
             let mut session = self.session.lock().await;
             *session = Session::default();
         }
+        *self.pending_flow.lock().await = None;
+        *self.last_flow.lock().await = None;
         credentials::forget_tone3000().map_err(IpcError::internal)?;
         Ok(())
     }
@@ -431,7 +543,7 @@ impl Tone3000Service {
         })?;
         drop(session);
 
-        let token = auth::refresh_token(client.http(), API_BASE, &client_id, &refresh)
+        let token = auth::refresh_token(client.http(), &self.api_base, &client_id, &refresh)
             .await
             .map_err(ipc_error)?;
         let mut session = self.session.lock().await;
@@ -466,7 +578,6 @@ impl Tone3000Service {
 async fn run_select_flow(
     service: Arc<Tone3000Service>,
     app: AppHandle,
-    http: reqwest::Client,
     loopback: LoopbackListener,
     client_id: String,
     expected_state: String,
@@ -510,32 +621,22 @@ async fn run_select_flow(
         return Ok(());
     };
 
-    let token =
-        auth::exchange_code(&http, API_BASE, &client_id, &code, &verifier, &redirect_uri).await?;
-    {
-        let mut session = service.session.lock().await;
-        session.access_token = Some(token.access_token.clone());
-        session.expires_at =
-            Some(Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(60).max(30)));
-        if let Some(refresh) = token.refresh_token.clone() {
-            session.refresh_token = Some(refresh.clone());
-            if let Err(error) = credentials::save_tone3000(&refresh) {
-                eprintln!("TONE3000 token save failed: {error}");
-            }
+    *service.pending_flow.lock().await = Some(PendingFlow {
+        client_id,
+        code,
+        verifier,
+        redirect_uri,
+        tone_id: params.tone_id,
+        received_at: Instant::now(),
+    });
+    // Desktop (and an Android flow that finished while the app was still
+    // foreground) can complete immediately. On Android the browser leaves the
+    // activity paused, so set_foreground(true) picks this up on return.
+    if service.foreground.load(Ordering::SeqCst) {
+        if let Some(event) = service.take_pending_flow().await {
+            service.emit_flow(&app, event).await;
         }
     }
-    let account = service.fetch_account(&token.access_token).await;
-    service.session.lock().await.account = account;
-    service
-        .emit_flow(
-            &app,
-            Tone3000FlowEvent {
-                status: "complete".to_string(),
-                tone_id: params.tone_id,
-                message: None,
-            },
-        )
-        .await;
     Ok(())
 }
 
@@ -583,10 +684,34 @@ mod tests {
         (base, server)
     }
 
+    async fn mock_token_server() -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 8192];
+            let count = socket.read(&mut buffer).await.unwrap();
+            let request = String::from_utf8_lossy(&buffer[..count]).to_string();
+            let body = br#"{"access_token":"access-2","refresh_token":"refresh-2","expires_in":3600,"token_type":"Bearer"}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.write_all(body).await.unwrap();
+            socket.shutdown().await.unwrap();
+            requests.push(request);
+            requests
+        });
+        (base, server)
+    }
+
     fn restored_service(base: &str) -> Tone3000Service {
         Tone3000Service {
             client: Some(Tone3000Client::with_bases(base, base).unwrap()),
             client_id: Some("client-id".to_string()),
+            api_base: base.to_string(),
             session: Mutex::new(Session {
                 access_token: Some("access-token".to_string()),
                 refresh_token: Some("refresh-token".to_string()),
@@ -597,6 +722,8 @@ mod tests {
             flow: Mutex::new(None),
             callback_received: AtomicBool::new(false),
             last_flow: Mutex::new(None),
+            pending_flow: Mutex::new(None),
+            foreground: AtomicBool::new(true),
         }
     }
 
@@ -624,6 +751,37 @@ mod tests {
         assert_eq!(taken.status, "complete");
         assert_eq!(taken.tone_id.as_deref(), Some("42"));
         assert!(service.take_flow().await.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn completes_a_pending_callback_after_the_app_resumes() {
+        let (base, server) = mock_token_server().await;
+        let service = restored_service(&base);
+        *service.pending_flow.lock().await = Some(PendingFlow {
+            client_id: "client-id".to_string(),
+            code: "test-code".to_string(),
+            verifier: "test-verifier".to_string(),
+            redirect_uri: "http://127.0.0.1:43210/callback".to_string(),
+            tone_id: Some("117833".to_string()),
+            received_at: Instant::now(),
+        });
+
+        let flow = service.take_pending_flow().await.expect("pending flow");
+
+        assert_eq!(flow.status, "complete");
+        assert_eq!(flow.tone_id.as_deref(), Some("117833"));
+        assert!(service.pending_flow.lock().await.is_none());
+        let session = service.session.lock().await;
+        assert_eq!(session.access_token.as_deref(), Some("access-2"));
+        assert_eq!(session.refresh_token.as_deref(), Some("refresh-2"));
+        drop(session);
+
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("POST /oauth/token "));
+        assert!(requests[0].contains("grant_type=authorization_code"));
+        assert!(requests[0].contains("code=test-code"));
+        assert!(requests[0].contains("code_verifier=test-verifier"));
     }
 
     #[tokio::test(flavor = "current_thread")]

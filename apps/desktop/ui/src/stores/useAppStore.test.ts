@@ -345,6 +345,82 @@ describe('device connection integration', () => {
     expect(client.autoConnect).not.toHaveBeenCalled();
   });
 
+  it('shows a reconnect state instead of offline while restoring a dropped session', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    useAppStore.setState((state) => ({
+      connection: { ...state.connection, connected: false },
+    }));
+    client.refresh.mockRejectedValueOnce(new Error('socket closed'));
+    let resolveReconnect: (value: typeof info) => void = () => undefined;
+    client.reconnect.mockImplementationOnce(
+      () =>
+        new Promise<typeof info>((resolve) => {
+          resolveReconnect = resolve;
+        }),
+    );
+
+    const resumed = useAppStore.getState().resumeDevice();
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().connection.autoSearch).toBe('searching'),
+    );
+    expect(useAppStore.getState().connection.autoSearchMessage).toContain('Reconnecting');
+    expect(useAppStore.getState().connection.connected).toBe(false);
+
+    resolveReconnect(info);
+    await resumed;
+
+    expect(useAppStore.getState().connection.connected).toBe(true);
+    expect(useAppStore.getState().connection.autoSearch).toBe('idle');
+    expect(client.autoConnect).not.toHaveBeenCalled();
+  });
+
+  it('adopts the live Rust session instead of rediscovering after a WebView reload', async () => {
+    // A recreated WebView boots with an empty store even though the Rust actor
+    // still owns a live device connection.
+    useAppStore.setState((state) => ({
+      blocks: [],
+      selectedBlockId: null,
+      connection: {
+        ...state.connection,
+        connected: false,
+        connecting: false,
+        mode: 'device',
+        autoSearch: 'idle',
+        autoSearchMessage: '',
+        transport: 'Not connected',
+        address: '',
+      },
+      connectionOpen: true,
+    }));
+    client.reconnect.mockClear();
+    client.autoConnect.mockClear();
+    client.getSnapshot.mockClear();
+
+    const restored = await useAppStore.getState().restoreDevice();
+
+    expect(restored).toBe(true);
+    expect(client.reconnect).toHaveBeenCalledTimes(1);
+    expect(client.autoConnect).not.toHaveBeenCalled();
+    expect(client.getSnapshot).toHaveBeenCalled();
+    expect(useAppStore.getState().connection.connected).toBe(true);
+    expect(useAppStore.getState().connection.address).toBe(info.address);
+    expect(useAppStore.getState().connectionOpen).toBe(false);
+    expect(useAppStore.getState().blocks).toHaveLength(9);
+  });
+
+  it('reports when there is no live session to adopt', async () => {
+    client.reconnect.mockRejectedValueOnce({
+      code: 'no_device',
+      message: 'no previous device to reconnect to',
+    });
+    client.autoConnect.mockClear();
+
+    const restored = await useAppStore.getState().restoreDevice();
+
+    expect(restored).toBe(false);
+    expect(client.autoConnect).not.toHaveBeenCalled();
+  });
+
   it('keeps edits dirty across a refresh and clears them only after save', async () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     useAppStore.getState().toggleBlock('root\\app\\amp');
