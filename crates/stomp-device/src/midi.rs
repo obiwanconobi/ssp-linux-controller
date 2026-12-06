@@ -169,7 +169,10 @@ pub(crate) fn controller_paths(store: &NodeStore) -> Vec<(String, MidiScope, usi
     ] {
         let mut found: Vec<(String, String)> = Vec::new();
         for (path, node) in store.children(dir) {
-            if node.node_type() == "item" && node.value_str() == Some("mctrl") {
+            if node.node_type() == "item"
+                && node.item_type() == "module"
+                && node.value_str() == Some("mctrl")
+            {
                 let label = if node.desc().is_empty() {
                     path_name(path).to_string()
                 } else {
@@ -752,6 +755,13 @@ mod tests {
             &mut store,
             r"root\app\output\pst\level",
             json!({"type":"item","item_type":"module","value":"pst","desc":"Level"}),
+        );
+        // `value="mctrl"` with a non-module `item_type` must also be ignored:
+        // discovery requires type=item + item_type=module + value=mctrl.
+        put(
+            &mut store,
+            r"root\app\output\pst\ctl9",
+            json!({"type":"item","item_type":"folder","value":"mctrl","desc":"Not a module"}),
         );
 
         let view = midi_view(&store, &ChainView::default());
