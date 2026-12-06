@@ -1276,16 +1276,43 @@ mod tests {
 
     #[test]
     fn fixed_cc_targets_match_the_live_table() {
+        // Literal expected targets from the live 2.5.3 browse, independent of
+        // the production `FIXED_CC_TARGETS` const so an emptied production
+        // target still fails. CC 17–19 are not present in the live tree.
+        let expected: [(&str, &str); 22] = [
+            ("1", r"root\app\drive\on_off"),
+            ("2", r"root\app\mod_pre\on_off"),
+            ("3", r"root\app\amp\on_off"),
+            ("4", r"root\app\ir\on_off"),
+            ("5", r"root\app\reverb\on_off"),
+            ("6", r"root\app\mod\on_off"),
+            ("7", r"root\app\tremolo\on_off"),
+            ("8", r"root\app\comp\on_off"),
+            ("9", r"root\app\gate\on_off"),
+            ("10", r"root\app\delay\on_off"),
+            ("11", r"root\settings\tuner\on_off"),
+            ("12", r"root\app\exp\on_off"),
+            ("13", r"root\app\exp\vfold\on_off"),
+            ("14", r"root\app\exp\wfolder\on_off"),
+            ("15", r"root\app\eq\on_off"),
+            ("16", r"root\app\pitch\on_off"),
+            ("17", ""),
+            ("18", ""),
+            ("19", ""),
+            ("20", r"root\app\output\vol"),
+            ("21", r"root\pst_up"),
+            ("22", r"root\pst_down"),
+        ];
+
         let store = demo_store();
-        for (index, expected) in FIXED_CC_TARGETS.iter().enumerate() {
-            let cc = index + 1;
+        for (cc, target) in expected {
             let path = format!(r"root\_cc{cc}");
             let node = store.get(&path).unwrap_or_else(|| panic!("missing {path}"));
-            let reference = node.reference().unwrap_or_default();
-            assert_eq!(reference, *expected, "_cc{cc} target mismatch");
-            if !expected.is_empty() {
-                assert!(!reference.is_empty(), "_cc{cc} must have a target");
-            }
+            assert_eq!(
+                node.reference().unwrap_or_default(),
+                target,
+                "_cc{cc} target mismatch"
+            );
         }
     }
 
