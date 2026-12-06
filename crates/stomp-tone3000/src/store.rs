@@ -75,6 +75,77 @@ pub fn clear_downloads(root: &Path) -> Result<usize> {
     Ok(count)
 }
 
+/// Move every TONE3000 download and its sidecar from `from` into `to`.
+///
+/// The on-disk layout is preserved, and each sidecar is rewritten with the new
+/// absolute model path so the moved library remains listable and deletable.
+pub fn move_downloads(from: &Path, to: &Path) -> Result<usize> {
+    if from == to {
+        return Ok(0);
+    }
+    let records = list_downloads(from)?;
+    if records.is_empty() {
+        ensure_root(to)?;
+        return Ok(0);
+    }
+    ensure_root(to)?;
+
+    for record in &records {
+        let source = PathBuf::from(&record.path);
+        let relative = source.strip_prefix(from).map(Path::to_path_buf).ok();
+        let target = to.join(relative.unwrap_or_else(|| {
+            let file_name = source
+                .file_name()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(format!("{}.bin", sanitize(&record.model_id))));
+            PathBuf::from(sanitize(&record.tone_id)).join(file_name)
+        }));
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let source_sidecar = source
+            .parent()
+            .map(|directory| directory.join(format!("{}.json", sanitize(&record.model_id))));
+
+        if source.exists() {
+            fs::copy(&source, &target)?;
+        }
+
+        if let Some(sidecar) = source_sidecar.filter(|path| path.exists()) {
+            let Some(parent) = target.parent() else {
+                continue;
+            };
+            let target_sidecar = parent.join(format!("{}.json", sanitize(&record.model_id)));
+            let moved = DownloadRecord {
+                path: target.to_string_lossy().to_string(),
+                ..record.clone()
+            };
+            fs::write(&target_sidecar, serde_json::to_vec_pretty(&moved)?)?;
+            let _ = fs::remove_file(sidecar);
+        }
+
+        if source.exists() {
+            let _ = fs::remove_file(source);
+        }
+    }
+
+    remove_empty_directories(from);
+    Ok(records.len())
+}
+
+fn remove_empty_directories(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            remove_empty_directories(&entry.path());
+        }
+    }
+    let _ = fs::remove_dir(directory);
+}
+
 fn remove_record(root: &Path, record: &DownloadRecord) -> Result<()> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let path = PathBuf::from(&record.path);
@@ -177,5 +248,26 @@ mod tests {
     fn sanitizes_paths() {
         assert_eq!(sanitize("a/b:c"), "a-b-c");
         assert_eq!(sanitize(""), "capture");
+    }
+
+    #[test]
+    fn moves_downloads_and_rewrites_sidecars() {
+        let from = temp_dir("move-from");
+        let to = temp_dir("move-to");
+        let path = save_model(&from, &record(), b"test-model").unwrap();
+        assert!(path.exists());
+
+        assert_eq!(move_downloads(&from, &to).unwrap(), 1);
+        assert!(!path.exists());
+        assert!(list_downloads(&from).unwrap().is_empty());
+
+        let moved = list_downloads(&to).unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].tone_id, "42");
+        assert!(Path::new(&moved[0].path).exists());
+        assert!(Path::new(&moved[0].path).starts_with(&to));
+        assert!(delete_download(&to, "42:7").unwrap());
+        let _ = fs::remove_dir_all(from);
+        let _ = fs::remove_dir_all(to);
     }
 }

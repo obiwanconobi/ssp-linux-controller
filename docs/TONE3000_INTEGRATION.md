@@ -10,12 +10,17 @@ Date: 2026-11-28.
 > filtering it fragmented the view. Full catalog filtering stays in the Select
 > flow.
 >
-> **Implementation status (2026-12-05):** the live OAuth/API client is wired in
+> **Implementation status (2026-12-06):** the live OAuth/API client is wired in
 > `crates/stomp-tone3000` and the Tauri commands. It activates when
 > `STOMPSTATION_TONE3000_CLIENT_ID` is set to a TONE3000 publishable key; without
 > a key the tab falls back to the demo catalog. Desktop refresh tokens use the
 > OS keyring; Android uses an in-house Android Keystore AES-GCM store for both
-> the refresh token and remembered device passwords.
+> the refresh token and remembered device passwords. The tab now includes
+> popular, latest, downloads, and the signed-in user's own `created` tones.
+> Downloads can be moved to a user-chosen folder on desktop; moving the folder
+> rewrites the stored paths and sidecars. An expired refresh token clears the
+> session and returns the user to Connect, and a Reconnect action retries
+> transient failures.
 >
 > **Auth split:** the initial **Connect TONE3000** action uses the Standard OAuth
 > flow (no `prompt`) so login alone is enough to load the native popular list.

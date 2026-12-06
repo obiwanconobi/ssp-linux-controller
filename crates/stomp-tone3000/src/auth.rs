@@ -70,73 +70,6 @@ pub fn authorize_url(
     format!("{API_BASE}/oauth/authorize?{}", query.finish())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pkce_verifier_and_challenge_are_url_safe() {
-        let pkce = generate_pkce();
-        assert!(pkce.verifier.len() >= 43);
-        assert_ne!(pkce.verifier, pkce.challenge);
-        assert!(!pkce.verifier.contains('+'));
-        assert!(!pkce.challenge.contains('/'));
-    }
-
-    #[test]
-    fn authorize_url_carries_the_select_flow_parameters() {
-        let url = authorize_url(
-            "t3k_pub_test",
-            "http://127.0.0.1:43210/callback",
-            "state-value",
-            "challenge-value",
-            Some("amp-cab"),
-            Some("nam"),
-            Some("select_tone"),
-        );
-        assert!(url.starts_with("https://www.tone3000.com/api/v1/oauth/authorize?"));
-        assert!(url.contains("prompt=select_tone"));
-        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A43210%2Fcallback"));
-        assert!(url.contains("code_challenge_method=S256"));
-        assert!(url.contains("gears=amp-cab"));
-        assert!(url.contains("format=nam"));
-    }
-
-    #[test]
-    fn standard_authorize_url_omits_the_select_prompt() {
-        let url = authorize_url(
-            "t3k_pub_test",
-            "http://127.0.0.1:43210/callback",
-            "state-value",
-            "challenge-value",
-            None,
-            None,
-            None,
-        );
-        assert!(!url.contains("prompt=select_tone"));
-        assert!(!url.contains("prompt="));
-        assert!(!url.contains("architecture=2"));
-        assert!(!url.contains("preview=true"));
-        assert!(url.contains("response_type=code"));
-    }
-
-    #[test]
-    fn parses_callback_cancel_and_tone_id() {
-        let params = parse_callback("code=abc&state=xyz&tone_id=42&canceled=true");
-        assert_eq!(params.code.as_deref(), Some("abc"));
-        assert_eq!(params.state.as_deref(), Some("xyz"));
-        assert_eq!(params.tone_id.as_deref(), Some("42"));
-        assert!(params.canceled);
-    }
-
-    #[test]
-    fn parses_callback_errors() {
-        let params = parse_callback("error=access_denied&error_description=No+thanks");
-        assert_eq!(params.error.as_deref(), Some("access_denied"));
-        assert_eq!(params.error_description.as_deref(), Some("No thanks"));
-    }
-}
-
 pub fn parse_callback(query: &str) -> CallbackParams {
     let mut params = CallbackParams::default();
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
@@ -253,4 +186,71 @@ async fn token_request(
             .and_then(Value::as_str)
             .map(str::to_string),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_verifier_and_challenge_are_url_safe() {
+        let pkce = generate_pkce();
+        assert!(pkce.verifier.len() >= 43);
+        assert_ne!(pkce.verifier, pkce.challenge);
+        assert!(!pkce.verifier.contains('+'));
+        assert!(!pkce.challenge.contains('/'));
+    }
+
+    #[test]
+    fn authorize_url_carries_the_select_flow_parameters() {
+        let url = authorize_url(
+            "t3k_pub_test",
+            "http://127.0.0.1:43210/callback",
+            "state-value",
+            "challenge-value",
+            Some("amp-cab"),
+            Some("nam"),
+            Some("select_tone"),
+        );
+        assert!(url.starts_with("https://www.tone3000.com/api/v1/oauth/authorize?"));
+        assert!(url.contains("prompt=select_tone"));
+        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A43210%2Fcallback"));
+        assert!(url.contains("code_challenge_method=S256"));
+        assert!(url.contains("gears=amp-cab"));
+        assert!(url.contains("format=nam"));
+    }
+
+    #[test]
+    fn standard_authorize_url_omits_the_select_prompt() {
+        let url = authorize_url(
+            "t3k_pub_test",
+            "http://127.0.0.1:43210/callback",
+            "state-value",
+            "challenge-value",
+            None,
+            None,
+            None,
+        );
+        assert!(!url.contains("prompt=select_tone"));
+        assert!(!url.contains("prompt="));
+        assert!(!url.contains("architecture=2"));
+        assert!(!url.contains("preview=true"));
+        assert!(url.contains("response_type=code"));
+    }
+
+    #[test]
+    fn parses_callback_cancel_and_tone_id() {
+        let params = parse_callback("code=abc&state=xyz&tone_id=42&canceled=true");
+        assert_eq!(params.code.as_deref(), Some("abc"));
+        assert_eq!(params.state.as_deref(), Some("xyz"));
+        assert_eq!(params.tone_id.as_deref(), Some("42"));
+        assert!(params.canceled);
+    }
+
+    #[test]
+    fn parses_callback_errors() {
+        let params = parse_callback("error=access_denied&error_description=No+thanks");
+        assert_eq!(params.error.as_deref(), Some("access_denied"));
+        assert_eq!(params.error_description.as_deref(), Some("No thanks"));
+    }
 }

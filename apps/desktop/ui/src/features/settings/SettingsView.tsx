@@ -4,9 +4,11 @@ import {
   Bug,
   Cable,
   Check,
+  CloudDownload,
   Copy,
   Cpu,
   ExternalLink,
+  FolderOpen,
   Info,
   Keyboard,
   Palette,
@@ -22,14 +24,27 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Knob } from '../../components/kit/Knob';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
-import type { BleDevice, BluetoothStatus, DiscoveredDevice, PortInfo } from '../../ipc/client';
+import type {
+  BleDevice,
+  BluetoothStatus,
+  DiscoveredDevice,
+  PortInfo,
+  Tone3000DownloadSettings,
+} from '../../ipc/client';
 import { compareVersions, fetchLatestRelease, ISSUES_PAGE } from '../../lib/updates';
 import type { LatestRelease } from '../../lib/updates';
 import { THEMES } from '../../theme/themes';
 import { useAppStore } from '../../stores/useAppStore';
 import type { ConnectionState, Density, Motion } from '../../types';
 
-type Section = 'connection' | 'audio' | 'appearance' | 'editor' | 'diagnostics' | 'about';
+type Section =
+  | 'connection'
+  | 'audio'
+  | 'appearance'
+  | 'editor'
+  | 'tone3000'
+  | 'diagnostics'
+  | 'about';
 type ConnectionTransport = 'usb' | 'network' | 'bluetooth';
 
 const defaultTransport = (
@@ -53,6 +68,7 @@ const SECTIONS: Array<{ id: Section; label: string; detail: string; icon: typeof
   { id: 'audio', label: 'Audio & pedal', detail: 'input, CTRL, USB', icon: Speaker },
   { id: 'appearance', label: 'Appearance', detail: 'theme, density, motion', icon: Palette },
   { id: 'editor', label: 'Editor', detail: 'knobs, links, save state', icon: SlidersHorizontal },
+  { id: 'tone3000', label: 'TONE3000', detail: 'account, downloads', icon: CloudDownload },
   { id: 'diagnostics', label: 'Diagnostics', detail: 'USB, logs, support', icon: Cpu },
   { id: 'about', label: 'About', detail: 'version, licenses', icon: Info },
 ];
@@ -193,6 +209,11 @@ export const SettingsView = () => {
   const [latestRelease, setLatestRelease] = useState<LatestRelease | null>(null);
   const [updateError, setUpdateError] = useState('');
   const updateChecked = useRef(false);
+  const [tone3000Settings, setTone3000Settings] =
+    useState<Tone3000DownloadSettings | null>(null);
+  const [tone3000Account, setTone3000Account] = useState<string | null>(null);
+  const [tone3000Connected, setTone3000Connected] = useState(false);
+  const [tone3000Busy, setTone3000Busy] = useState(false);
 
   const checkForUpdates = async () => {
     setUpdatePhase('checking');
@@ -340,6 +361,56 @@ export const SettingsView = () => {
     // One automatic check per visit to Settings; the card has a manual retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section]);
+
+  useEffect(() => {
+    if (section !== 'tone3000' || !tauri) return;
+    let cancelled = false;
+    void Promise.all([
+      tauriClient.tone3000DownloadSettings(),
+      tauriClient.tone3000Status(),
+    ])
+      .then(([settings, status]) => {
+        if (cancelled) return;
+        setTone3000Settings(settings);
+        setTone3000Account(status.account);
+        setTone3000Connected(status.connected);
+      })
+      .catch((error) => {
+        if (!cancelled) notify(ipcErrorMessage(error), 'bad');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [section, tauri, notify]);
+
+  const changeTone3000Folder = async () => {
+    if (!tauri) return;
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const selected = await open({
+        directory: true,
+        defaultPath: tone3000Settings?.downloadsDir,
+        title: 'Choose the TONE3000 downloads folder',
+      });
+      if (typeof selected !== 'string' || !selected) return;
+      setTone3000Busy(true);
+      const next = await tauriClient.tone3000SetDownloadsDir(selected);
+      setTone3000Settings(next);
+      notify(`TONE3000 downloads now save to ${next.downloadsDir}`, 'good');
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    } finally {
+      setTone3000Busy(false);
+    }
+  };
+
+  const openTone3000Folder = async () => {
+    try {
+      await tauriClient.openTone3000DownloadsFolder();
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    }
+  };
 
   const connectTarget = async (target: string) => {
     if (!tauri) {
@@ -1100,6 +1171,76 @@ export const SettingsView = () => {
               <p className="settings-note">
                 A block with two eligible continuous parameters gets two knobs. Model and IR selectors
                 never become knobs. Overrides are settings, not preset data.
+              </p>
+            </section>
+          )}
+
+          {section === 'tone3000' && (
+            <section className="settings-card panel">
+              <header className="settings-card__head">
+                <div>
+                  <h2>TONE3000</h2>
+                  <p className="hint">
+                    Account session and where downloaded NAM and IR models are stored.
+                  </p>
+                </div>
+                <span className={`chip ${tone3000Connected ? 'chip--good' : ''}`}>
+                  {tone3000Connected ? 'Connected' : 'Not connected'}
+                </span>
+              </header>
+              <dl className="settings-meta">
+                <div>
+                  <dt>Account</dt>
+                  <dd>
+                    {tone3000Connected ? (tone3000Account ?? 'Connected') : 'Not connected'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Downloads folder</dt>
+                  <dd className="mono" style={{ overflowWrap: 'anywhere' }}>
+                    {tone3000Settings?.downloadsDir ?? '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Default folder</dt>
+                  <dd className="mono" style={{ overflowWrap: 'anywhere' }}>
+                    {tone3000Settings?.defaultDownloadsDir ?? '—'}
+                  </dd>
+                </div>
+              </dl>
+              <div className="settings-row" style={{ marginTop: 12 }}>
+                <div>
+                  <strong>Stored downloads</strong>
+                  <span className="hint">
+                    {mobile
+                      ? 'Android keeps downloads in app storage.'
+                      : 'Changing this moves existing TONE3000 downloads to the new folder.'}
+                  </span>
+                </div>
+                <div className="settings-inline">
+                  {!mobile && (
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      disabled={tone3000Busy || !tauri}
+                      onClick={() => void changeTone3000Folder()}
+                    >
+                      {tone3000Busy ? 'Moving…' : 'Change folder…'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    disabled={!tauri}
+                    onClick={() => void openTone3000Folder()}
+                  >
+                    <FolderOpen size={12} /> Open folder
+                  </button>
+                </div>
+              </div>
+              <p className="settings-note">
+                Sign in, reconnect, or download tones from the TONE3000 tab. The account
+                session is stored in the platform credential store.
               </p>
             </section>
           )}

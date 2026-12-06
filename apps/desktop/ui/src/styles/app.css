@@ -2806,8 +2806,14 @@
   font-weight: 600;
 }
 
-.tone3000-side-card__head .chip,
-.tone3000-side-card__head .icon-btn:first-of-type {
+.tone3000-side-card__head .chip {
+  margin-left: auto;
+}
+
+.tone3000-side-card__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -2961,6 +2967,18 @@
 .tone3000-download-row__date {
   color: var(--muted-2);
   font-size: 8px;
+}
+
+.tone3000-download-row__confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.tone3000-download-row__confirm .btn {
+  padding: 3px 7px;
+  font-size: 9px;
 }
 
 .tone3000-empty {

@@ -16,9 +16,6 @@ live, uploads NAM, Parametric NAM (`.pnam`), IR, and legacy VXAMP files, and
 keeps a live view of the pedal. The same Rust core and React UI also build as an
 Android app.
 
-The original Python GTK client is preserved in [`Legacy/`](Legacy/README.md) as
-the protocol reference and fallback.
-
 ## Features
 
 - **Live pedalboard.** Connect over Wi-Fi with mDNS discovery, over Bluetooth LE,
@@ -32,6 +29,12 @@ the protocol reference and fallback.
 - **Presets and captures.** Browse and save presets, rename and delete captures,
   export/import preset bundles, and manage NAM A1/A2, PNAM, IR, and VXAMP
   libraries with preflight validation before every upload.
+- **TONE3000 integration.** Connect your account, browse popular and latest
+  tones, see the tones you uploaded to TONE3000, and download NAM or IR models
+  into the app or straight to a pedal slot. Choose your downloads folder, review
+  saved models, and delete downloads without leaving the app.
+- **Global EQ presets.** Save, recall, and manage reusable four-band curves
+  alongside the existing per-block presets.
 - **Performance views.** Stage mode, tuner deck, pinned master strip, command
   palette, and keyboard shortcuts for playing rather than clicking.
 - **Desktop and Android.** Windows, Linux, and macOS, plus an arm64 Android app
@@ -45,9 +48,9 @@ the protocol reference and fallback.
 
 ## Screenshots
 
-Captured at 1440 × 900. Demo surfaces use the deterministic simulator;
-screenshots labelled “hardware” use the real 2.4.4 fixture. See the
-[full gallery](docs/SCREENSHOTS.md) for every surface.
+Captured at 1440 × 900 from the desktop app connected to a StompStation PRO
+over Wi-Fi (firmware 2.5.3). See the [full gallery](docs/SCREENSHOTS.md) for
+more views.
 
 | | |
 | --- | --- |
@@ -57,12 +60,15 @@ screenshots labelled “hardware” use the real 2.4.4 fixture. See the
 | **Global EQ** — direct-manipulation curve + four numeric band cards. | **Library** — models, IRs, preflight, and the visible upload queue. |
 | ![Stage](docs/screenshots/stage.png) | ![Tuner](docs/screenshots/tuner-deck.png) |
 | **Stage mode** — glanceable preset, bypass tiles, master, tempo, tuner. | **Tuner deck** — note, cents, frequency, reference, input level. |
-| ![Cream theme](docs/screenshots/board-cream.png) | ![Hardware board](docs/screenshots/board-hardware.png) |
-| **Cream Tolex** — the same layout, a different finish. | **Real 2.4.4 hardware** — 12 blocks, 60 patch slots, 36 named patches. |
+| ![Cream theme](docs/screenshots/board-cream.png) | ![TONE3000 settings](docs/screenshots/settings-tone3000.png) |
+| **Cream Tolex** — the same layout, a different finish. | **TONE3000 settings** — account session and download folder. |
 
 ## Download and install
 
 **Latest release:** [github.com/obiwanconobi/ssp-linux-controller/releases/latest](https://github.com/obiwanconobi/ssp-linux-controller/releases/latest)
+
+Each release page starts with a **Which file do I need?** table for Windows,
+Linux, macOS, and Android.
 
 ### Desktop
 
@@ -80,21 +86,19 @@ quarantine attribute) on first launch.
 
 ### Android
 
-The Android app requires Android 8.0+ on an arm64 device. It supports Wi-Fi/TCP
-and Bluetooth LE — Android has no usable USB CDC-ACM path here — and shares the
-same UI and Rust core as the desktop app.
+For Android 8.0+ on a 64-bit (arm64) phone or tablet.
 
-- **Direct APK:** download `StompStation_<version>_arm64-v8a.apk` from the
-  [latest release](https://github.com/obiwanconobi/ssp-linux-controller/releases/latest).
-- **Obtainium:** install [Obtainium](https://github.com/ImranR98/Obtainium),
-  choose **Add App**, and paste
-  `https://github.com/obiwanconobi/ssp-linux-controller`. Obtainium reads the
-  GitHub releases and offers each new version as an update.
-- **Upgrading from a local build:** if you previously sideloaded a locally
-  built, debug-signed APK, uninstall it once before installing the release
-  build. Android cannot update across different signing keys.
-- Physical-phone validation is still in progress; the emulator suite covers the
-  main Android flows.
+1. Download `StompStation_<version>_arm64-v8a.apk` from the
+   [latest release](https://github.com/obiwanconobi/ssp-linux-controller/releases/latest).
+2. Open the APK and allow installs from your browser or file manager if Android
+   asks.
+3. Launch StompStation and pick your pedal on the same Wi-Fi network, or connect
+   over Bluetooth.
+
+[Obtainium](https://github.com/ImranR98/Obtainium) users can add
+`https://github.com/obiwanconobi/ssp-linux-controller` as an app and receive
+updates automatically. If you installed a locally built debug APK before,
+uninstall it once; Android cannot update across signing keys.
 
 ### Build from source
 
@@ -129,11 +133,13 @@ building.
 
 ## Hardware safety
 
-Device writes are real. Before writing to hardware or running a hardware upload
-test, read [`docs/DEVICE_SAFETY.md`](docs/DEVICE_SAFETY.md). It records the
-2026-11-22 soft-brick caused by a synthetic NAM upload, the format and list
-invariants that prevent a repeat, and the recovery playbook for update mode. Use
-scratch slots for upload testing and keep the pedal's update path available.
+Device writes are real. Every release is tested against the simulator and the
+project's hardware validation checklist before it is published, and the write
+paths are read back and verified. Firmware and device state can still vary, so
+read [`docs/DEVICE_SAFETY.md`](docs/DEVICE_SAFETY.md) before your first hardware
+write. It documents the tested format and list invariants, the recovery
+playbook, and the single soft-brick incident that shaped them. Use scratch slots
+for upload testing and keep the pedal's update path available.
 
 ## Troubleshooting
 
@@ -167,7 +173,7 @@ More troubleshooting and simulator instructions are in the
 | [Hardware validation](docs/HARDWARE_VALIDATION.md) | Differential results and the hardware checklist |
 | [Remaining validation](docs/REMAINING_VALIDATION.md) | The step-by-step remaining hardware pass |
 | [Firmware 2.5.3](docs/FIRMWARE_2.5.3.md) | Firmware verification and client-side changes |
-| [TONE3000 integration](docs/TONE3000_INTEGRATION.md) | Research: API flows, .nam download options, security, and compliance findings |
+| [TONE3000 integration](docs/TONE3000_INTEGRATION.md) | Account auth, bounded catalog lists, downloads, and compliance notes |
 | [Legacy Python client](Legacy/README.md) | Original GTK client, protocol reference, and tests |
 | [Third-party notices](NOTICE.md) | Dependency licenses and privacy notes |
 

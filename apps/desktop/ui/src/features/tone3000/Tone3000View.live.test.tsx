@@ -38,9 +38,19 @@ let statusValue = status;
 
 const list = vi.fn(async () => [liveTone]);
 const listDownloads = vi.fn(async () => [] as Tone3000Download[]);
+const deleteDownload = vi.fn(async () => true);
 const beginSelect = vi.fn(async () => undefined);
 const cancelFlow = vi.fn(async () => undefined);
 const takeFlow = vi.fn(async () => null as Tone3000FlowEvent | null);
+const reconnect = vi.fn(async () => statusValue);
+const downloadSettings = vi.fn(async () => ({
+  downloadsDir: '/home/test/StompStation/tone3000',
+  defaultDownloadsDir: '/home/test/.local/share/StompStation/tone3000',
+}));
+const setDownloadsDir = vi.fn(async (directory: string) => ({
+  downloadsDir: directory,
+  defaultDownloadsDir: '/home/test/.local/share/StompStation/tone3000',
+}));
 const getTone = vi.fn(async () => ({
   ...liveTone,
   models: [
@@ -66,8 +76,12 @@ vi.mock('../../ipc/client', async (importOriginal) => {
     tauriClient: {
       ...actual.tauriClient,
       tone3000Status: vi.fn(async () => statusValue),
+      tone3000Reconnect: reconnect,
+      tone3000DownloadSettings: downloadSettings,
+      tone3000SetDownloadsDir: setDownloadsDir,
       tone3000List: list,
       tone3000ListDownloads: listDownloads,
+      tone3000DeleteDownload: deleteDownload,
       tone3000GetTone: getTone,
       tone3000BeginSelect: beginSelect,
       tone3000CancelFlow: cancelFlow,
@@ -94,11 +108,16 @@ describe('Tone3000View live client', () => {
     clearTone3000Cache();
     list.mockClear();
     listDownloads.mockClear();
+    deleteDownload.mockClear();
     getTone.mockClear();
     beginSelect.mockClear();
     cancelFlow.mockClear();
     takeFlow.mockClear();
+    reconnect.mockClear();
+    downloadSettings.mockClear();
+    setDownloadsDir.mockClear();
     takeFlow.mockResolvedValue(null);
+    reconnect.mockImplementation(async () => statusValue);
     useAppStore.setState({
       lists: INITIAL_LISTS.map((item) => ({
         ...item,
@@ -526,6 +545,102 @@ describe('Tone3000View live client', () => {
     expect(getTone).toHaveBeenCalledWith('live-1');
     expect(document.body.textContent).toContain('Download NAM capture');
     expect(document.body.textContent).toContain('Amp models');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
+  it('loads the created tones list from My T3K tones', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    const tab = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('My T3K tones'),
+    );
+    await act(async () => {
+      tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+
+    expect(list).toHaveBeenLastCalledWith('created');
+    expect(container.textContent).toContain('Amber Live');
+    expect(container.textContent).toContain('uploaded by you');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
+  it('reconnects the account from the session card', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    const button = [...container.querySelectorAll('button')].find(
+      (item) => item.textContent === 'Reconnect',
+    );
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('@live');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
+  it('deletes a downloaded tone after inline confirmation', async () => {
+    const download: Tone3000Download = {
+      id: 'download-1',
+      toneId: 'live-1',
+      modelId: 'model-1',
+      toneTitle: 'Amber Live',
+      modelName: 'Amber Live · Standard',
+      creatorHandle: '@live',
+      format: 'nam',
+      target: null,
+      slot: null,
+      downloadedAt: '2026-12-05T00:00:00Z',
+    };
+    listDownloads.mockResolvedValueOnce([download]);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    const tab = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('My downloads'),
+    );
+    await act(async () => {
+      tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const remove = container.querySelector(
+      'button[aria-label="Delete Amber Live · Standard"]',
+    );
+    await act(async () => {
+      remove?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const confirm = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Delete',
+    );
+    await act(async () => {
+      confirm?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+
+    expect(deleteDownload).toHaveBeenCalledWith('download-1');
+    expect(container.textContent).not.toContain('Amber Live · Standard');
 
     await act(async () => root.unmount());
     container.remove();

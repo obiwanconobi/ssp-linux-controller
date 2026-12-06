@@ -854,13 +854,7 @@ fn project_page_allowed(url: &str) -> bool {
 /// download.
 #[tauri::command]
 pub fn open_tone3000_downloads_folder(app: AppHandle) -> IpcResult<()> {
-    let directory = app
-        .path()
-        .app_data_dir()
-        .map(|root| root.join("tone3000"))
-        .map_err(|error| {
-            IpcError::internal(format!("could not resolve the app data folder: {error}"))
-        })?;
+    let directory = crate::tone3000::downloads_root(&app)?;
     std::fs::create_dir_all(&directory).map_err(|error| {
         IpcError::internal(format!(
             "could not create the TONE3000 downloads folder: {error}"
@@ -903,6 +897,30 @@ pub async fn tone3000_status(
     state: State<'_, AppState>,
 ) -> IpcResult<crate::tone3000::Tone3000Status> {
     Ok(state.tone3000.status().await)
+}
+
+#[tauri::command]
+pub async fn tone3000_reconnect(
+    state: State<'_, AppState>,
+) -> IpcResult<crate::tone3000::Tone3000Status> {
+    Ok(state.tone3000.reconnect().await)
+}
+
+#[tauri::command]
+pub fn tone3000_download_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> IpcResult<crate::tone3000::Tone3000DownloadSettings> {
+    state.tone3000.download_settings(&app)
+}
+
+#[tauri::command]
+pub async fn tone3000_set_downloads_dir(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    directory: String,
+) -> IpcResult<crate::tone3000::Tone3000DownloadSettings> {
+    state.tone3000.set_downloads_dir(&app, directory).await
 }
 
 #[tauri::command]

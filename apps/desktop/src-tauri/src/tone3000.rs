@@ -1,8 +1,9 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use stomp_tone3000::auth::{self, authorize_url, parse_callback};
 use stomp_tone3000::loopback::LoopbackListener;
 use stomp_tone3000::store;
@@ -44,22 +45,28 @@ pub struct Tone3000DownloadResult {
     pub record: DownloadRecord,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tone3000DownloadSettings {
+    pub downloads_dir: String,
+    pub default_downloads_dir: String,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredSettings {
+    downloads_dir: Option<String>,
+}
+
+#[derive(Default)]
 struct Session {
     access_token: Option<String>,
     refresh_token: Option<String>,
     expires_at: Option<Instant>,
     account: Option<String>,
-}
-
-impl Default for Session {
-    fn default() -> Self {
-        Self {
-            access_token: None,
-            refresh_token: None,
-            expires_at: None,
-            account: None,
-        }
-    }
+    /// Set when the refresh exchange returns a non-retryable error. The UI
+    /// switches from a dead Disconnect button to the Connect panel.
+    reconnect_required: bool,
 }
 
 struct PendingFlow {
@@ -82,6 +89,9 @@ pub struct Tone3000Service {
     last_flow: Mutex<Option<Tone3000FlowEvent>>,
     pending_flow: Mutex<Option<PendingFlow>>,
     foreground: AtomicBool,
+    /// Tests set this to false so a mock token exchange can never overwrite the
+    /// real OS credential store.
+    persist_credentials: bool,
 }
 
 impl Tone3000Service {
@@ -113,6 +123,7 @@ impl Tone3000Service {
             // from onPause/onResume so a backgrounded callback is not exchanged
             // while the process can be frozen or cut off the network.
             foreground: AtomicBool::new(cfg!(not(target_os = "android"))),
+            persist_credentials: true,
         }
     }
 
@@ -203,13 +214,17 @@ impl Tone3000Service {
         {
             let mut session = self.session.lock().await;
             session.access_token = Some(token.access_token.clone());
+            session.reconnect_required = false;
+            session.account = None;
             session.expires_at = Some(
                 Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(60).max(30)),
             );
             if let Some(refresh) = token.refresh_token.clone() {
                 session.refresh_token = Some(refresh.clone());
-                if let Err(error) = credentials::save_tone3000(&refresh) {
-                    eprintln!("TONE3000 token save failed: {error}");
+                if self.persist_credentials {
+                    if let Err(error) = credentials::save_tone3000(&refresh) {
+                        eprintln!("TONE3000 token save failed: {error}");
+                    }
                 }
             }
         }
@@ -234,18 +249,14 @@ impl Tone3000Service {
     }
 
     pub async fn status(&self) -> Tone3000Status {
-        let (connected, account) = {
-            let session = self.session.lock().await;
-            (
-                session.access_token.is_some() || session.refresh_token.is_some(),
-                session.account.clone(),
-            )
-        };
-        let account = if connected && account.is_none() {
-            self.restore_account().await
-        } else {
-            account
-        };
+        let (mut connected, mut account, mut reconnect_required) = self.session_state().await;
+        if connected && account.is_none() {
+            account = self.restore_account().await;
+            let state = self.session_state().await;
+            connected = state.0;
+            account = account.or(state.1);
+            reconnect_required = state.2;
+        }
         Tone3000Status {
             configured: self.client_id.is_some() && self.client.is_some(),
             connected,
@@ -257,10 +268,41 @@ impl Tone3000Service {
                 )
             } else if connected {
                 None
+            } else if reconnect_required {
+                Some("TONE3000 session expired; connect again.".to_string())
             } else {
                 Some("Connect a TONE3000 account to load the live catalog.".to_string())
             },
         }
+    }
+
+    async fn session_state(&self) -> (bool, Option<String>, bool) {
+        let session = self.session.lock().await;
+        (
+            (session.access_token.is_some() || session.refresh_token.is_some())
+                && !session.reconnect_required,
+            session.account.clone(),
+            session.reconnect_required,
+        )
+    }
+
+    /// Retry the stored session once, then report the resulting status.
+    ///
+    /// An expired refresh token is cleared by `access_token`; a network
+    /// failure leaves the token intact so the user can retry without signing
+    /// in again.
+    pub async fn reconnect(&self) -> Tone3000Status {
+        let has_refresh = {
+            let mut session = self.session.lock().await;
+            session.reconnect_required = false;
+            session.access_token = None;
+            session.expires_at = None;
+            session.refresh_token.is_some()
+        };
+        if has_refresh {
+            let _ = self.access_token().await;
+        }
+        self.status().await
     }
 
     /// Fetches the profile name for a session restored from the stored refresh
@@ -270,10 +312,9 @@ impl Tone3000Service {
             let token = self.access_token().await.ok()?;
             self.fetch_account(&token).await
         };
-        let account = match tokio::time::timeout(Duration::from_secs(5), fetch).await {
-            Ok(account) => account,
-            Err(_) => None,
-        };
+        let account = tokio::time::timeout(Duration::from_secs(5), fetch)
+            .await
+            .unwrap_or_default();
         if let Some(account) = &account {
             self.session.lock().await.account = Some(account.clone());
         }
@@ -421,6 +462,7 @@ impl Tone3000Service {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn download_model(
         &self,
         app: &AppHandle,
@@ -467,7 +509,7 @@ impl Tone3000Service {
         };
         stomp_tone3000::validate_download(&model.format, &bytes).map_err(ipc_error)?;
 
-        let root = app_data_root(app)?;
+        let root = downloads_root(app)?;
         store::ensure_root(&root).map_err(ipc_error)?;
         let record = DownloadRecord {
             id: store::record_id(&tone_id, &model_id),
@@ -499,29 +541,71 @@ impl Tone3000Service {
     }
 
     pub async fn list_downloads(&self, app: &AppHandle) -> Result<Vec<DownloadRecord>, IpcError> {
-        let root = app_data_root(app)?;
+        let root = downloads_root(app)?;
         store::list_downloads(&root).map_err(ipc_error)
     }
 
     pub async fn delete_download(&self, app: &AppHandle, id: String) -> Result<bool, IpcError> {
-        let root = app_data_root(app)?;
+        let root = downloads_root(app)?;
         store::delete_download(&root, &id).map_err(ipc_error)
     }
 
     pub async fn clear_downloads(&self, app: &AppHandle) -> Result<usize, IpcError> {
-        let root = app_data_root(app)?;
+        let root = downloads_root(app)?;
         store::clear_downloads(&root).map_err(ipc_error)
     }
 
+    pub fn download_settings(&self, app: &AppHandle) -> Result<Tone3000DownloadSettings, IpcError> {
+        let default = default_downloads_root(app)?;
+        let root = downloads_root(app)?;
+        Ok(Tone3000DownloadSettings {
+            downloads_dir: root.to_string_lossy().to_string(),
+            default_downloads_dir: default.to_string_lossy().to_string(),
+        })
+    }
+
+    pub async fn set_downloads_dir(
+        &self,
+        app: &AppHandle,
+        directory: String,
+    ) -> Result<Tone3000DownloadSettings, IpcError> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = directory;
+            return Err(IpcError::internal(
+                "custom TONE3000 download folders are not supported on Android",
+            ));
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            set_downloads_dir(app, directory)?;
+            self.download_settings(app)
+        }
+    }
+
     pub async fn sign_out(&self) -> Result<(), IpcError> {
+        self.reset_session(false).await;
+        if self.persist_credentials {
+            credentials::forget_tone3000().map_err(IpcError::internal)?;
+        }
+        Ok(())
+    }
+
+    /// Forget the in-memory session and, unless a caller is about to report the
+    /// credential-store error, remove the stored refresh token too.
+    async fn reset_session(&self, forget_credentials: bool) {
         {
             let mut session = self.session.lock().await;
             *session = Session::default();
         }
         *self.pending_flow.lock().await = None;
         *self.last_flow.lock().await = None;
-        credentials::forget_tone3000().map_err(IpcError::internal)?;
-        Ok(())
+        if forget_credentials && self.persist_credentials {
+            if let Err(error) = credentials::forget_tone3000() {
+                eprintln!("TONE3000 token removal failed: {error}");
+            }
+        }
     }
 
     async fn access_token(&self) -> Result<String, IpcError> {
@@ -543,17 +627,33 @@ impl Tone3000Service {
         })?;
         drop(session);
 
-        let token = auth::refresh_token(client.http(), &self.api_base, &client_id, &refresh)
-            .await
-            .map_err(ipc_error)?;
+        let token =
+            match auth::refresh_token(client.http(), &self.api_base, &client_id, &refresh).await {
+                Ok(token) => token,
+                Err(error @ Tone3000Error::InvalidGrant) => {
+                    self.reset_session(true).await;
+                    return Err(ipc_error(error));
+                }
+                Err(error @ (Tone3000Error::Unauthorized | Tone3000Error::Api(_))) => {
+                    // The token endpoint rejected this refresh token. Keep it only
+                    // long enough for the user to see that reconnecting is needed;
+                    // `status` reports disconnected so the UI offers Connect.
+                    self.session.lock().await.reconnect_required = true;
+                    return Err(ipc_error(error));
+                }
+                Err(error) => return Err(ipc_error(error)),
+            };
         let mut session = self.session.lock().await;
         session.access_token = Some(token.access_token.clone());
+        session.reconnect_required = false;
         session.expires_at =
             Some(Instant::now() + Duration::from_secs(token.expires_in.saturating_sub(60).max(30)));
         if let Some(refresh) = token.refresh_token.clone() {
             session.refresh_token = Some(refresh.clone());
-            if let Err(error) = credentials::save_tone3000(&refresh) {
-                eprintln!("TONE3000 token save failed: {error}");
+            if self.persist_credentials {
+                if let Err(error) = credentials::save_tone3000(&refresh) {
+                    eprintln!("TONE3000 token save failed: {error}");
+                }
             }
         }
         Ok(token.access_token)
@@ -640,13 +740,106 @@ async fn run_select_flow(
     Ok(())
 }
 
-fn app_data_root(app: &AppHandle) -> Result<std::path::PathBuf, IpcError> {
+pub(crate) fn downloads_root(app: &AppHandle) -> Result<PathBuf, IpcError> {
+    let default = default_downloads_root(app)?;
+    let stored = read_settings(app);
+    Ok(stored
+        .downloads_dir
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(default))
+}
+
+fn default_downloads_root(app: &AppHandle) -> Result<PathBuf, IpcError> {
     app.path()
         .app_data_dir()
         .map(|directory| directory.join("tone3000"))
         .map_err(|error| {
             IpcError::internal(format!("could not resolve the app data folder: {error}"))
         })
+}
+
+fn settings_path(app: &AppHandle) -> Result<PathBuf, IpcError> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("tone3000.json"))
+        .map_err(|error| {
+            IpcError::internal(format!("could not resolve the app config folder: {error}"))
+        })
+}
+
+fn read_settings(app: &AppHandle) -> StoredSettings {
+    let Ok(path) = settings_path(app) else {
+        return StoredSettings::default();
+    };
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return StoredSettings::default();
+    };
+    serde_json::from_str(&contents).unwrap_or_default()
+}
+
+fn write_settings(app: &AppHandle, settings: &StoredSettings) -> Result<(), IpcError> {
+    let path = settings_path(app)?;
+    let Some(parent) = path.parent() else {
+        return Err(IpcError::internal("TONE3000 settings path has no parent"));
+    };
+    std::fs::create_dir_all(parent).map_err(|error| {
+        IpcError::internal(format!("could not create the app config folder: {error}"))
+    })?;
+    let json = serde_json::to_string_pretty(settings)
+        .map_err(|error| IpcError::internal(format!("could not encode settings: {error}")))?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, format!("{json}\n"))
+        .map_err(|error| IpcError::internal(format!("could not write settings: {error}")))?;
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|error| {
+            let _ = std::fs::remove_file(&temporary);
+            IpcError::internal(format!("could not replace settings: {error}"))
+        })?;
+    }
+    std::fs::rename(&temporary, &path).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        IpcError::internal(format!("could not finish settings write: {error}"))
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn set_downloads_dir(app: &AppHandle, directory: String) -> Result<(), IpcError> {
+    let trimmed = directory.trim();
+    if trimmed.is_empty() {
+        return Err(IpcError::internal("the downloads folder cannot be empty"));
+    }
+    let requested = PathBuf::from(trimmed);
+    let requested = if requested.is_absolute() {
+        requested
+    } else {
+        std::env::current_dir()
+            .map_err(|error| IpcError::internal(format!("could not resolve the folder: {error}")))?
+            .join(requested)
+    };
+    std::fs::create_dir_all(&requested).map_err(|error| {
+        IpcError::internal(format!("could not create the downloads folder: {error}"))
+    })?;
+
+    let current = downloads_root(app)?;
+    let current = current.canonicalize().unwrap_or(current);
+    let requested = requested.canonicalize().unwrap_or(requested);
+    if current == requested {
+        return Ok(());
+    }
+    if current.starts_with(&requested) || requested.starts_with(&current) {
+        return Err(IpcError::internal(
+            "the TONE3000 downloads folder cannot contain or sit inside the current folder",
+        ));
+    }
+
+    store::move_downloads(&current, &requested).map_err(ipc_error)?;
+    write_settings(
+        app,
+        &StoredSettings {
+            downloads_dir: Some(requested.to_string_lossy().to_string()),
+        },
+    )
 }
 
 fn ipc_error(error: Tone3000Error) -> IpcError {
@@ -707,6 +900,25 @@ mod tests {
         (base, server)
     }
 
+    async fn mock_token_error_server() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer).await.unwrap();
+            let body = br#"{"error":"invalid_grant"}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.write_all(body).await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+        (base, server)
+    }
+
     fn restored_service(base: &str) -> Tone3000Service {
         Tone3000Service {
             client: Some(Tone3000Client::with_bases(base, base).unwrap()),
@@ -717,6 +929,7 @@ mod tests {
                 refresh_token: Some("refresh-token".to_string()),
                 expires_at: Some(Instant::now() + Duration::from_secs(3600)),
                 account: None,
+                reconnect_required: false,
             }),
             refresh_lock: Mutex::new(()),
             flow: Mutex::new(None),
@@ -724,6 +937,7 @@ mod tests {
             last_flow: Mutex::new(None),
             pending_flow: Mutex::new(None),
             foreground: AtomicBool::new(true),
+            persist_credentials: false,
         }
     }
 
@@ -782,6 +996,21 @@ mod tests {
         assert!(requests[0].contains("grant_type=authorization_code"));
         assert!(requests[0].contains("code=test-code"));
         assert!(requests[0].contains("code_verifier=test-verifier"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn clears_an_invalid_refresh_token_on_reconnect() {
+        let (base, server) = mock_token_error_server().await;
+        let service = restored_service(&base);
+
+        let status = service.reconnect().await;
+
+        assert!(!status.connected);
+        let session = service.session.lock().await;
+        assert!(session.access_token.is_none());
+        assert!(session.refresh_token.is_none());
+        drop(session);
+        server.await.unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]

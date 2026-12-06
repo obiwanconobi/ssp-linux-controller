@@ -100,6 +100,11 @@ export interface Tone3000DownloadResult {
   record: Tone3000Download;
 }
 
+export interface Tone3000DownloadSettings {
+  downloadsDir: string;
+  defaultDownloadsDir: string;
+}
+
 export interface RustLibrarySlot {
   index: number;
   name: string;
@@ -537,6 +542,11 @@ export const tauriClient = {
   openTone3000DownloadsFolder: () =>
     invoke<void>('open_tone3000_downloads_folder'),
   tone3000Status: () => invoke<Tone3000Status>('tone3000_status'),
+  tone3000Reconnect: () => invoke<Tone3000Status>('tone3000_reconnect'),
+  tone3000DownloadSettings: () =>
+    invoke<Tone3000DownloadSettings>('tone3000_download_settings'),
+  tone3000SetDownloadsDir: (directory: string) =>
+    invoke<Tone3000DownloadSettings>('tone3000_set_downloads_dir', { directory }),
   tone3000BeginSelect: (
     gear?: string | null,
     format?: string | null,

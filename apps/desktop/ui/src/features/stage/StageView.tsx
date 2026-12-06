@@ -55,7 +55,15 @@ export const StageView = () => {
           />
           <span>
             {connection.connected
-              ? 'USB · Connected'
+              ? `${
+                  connection.address.startsWith('ble:')
+                    ? 'Bluetooth'
+                    : connection.address.startsWith('serial:')
+                      ? 'USB'
+                      : connection.address.startsWith('tcp:')
+                        ? 'Wi-Fi'
+                        : connection.transport || 'Connected'
+                } · Connected`
               : connection.autoSearch === 'searching'
                 ? 'Reconnecting'
                 : 'Offline'}

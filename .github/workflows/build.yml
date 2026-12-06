@@ -508,6 +508,25 @@ jobs:
               --target "${{ github.sha }}"
           fi
 
+      - name: Add download guide to release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(gh release view "$TAG" --json body -q .body)"
+          case "$body" in
+            *"<!-- download-guide -->"*) exit 0 ;;
+          esac
+          version="${TAG#v}"
+          sed "s/{{version}}/${version}/g" .github/release-download-guide.md > "$RUNNER_TEMP/download-guide.md"
+          {
+            cat "$RUNNER_TEMP/download-guide.md"
+            printf '\n\n%s\n' "$body"
+          } > "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+
   release:
     name: Publish release
     needs: [version, build, ui, android]
@@ -579,3 +598,22 @@ jobs:
               --generate-notes \
               --target "${{ github.sha }}"
           fi
+
+      - name: Add download guide to release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(gh release view "$TAG" --json body -q .body)"
+          case "$body" in
+            *"<!-- download-guide -->"*) exit 0 ;;
+          esac
+          version="${TAG#v}"
+          sed "s/{{version}}/${version}/g" .github/release-download-guide.md > "$RUNNER_TEMP/download-guide.md"
+          {
+            cat "$RUNNER_TEMP/download-guide.md"
+            printf '\n\n%s\n' "$body"
+          } > "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"

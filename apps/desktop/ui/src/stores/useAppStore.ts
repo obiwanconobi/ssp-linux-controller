@@ -34,6 +34,7 @@ import {
   prepareBlockPresetValues,
   sortBlockPresetChanges,
 } from '../lib/blockPresets';
+import { prepareEqPreset } from '../lib/eqPresets';
 import {
   allBlockControls,
   blockControl,
@@ -189,6 +190,7 @@ interface AppStore {
   setMaster: (field: keyof MasterState, value: number) => void;
   setInputGain: (channel: 1 | 2, value: number) => void;
   setEqBand: (index: number, patch: Partial<EqBand>) => void;
+  applyEqPreset: (preset: BlockPreset) => void;
   setEqEnabled: (enabled: boolean) => void;
   flattenEq: () => void;
   undo: () => void;
@@ -915,6 +917,16 @@ const operationStatePatch = (
       }),
     };
   }
+  if (operation.kind === 'eq-preset') {
+    return {
+      eq: state.eq.map((band) => {
+        const change = operation.changes.find((item) => item.index === band.index);
+        return change
+          ? { ...band, ...(direction === 'undo' ? change.before : change.after) }
+          : band;
+      }),
+    };
+  }
   return {};
 };
 
@@ -988,6 +1000,18 @@ async function applyDeviceOperation(
         direction === 'undo' ? change.before : change.after,
       );
       revision = snapshot.revision;
+    }
+  } else if (operation.kind === 'eq-preset') {
+    for (const change of operation.changes) {
+      const patch = direction === 'undo' ? change.before : change.after;
+      for (const [field, value] of Object.entries(patch)) {
+        if (value == null) continue;
+        const snapshot =
+          field === 'type'
+            ? await tauriClient.setEqType(change.deviceIndex, String(value))
+            : await tauriClient.setEqBand(change.deviceIndex, field, Number(value));
+        revision = snapshot.revision;
+      }
     }
   } else if (operation.kind === 'chain') {
     await tauriClient.editChain(
@@ -2727,6 +2751,94 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         },
         !firstInGroup,
       );
+    }
+  },
+
+  applyEqPreset: (preset) => {
+    const state = get();
+    const prepared = prepareEqPreset(state.eq, preset);
+    if (prepared.changes.length === 0) {
+      get().notify(`“${preset.name}” already matches the Global EQ`, 'neutral');
+      return;
+    }
+
+    const before = snapshotOf(state);
+    const pendingIds = [...new Set(prepared.changes.map((change) => `eq.${change.index}`))];
+    const pendingEntries =
+      state.connection.mode === 'device'
+        ? prepared.changes.flatMap((change) =>
+            Object.entries(change.after).flatMap(([field, value]) => {
+              if (value == null) return [];
+              const previous =
+                (change.before as Record<string, ConflictValue>)[field] ??
+                (value as ConflictValue);
+              return [
+                rememberPendingWrite({
+                  id: `eq.${change.index}.${field}`,
+                  kind: 'eq',
+                  label: `EQ band ${change.index} ${field}`,
+                  localValue: value as ConflictValue,
+                  previousValue: previous,
+                  index: change.index,
+                  field,
+                }),
+              ];
+            }),
+          )
+        : [];
+
+    set({
+      eq: prepared.bands,
+      undoStack: [...state.undoStack, before].slice(-40),
+      redoStack: [],
+      save: { ...state.save, edited: true },
+      pending: [...new Set([...state.pending, ...pendingIds])],
+    });
+    window.setTimeout(() => {
+      set((current) => ({
+        pending: current.pending.filter((item) => !pendingIds.includes(item)),
+      }));
+    }, 500);
+
+    get().addActivity('EQ preset applied', preset.name, 'neutral');
+    get().notify(`Applied “${preset.name}”`, 'good');
+
+    if (state.connection.mode === 'device') {
+      void (async () => {
+        try {
+          await flushCoalesced((message) => get().notify(message, 'bad'));
+          let revision = get().save.revision;
+          for (const change of prepared.changes) {
+            for (const [field, value] of Object.entries(change.after)) {
+              if (value == null) continue;
+              const snapshot =
+                field === 'type'
+                  ? await tauriClient.setEqType(change.deviceIndex, String(value))
+                  : await tauriClient.setEqBand(change.deviceIndex, field, Number(value));
+              revision = snapshot.revision;
+            }
+          }
+          for (const entry of pendingEntries) clearPendingWrite(entry);
+          set((current) => ({
+            save: { ...current.save, revision },
+            pending: current.pending.filter((item) => !pendingIds.includes(item)),
+          }));
+          get().recordDeviceOperation({
+            kind: 'eq-preset',
+            key: `eq-preset:${preset.name}`,
+            label: `Global EQ · ${preset.name}`,
+            changes: prepared.changes,
+          });
+        } catch (error) {
+          for (const entry of pendingEntries) clearPendingWrite(entry);
+          set((current) => ({
+            pending: current.pending.filter((item) => !pendingIds.includes(item)),
+          }));
+          get().notify(ipcErrorMessage(error), 'bad');
+          get().addActivity('EQ preset apply failed', preset.name, 'bad');
+          void get().refreshDevice();
+        }
+      })();
     }
   },
 

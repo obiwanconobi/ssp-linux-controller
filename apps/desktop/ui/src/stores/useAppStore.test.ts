@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureBlockPreset } from '../lib/blockPresets';
+import { captureEqPreset } from '../lib/eqPresets';
 import type {
   RustBlockEditor,
   RustSnapshot,
@@ -282,6 +283,23 @@ describe('device connection integration', () => {
       col: pitch?.slotCol,
       path: 'root\\app\\chorus',
     });
+  });
+
+  it('applies a Global EQ preset through the device EQ commands', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const state = useAppStore.getState();
+    const preset = captureEqPreset(state.eq, 'Saved curve');
+    preset.values['band.2.gain'] = 6;
+    preset.values['band.2.frequency'] = 500;
+
+    state.applyEqPreset(preset);
+    expect(useAppStore.getState().eq.find((band) => band.index === 2)).toMatchObject({
+      gain: 6,
+      frequency: 500,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.setEqBand).toHaveBeenCalledWith(2, 'gain', 6);
+    expect(client.setEqBand).toHaveBeenCalledWith(2, 'frequency', 500);
   });
 
   it('routes preset bundle export and import through the IPC client', async () => {

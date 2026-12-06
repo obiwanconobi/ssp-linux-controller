@@ -307,6 +307,17 @@ export type DeviceOperation =
       }>;
     }
   | {
+      kind: 'eq-preset';
+      key: string;
+      label: string;
+      changes: Array<{
+        index: number;
+        deviceIndex: number;
+        before: Partial<EqBand>;
+        after: Partial<EqBand>;
+      }>;
+    }
+  | {
       kind: 'chain';
       key: string;
       label: string;

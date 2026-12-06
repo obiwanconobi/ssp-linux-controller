@@ -19,7 +19,16 @@ const showFatal = (message: string) => {
   root.replaceChildren(pre);
 };
 
+// WebKit and Chromium report ResizeObserver delivery as a window error even
+// when the observed layout is stable. It is a browser scheduling artifact, not
+// an app failure, and treating it as fatal blanks the whole shell.
+const isResizeObserverNotification = (message: string) =>
+  /^ResizeObserver loop (limit exceeded|completed with undelivered notifications)/.test(
+    message,
+  );
+
 window.addEventListener('error', (event) => {
+  if (isResizeObserverNotification(event.message)) return;
   showFatal(`${event.message}\n${event.error?.stack ?? ''}`);
 });
 window.addEventListener('unhandledrejection', (event) => {

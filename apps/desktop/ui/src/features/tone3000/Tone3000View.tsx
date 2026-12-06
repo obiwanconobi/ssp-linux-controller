@@ -24,8 +24,10 @@ import type { Tone3000Download, Tone3000Model, Tone3000Tone } from '../../data/t
 import {
   ipcErrorCode,
   ipcErrorMessage,
+  isMobileRuntime,
   isTauriRuntime,
   tauriClient,
+  type Tone3000DownloadSettings,
   type Tone3000FlowEvent,
   type Tone3000Status,
 } from '../../ipc/client';
@@ -38,7 +40,26 @@ import {
 import { useAppStore } from '../../stores/useAppStore';
 import { Tone3000SlotPicker } from './Tone3000SlotPicker';
 
-type Tone3000Tab = 'popular' | 'latest' | 'downloads';
+type Tone3000Tab = 'popular' | 'latest' | 'downloads' | 'created';
+
+const TONE3000_ACCOUNT_STORAGE_KEY = 'stomp.tone3000.account';
+
+const loadCachedAccount = (): string | null => {
+  try {
+    return localStorage.getItem(TONE3000_ACCOUNT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const storeCachedAccount = (account: string | null) => {
+  try {
+    if (account) localStorage.setItem(TONE3000_ACCOUNT_STORAGE_KEY, account);
+    else localStorage.removeItem(TONE3000_ACCOUNT_STORAGE_KEY);
+  } catch {
+    /* local storage is best-effort */
+  }
+};
 
 const Tone3000Mark = ({ className = '' }: { className?: string }) => (
   <span className={`tone3000-mark ${className}`.trim()}>T3K</span>
@@ -425,6 +446,7 @@ export const Tone3000View = () => {
   const addActivity = useAppStore((state) => state.addActivity);
   const notify = useAppStore((state) => state.notify);
   const tauri = isTauriRuntime();
+  const mobile = isMobileRuntime();
   const [tab, setTab] = useState<Tone3000Tab>('popular');
   const [selectedTone, setSelectedTone] = useState<Tone3000Tone | null>(null);
   const [picker, setPicker] = useState<{ tone: Tone3000Tone; model: Tone3000Model } | null>(null);
@@ -432,6 +454,11 @@ export const Tone3000View = () => {
   const [tones, setTones] = useState<Tone3000Tone[]>(TONE3000_TONES);
   const [status, setStatus] = useState<Tone3000Status | null>(null);
   const [live, setLive] = useState(false);
+  const [accountCache, setAccountCache] = useState<string | null>(loadCachedAccount);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [downloadSettings, setDownloadSettings] = useState<Tone3000DownloadSettings | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [flow, setFlow] = useState<'idle' | 'waiting' | 'error'>('idle');
   const [flowMessage, setFlowMessage] = useState('');
   const [downloadsLoading, setDownloadsLoading] = useState(false);
@@ -445,6 +472,39 @@ export const Tone3000View = () => {
   const flowKindRef = useRef<'sign_in' | 'select_tone' | null>(null);
   const resumeSyncRef = useRef(false);
   const appBlurredRef = useRef(false);
+
+  const applyStatus = useCallback((next: Tone3000Status) => {
+    setStatus(next);
+    setLive(next.configured && next.connected);
+    if (next.account) {
+      setAccountCache(next.account);
+      storeCachedAccount(next.account);
+    }
+  }, []);
+
+  const reconnectSession = useCallback(async () => {
+    if (!tauri) return;
+    setReconnecting(true);
+    try {
+      const next = await tauriClient.tone3000Reconnect();
+      applyStatus(next);
+      if (next.connected) {
+        clearTone3000Cache();
+        setTones([]);
+        setDownloads([]);
+        setRefreshTick((current) => current + 1);
+        notify('TONE3000 reconnected', 'good');
+      } else {
+        setTones(TONE3000_TONES);
+        setDownloads(loadTone3000Downloads());
+        notify('TONE3000 session expired; connect again', 'warn');
+      }
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    } finally {
+      setReconnecting(false);
+    }
+  }, [applyStatus, notify, tauri]);
 
   const cancelFlow = useCallback(async () => {
     try {
@@ -488,8 +548,7 @@ export const Tone3000View = () => {
         void tauriClient
           .tone3000Status()
           .then((next) => {
-            setStatus(next);
-            setLive(next.connected);
+            applyStatus(next);
             setTones([]);
             setDownloads([]);
             setRefreshTick((current) => current + 1);
@@ -596,8 +655,7 @@ export const Tone3000View = () => {
         }
         const next = await tauriClient.tone3000Status();
         if (cancelled) return;
-        setStatus(next);
-        setLive(next.configured && next.connected);
+        applyStatus(next);
         if (!next.configured) {
           finish();
           return;
@@ -653,18 +711,25 @@ export const Tone3000View = () => {
     (error: unknown) => {
       const message = ipcErrorMessage(error);
       notify(message, 'bad');
-      if (
+      const authLike =
         ipcErrorCode(error) === 'tone3000_auth_required' ||
         message.toLowerCase().includes('session expired') ||
-        message.toLowerCase().includes('sign-in')
-      ) {
+        message.toLowerCase().includes('sign-in');
+      if (authLike) {
         setLive(false);
         setTones(TONE3000_TONES);
         setDownloads(loadTone3000Downloads());
         setStatus((current) => (current ? { ...current, connected: false } : current));
       }
+      // A token refresh failure is reported as a request error. Ask the Rust
+      // service for the resulting session state so the UI switches to Connect
+      // instead of leaving an empty catalog above a dead session.
+      void tauriClient
+        .tone3000Status()
+        .then(applyStatus)
+        .catch(() => undefined);
     },
-    [notify],
+    [applyStatus, notify],
   );
 
   useEffect(() => {
@@ -677,11 +742,11 @@ export const Tone3000View = () => {
       .tone3000Status()
       .then((next) => {
         if (cancelled) return;
-        setStatus(next);
-        setLive(next.configured && next.connected);
+        applyStatus(next);
         if (next.configured && next.connected) {
           setTones([]);
           setDownloads([]);
+          if (!next.account) void reconnectSession();
         }
       })
       .catch((error) => {
@@ -696,7 +761,44 @@ export const Tone3000View = () => {
     return () => {
       cancelled = true;
     };
-  }, [tauri]);
+  }, [tauri, applyStatus, reconnectSession]);
+
+  useEffect(() => {
+    if (!tauri) {
+      setDownloadSettings({
+        downloadsDir: 'App-managed TONE3000 folder',
+        defaultDownloadsDir: 'App-managed TONE3000 folder',
+      });
+      return;
+    }
+    let cancelled = false;
+    void tauriClient
+      .tone3000DownloadSettings()
+      .then((next) => {
+        if (!cancelled) setDownloadSettings(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [tauri, refreshTick]);
+
+  useEffect(() => {
+    if (!tauri) return;
+    const onResume = () => {
+      void tauriClient
+        .tone3000Status()
+        .then((next) => {
+          applyStatus(next);
+          if (next.configured && next.connected && !next.account) {
+            void reconnectSession();
+          }
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('stomp:app-resume', onResume);
+    return () => window.removeEventListener('stomp:app-resume', onResume);
+  }, [tauri, applyStatus, reconnectSession]);
 
   useEffect(() => {
     if (!live) saveTone3000Downloads(downloads);
@@ -741,7 +843,7 @@ export const Tone3000View = () => {
     if (!tauri || !live || tab === 'downloads') return;
     let cancelled = false;
 
-    const kind = tab === 'latest' ? 'latest' : 'trending';
+    const kind = tab === 'latest' ? 'latest' : tab === 'created' ? 'created' : 'trending';
     const cacheKey = tone3000CacheKey(kind);
     const force = forceRefreshRef.current;
     forceRefreshRef.current = false;
@@ -774,6 +876,10 @@ export const Tone3000View = () => {
   }, [tauri, live, tab, refreshTick, handleListError]);
 
   const isLive = live && Boolean(status?.connected);
+  const displayedTones =
+    !isLive && tab === 'created'
+      ? TONE3000_TONES.filter((tone) => tone.creatorHandle === '@nightowl.tones')
+      : tones;
   const waitingForStatus = tauri && status === null;
 
   const openTone = async (url: string) => {
@@ -846,6 +952,8 @@ export const Tone3000View = () => {
       setStatus((current) =>
         current ? { ...current, connected: false, account: null } : current,
       );
+      setAccountCache(null);
+      storeCachedAccount(null);
       setDownloads(loadTone3000Downloads());
       setTones(TONE3000_TONES);
       notify('TONE3000 disconnected', 'neutral');
@@ -1004,6 +1112,31 @@ export const Tone3000View = () => {
     }
   };
 
+  const changeDownloadsFolder = async () => {
+    if (!tauri) {
+      notify('The downloads folder is only available in the desktop app.', 'neutral');
+      return;
+    }
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const selected = await open({
+        directory: true,
+        defaultPath: downloadSettings?.downloadsDir,
+        title: 'Choose the TONE3000 downloads folder',
+      });
+      if (typeof selected !== 'string' || !selected) return;
+      const next = await tauriClient.tone3000SetDownloadsDir(selected);
+      setDownloadSettings(next);
+      if (isLive) {
+        setDownloads(await tauriClient.tone3000ListDownloads());
+      }
+      notify(`TONE3000 downloads now save to ${next.downloadsDir}`, 'good');
+      addActivity('TONE3000 downloads folder changed', next.downloadsDir, 'neutral');
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    }
+  };
+
   const clearDownloads = async () => {
     if (isLive) {
       try {
@@ -1017,6 +1150,28 @@ export const Tone3000View = () => {
     }
     setDownloads([]);
     notify('TONE3000 downloads cleared', 'neutral');
+  };
+
+  const removeDownload = async (download: Tone3000Download) => {
+    setDeleting(download.id);
+    try {
+      let removed = true;
+      if (isLive) {
+        removed = await tauriClient.tone3000DeleteDownload(download.id);
+      }
+      setDownloads((current) => current.filter((item) => item.id !== download.id));
+      if (removed) {
+        addActivity('TONE3000 download deleted', download.modelName, 'warn');
+        notify(`Deleted ${download.modelName}`, 'good');
+      } else {
+        notify('That download was already removed', 'warn');
+      }
+    } catch (error) {
+      notify(ipcErrorMessage(error), 'bad');
+    } finally {
+      setDeleting(null);
+      setDeleteTarget(null);
+    }
   };
 
   const refresh = () => {
@@ -1141,11 +1296,20 @@ export const Tone3000View = () => {
                 >
                   My downloads · {downloads.length}
                 </button>
+                <button
+                  type="button"
+                  aria-pressed={tab === 'created'}
+                  onClick={() => setTab('created')}
+                >
+                  My T3K tones
+                </button>
               </div>
               <span className="tone3000-toolbar__meta">
                 {tab === 'downloads'
                   ? `${downloads.length} saved`
-                  : `${tones.length} tones · sorted by ${tab === 'latest' ? 'newest' : 'popularity'}`}
+                  : tab === 'created'
+                    ? `${displayedTones.length} tones · uploaded by you`
+                    : `${tones.length} tones · sorted by ${tab === 'latest' ? 'newest' : 'popularity'}`}
               </span>
             </div>
 
@@ -1179,6 +1343,36 @@ export const Tone3000View = () => {
                         <span className="tone3000-download-row__date mono">
                           {tone3000Date(download.downloadedAt)}
                         </span>
+                        {deleteTarget === download.id ? (
+                          <span className="tone3000-download-row__confirm">
+                            <span className="hint">Delete?</span>
+                            <button
+                              type="button"
+                              className="btn btn--sm btn--danger"
+                              disabled={deleting === download.id}
+                              onClick={() => void removeDownload(download)}
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--sm"
+                              onClick={() => setDeleteTarget(null)}
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label={`Delete ${download.modelName}`}
+                            title="Delete download"
+                            onClick={() => setDeleteTarget(download.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     ))
                   )}
@@ -1188,9 +1382,23 @@ export const Tone3000View = () => {
               <div className="tone3000-loading">
                 <LoaderCircle className="spin" size={18} /> Loading tones…
               </div>
+            ) : displayedTones.length === 0 ? (
+              <div className="tone3000-empty">
+                <CloudDownload size={22} />
+                <p>
+                  {tab === 'created'
+                    ? 'You have not uploaded any TONE3000 tones yet.'
+                    : 'No TONE3000 tones are available.'}
+                </p>
+                <span className="hint">
+                  {tab === 'created'
+                    ? 'Tones you upload to TONE3000 appear here.'
+                    : 'Try Refresh or browse the full catalog.'}
+                </span>
+              </div>
             ) : (
               <div className="tone3000-grid">
-                {tones.map((tone) => (
+                {displayedTones.map((tone) => (
                   <ToneCard
                     key={tone.id}
                     tone={tone}
@@ -1218,14 +1426,20 @@ export const Tone3000View = () => {
               {isLive ? (
                 <div className="tone3000-session">
                   <div>
-                    <strong>{status?.account ?? 'TONE3000 account'}</strong>
-                    <span>Connected session · token stored locally</span>
+                    <strong>{status?.account ?? accountCache ?? 'TONE3000 session'}</strong>
+                    <span>
+                      {reconnecting
+                        ? 'Refreshing session…'
+                        : 'Connected session · token stored locally'}
+                    </span>
                   </div>
                 </div>
               ) : (
                 <div className="tone3000-session">
                   <div>
-                    <strong>@nightowl.tones</strong>
+                    <strong>
+                      {accountCache ?? (status?.configured ? 'TONE3000' : '@nightowl.tones')}
+                    </strong>
                     <span>
                       {status?.configured
                         ? 'TONE3000 account not connected'
@@ -1236,9 +1450,19 @@ export const Tone3000View = () => {
               )}
               <div className="tone3000-side-card__actions">
                 {isLive ? (
-                  <button type="button" className="btn btn--sm" onClick={() => void signOut()}>
-                    Disconnect
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      disabled={reconnecting}
+                      onClick={() => void reconnectSession()}
+                    >
+                      {reconnecting ? 'Reconnecting…' : 'Reconnect'}
+                    </button>
+                    <button type="button" className="btn btn--sm" onClick={() => void signOut()}>
+                      Disconnect
+                    </button>
+                  </>
                 ) : status?.configured ? (
                   <button type="button" className="btn btn--sm btn--primary" onClick={() => void beginSelect()}>
                     Connect
@@ -1265,28 +1489,48 @@ export const Tone3000View = () => {
               <header className="tone3000-side-card__head">
                 <span className="tone3000-side-icon">▣</span>
                 <h2>Downloads</h2>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Open TONE3000 downloads folder"
-                  title="Open downloads folder"
-                  onClick={() => void openDownloadsFolder()}
-                >
-                  <FolderOpen size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Clear TONE3000 downloads"
-                  onClick={() => void clearDownloads()}
-                >
-                  <Trash2 size={13} />
-                </button>
+                <div className="tone3000-side-card__head-actions">
+                  {!mobile && (
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => void changeDownloadsFolder()}
+                    >
+                      Change
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Open TONE3000 downloads folder"
+                    title="Open downloads folder"
+                    onClick={() => void openDownloadsFolder()}
+                  >
+                    <FolderOpen size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Clear TONE3000 downloads"
+                    onClick={() => void clearDownloads()}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
               </header>
-              <div className="tone3000-storage-path">~/.local/share/StompStation/tone3000</div>
+              <div className="tone3000-storage-path" title={downloadSettings?.downloadsDir}>
+                {downloadSettings?.downloadsDir ?? 'Loading downloads folder…'}
+              </div>
               <div className="tone3000-storage-meta">
                 <span>{downloads.length} models</span>
-                <span>No catalog cached</span>
+                <span>
+                  {mobile
+                    ? 'App storage'
+                    : downloadSettings &&
+                        downloadSettings.downloadsDir !== downloadSettings.defaultDownloadsDir
+                      ? 'Custom folder'
+                      : 'Default folder'}
+                </span>
               </div>
             </section>
 

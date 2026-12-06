@@ -646,9 +646,7 @@ fn normalize_gear(value: &str) -> String {
     let normalized = value
         .trim()
         .to_ascii_lowercase()
-        .replace('_', "-")
-        .replace(' ', "-")
-        .replace('&', "-");
+        .replace(['_', ' ', '&'], "-");
     match normalized.as_str() {
         "amp" => "amp",
         "amp-cab" | "ampcab" | "amp---cab" => "amp-cab",

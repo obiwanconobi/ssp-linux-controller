@@ -1,6 +1,7 @@
 import { RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { EqGraph, EQ_BAND_COLORS } from '../../components/kit/EqGraph';
+import { EqPresetsMenu } from '../../components/kit/EqPresetsMenu';
 import { Knob } from '../../components/kit/Knob';
 import { bandTypeLabel, formatGain, formatHz } from '../../lib/eq';
 import { useAppStore } from '../../stores/useAppStore';
@@ -65,6 +66,7 @@ export const EqView = () => {
           <button type="button" className="btn btn--sm" onClick={flattenEq}>
             <RotateCcw size={12} /> Flat
           </button>
+          <EqPresetsMenu />
           <button type="button" className="btn btn--sm" onClick={takeSnapshot}>
             <Sparkles size={12} /> Snapshot
           </button>
