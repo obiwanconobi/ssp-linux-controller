@@ -4434,6 +4434,30 @@
   margin-top: 2px;
 }
 
+.settings-section__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 2px 4px 0;
+}
+
+.settings-section__head .eyebrow {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.settings-section__head h2 {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+
+.settings-section__head .hint {
+  margin-top: 2px;
+  max-width: 52ch;
+}
+
 .settings-transport {
   margin-bottom: 10px;
 }
@@ -4718,6 +4742,16 @@
 
 .settings-table__row span:first-child {
   color: var(--text-2);
+}
+
+.settings-table--midi {
+  max-height: 264px;
+  overflow-y: auto;
+}
+
+.settings-table--midi .settings-table__head,
+.settings-table--midi .settings-table__row {
+  grid-template-columns: 34px 1.1fr 1.3fr 1.7fr;
 }
 
 .about-card__links {

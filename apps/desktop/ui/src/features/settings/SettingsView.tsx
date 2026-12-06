@@ -12,6 +12,7 @@ import {
   Info,
   Keyboard,
   Palette,
+  Piano,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -40,6 +41,7 @@ import type { ConnectionState, Density, Motion } from '../../types';
 type Section =
   | 'connection'
   | 'audio'
+  | 'midi'
   | 'appearance'
   | 'editor'
   | 'tone3000'
@@ -66,6 +68,7 @@ const defaultTransport = (
 const SECTIONS: Array<{ id: Section; label: string; detail: string; icon: typeof Cable }> = [
   { id: 'connection', label: 'Connection', detail: 'transport & discovery', icon: Cable },
   { id: 'audio', label: 'Audio & pedal', detail: 'input, CTRL, USB', icon: Speaker },
+  { id: 'midi', label: 'MIDI', detail: 'channel, controllers, PC map', icon: Piano },
   { id: 'appearance', label: 'Appearance', detail: 'theme, density, motion', icon: Palette },
   { id: 'editor', label: 'Editor', detail: 'knobs, links, save state', icon: SlidersHorizontal },
   { id: 'tone3000', label: 'TONE3000', detail: 'account, downloads', icon: CloudDownload },
@@ -159,6 +162,28 @@ const MiniControl = ({
   );
 };
 
+const MIDI_LETTERS = ['A', 'B', 'C'] as const;
+
+const midiBankLabel = (slot: number): string =>
+  `${String(Math.floor(slot / MIDI_LETTERS.length) + 1).padStart(2, '0')}${
+    MIDI_LETTERS[slot % MIDI_LETTERS.length]
+  }`;
+
+const midiSlotName = (names: string[], slot: number): string => {
+  const name = slot < names.length ? names[slot] : '';
+  return name && name.trim() ? name : `Empty slot ${slot}`;
+};
+
+const midiFallbackCount = (entries: number[]): number => {
+  const counts = new Map<number, number>();
+  entries.forEach((slot) => counts.set(slot, (counts.get(slot) ?? 0) + 1));
+  let fallback = 0;
+  counts.forEach((count) => {
+    if (count > 1) fallback += count - 1;
+  });
+  return fallback;
+};
+
 export const SettingsView = () => {
   const [section, setSection] = useState<Section>('connection');
   // Android (and iOS) builds have no USB serial transport; Wi-Fi and
@@ -176,6 +201,11 @@ export const SettingsView = () => {
   const connection = useAppStore((state) => state.connection);
   const input = useAppStore((state) => state.input);
   const setInputGain = useAppStore((state) => state.setInputGain);
+  const midi = useAppStore((state) => state.midi);
+  const preset = useAppStore((state) => state.preset);
+  const setMidiChannel = useAppStore((state) => state.setMidiChannel);
+  const openMidiControllers = useAppStore((state) => state.openMidiControllers);
+  const openMidiPcMap = useAppStore((state) => state.openMidiPcMap);
   const setConnectionOpen = useAppStore((state) => state.setConnectionOpen);
   const notify = useAppStore((state) => state.notify);
   const copyDiagnostics = useAppStore((state) => state.copyDiagnostics);
@@ -209,6 +239,7 @@ export const SettingsView = () => {
   const [latestRelease, setLatestRelease] = useState<LatestRelease | null>(null);
   const [updateError, setUpdateError] = useState('');
   const updateChecked = useRef(false);
+  const fixedCcRef = useRef<HTMLElement | null>(null);
   const [tone3000Settings, setTone3000Settings] =
     useState<Tone3000DownloadSettings | null>(null);
   const [tone3000Account, setTone3000Account] = useState<string | null>(null);
@@ -478,6 +509,15 @@ export const SettingsView = () => {
                 : versionOrder < 0
                   ? `This build (v${appVersion}) is newer than the latest published release (v${latestRelease.version}).`
                   : `Up to date — v${appVersion} is the latest published release.`;
+
+  const midiPresetControllers = midi.controllers.filter((item) => item.scope === 'preset').length;
+  const midiGlobalControllers = midi.controllers.filter((item) => item.scope === 'global').length;
+  const midiActiveLinks = midi.controllers.reduce(
+    (total, controller) =>
+      total + controller.links.filter((link) => link.state === 'active').length,
+    0,
+  );
+  const midiFallback = midi.pcMap ? midiFallbackCount(midi.pcMap.entries) : 0;
 
   return (
     <div className="settings-view">
@@ -1022,15 +1062,212 @@ export const SettingsView = () => {
                     <option>44.1 kHz / 24-bit</option>
                   </select>
                 </div>
-                <div className="settings-row">
-                  <div>
-                    <strong>MIDI over USB</strong>
-                    <span className="hint">Program changes and CC control</span>
-                  </div>
-                  <Toggle label="Enabled" value onChange={() => notify('MIDI toggled (demo)', 'neutral')} />
-                </div>
               </div>
             </section>
+          )}
+
+          {section === 'midi' && (
+            <>
+              <header className="settings-section__head">
+                <div>
+                  <span className="eyebrow">Device settings</span>
+                  <h2>MIDI</h2>
+                  <p className="hint">
+                    Program changes, fixed CCs, and the six assignable controllers. Changes write
+                    to the pedal immediately.
+                  </p>
+                </div>
+              </header>
+
+              <section className="settings-card panel">
+                <header className="settings-card__head">
+                  <div>
+                    <h2>MIDI input</h2>
+                    <p className="hint">Channel and clock are global; they never mark a preset edited.</p>
+                  </div>
+                  <span className="chip chip--good">Global</span>
+                </header>
+                <div className="settings-rows">
+                  <div className="settings-row">
+                    <div>
+                      <strong>MIDI address</strong>
+                      <span className="hint">
+                        {midi.channel
+                          ? `${midi.channel.value} · Channel ${midi.channel.value + 1}`
+                          : 'Not exposed by this firmware'}
+                      </span>
+                    </div>
+                    {midi.channel ? (
+                      <select
+                        className="select"
+                        aria-label="MIDI address"
+                        value={midi.channel.value}
+                        onChange={(event) => setMidiChannel(Number(event.target.value))}
+                      >
+                        {Array.from({ length: 16 }, (_, value) => (
+                          <option key={value} value={value}>
+                            {value}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="chip">Not exposed</span>
+                    )}
+                  </div>
+                  <div className="settings-row">
+                    <div>
+                      <strong>MIDI clock</strong>
+                      <span className="hint">Read-only · the pedal reports tempo over MIDI</span>
+                    </div>
+                    <span
+                      className={`chip ${midi.clock?.active ? 'chip--good' : ''}`}
+                      title={midi.clock ? `raw value ${midi.clock.value}` : undefined}
+                    >
+                      {midi.clock == null
+                        ? 'Not exposed'
+                        : midi.clock.active
+                          ? 'Clock detected'
+                          : 'No clock'}
+                    </span>
+                  </div>
+                  <div className="settings-row">
+                    <div>
+                      <strong>Fixed CC reference</strong>
+                      <span className="hint">Read-only table of the pedal's fixed MIDI CCs</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() =>
+                        fixedCcRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+                      }
+                    >
+                      View fixed CC table
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section className="settings-card panel">
+                <header className="settings-card__head">
+                  <div>
+                    <h2>Controllers</h2>
+                    <p className="hint">Six assignable controllers across two scopes.</p>
+                  </div>
+                  <span className="chip">{midiActiveLinks} active links</span>
+                </header>
+                <dl className="settings-meta">
+                  <div>
+                    <dt>Preset</dt>
+                    <dd>{midiPresetControllers} controllers</dd>
+                  </div>
+                  <div>
+                    <dt>Global</dt>
+                    <dd>{midiGlobalControllers} controllers</dd>
+                  </div>
+                  <div>
+                    <dt>Active links</dt>
+                    <dd>{midiActiveLinks}</dd>
+                  </div>
+                </dl>
+                <div className="settings-row" style={{ paddingTop: 0 }}>
+                  <div>
+                    <strong>Manage controllers</strong>
+                    <span className="hint">Preset controller edits mark the current preset edited.</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--primary"
+                    onClick={() => openMidiControllers()}
+                  >
+                    Manage controllers
+                  </button>
+                </div>
+              </section>
+
+              <section className="settings-card panel">
+                <header className="settings-card__head">
+                  <div>
+                    <h2>Program change map</h2>
+                    <p className="hint">Maps MIDI program changes to the 60 preset slots.</p>
+                  </div>
+                  <span className="chip">
+                    {midi.pcMap ? `${midi.pcMap.entries.length} entries` : 'Not exposed'}
+                  </span>
+                </header>
+                {midi.pcMap ? (
+                  <>
+                    <div className="settings-row" style={{ paddingTop: 0 }}>
+                      <div>
+                        <strong>PC 0</strong>
+                        <span className="hint">
+                          {midiBankLabel(midi.pcMap.entries[0])} ·{' '}
+                          {midiSlotName(preset.names, midi.pcMap.entries[0])}
+                        </span>
+                      </div>
+                      {midiFallback > 0 ? (
+                        <span className="chip chip--warn">{midiFallback} PCs fall back</span>
+                      ) : (
+                        <span className="chip chip--good">Unique</span>
+                      )}
+                    </div>
+                    {midiFallback > 0 && (
+                      <p className="settings-note">
+                        {midiFallback} program change{midiFallback === 1 ? '' : 's'} point
+                        {midiFallback === 1 ? 's' : ''} at a preset already used by another PC. Edit
+                        the map to assign a distinct preset.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="settings-note">This firmware does not expose a program change map.</p>
+                )}
+                <div className="settings-row">
+                  <div>
+                    <strong>Edit map</strong>
+                    <span className="hint">Global · applying the map never marks a preset edited.</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    disabled={!midi.pcMap}
+                    onClick={() => openMidiPcMap()}
+                  >
+                    Edit PC map
+                  </button>
+                </div>
+              </section>
+
+              <section className="settings-card panel" ref={fixedCcRef}>
+                <header className="settings-card__head">
+                  <div>
+                    <h2>Fixed MIDI CC</h2>
+                    <p className="hint">Read-only reference generated from the pedal's fixed CC nodes.</p>
+                  </div>
+                  <span className="chip">{midi.fixedCc.length} CCs</span>
+                </header>
+                {midi.fixedCc.length === 0 ? (
+                  <p className="settings-note">This firmware does not expose fixed CCs.</p>
+                ) : (
+                  <div className="settings-table settings-table--midi">
+                    <div className="settings-table__head">
+                      <span>CC</span>
+                      <span>Target</span>
+                      <span>Behavior</span>
+                      <span>Path</span>
+                    </div>
+                    {midi.fixedCc.map((entry) => (
+                      <div className="settings-table__row" key={entry.path}>
+                        <span className="mono">{entry.cc}</span>
+                        <span>{entry.label}</span>
+                        <span>{entry.behavior}</span>
+                        <span className="mono">{entry.targetPath}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
           )}
 
           {section === 'appearance' && (
