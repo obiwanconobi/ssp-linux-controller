@@ -15,6 +15,7 @@ import {
   INITIAL_TUNER,
   INITIAL_UPLOADS,
 } from '../data/demoDevice';
+import { cloneMidi, DEMO_MIDI, INITIAL_MIDI } from '../data/midi';
 import { applyAppearance, loadAppearance, saveAppearance } from '../theme/themes';
 import {
   adjacentEmptySlot,
@@ -70,6 +71,7 @@ import {
   mapLists,
   mapMaster,
   mapMeters,
+  mapMidi,
   mapPreset,
   mapSnapshot,
 } from '../ipc/mapSnapshot';
@@ -91,6 +93,7 @@ import type {
   MasterField,
   MasterState,
   MeterState,
+  MidiState,
   Motion,
   PresetState,
   SaveState,
@@ -128,6 +131,7 @@ interface AppStore {
   preset: PresetState;
   lists: LibraryList[];
   meters: MeterState;
+  midi: MidiState;
   activity: ActivityEntry[];
   uploads: UploadTask[];
   recentUpload: { target: string; slot: number; name: string } | null;
@@ -327,6 +331,7 @@ const demoBoot = () => ({
     slots: list.slots.map((slot) => ({ ...slot })),
   })) as LibraryList[],
   meters: { input: [...INITIAL_METERS.input], output: [...INITIAL_METERS.output] } as MeterState,
+  midi: cloneMidi(DEMO_MIDI),
   activity: INITIAL_ACTIVITY.map((entry) => ({ ...entry })) as ActivityEntry[],
   uploads: INITIAL_UPLOADS.map((upload) => ({ ...upload })) as UploadTask[],
   recentUpload: null as { target: string; slot: number; name: string } | null,
@@ -388,6 +393,7 @@ const emptyBoot = () => ({
   } as PresetState,
   lists: [] as LibraryList[],
   meters: { input: [-60, -60], output: [-60, -60] } as MeterState,
+  midi: cloneMidi(INITIAL_MIDI),
   activity: [] as ActivityEntry[],
   uploads: [] as UploadTask[],
   recentUpload: null as { target: string; slot: number; name: string } | null,
@@ -3905,6 +3911,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       lists: mapLists(snapshot),
       preset: mapPreset(snapshot, current.preset),
       meters: mapMeters(snapshot),
+      midi: mapMidi(snapshot),
       availableBlocks: mapAvailableBlocks(snapshot),
       emptySlots: snapshot.chain.slots
         .filter((slot) => !slot.path && !slot.fixed)

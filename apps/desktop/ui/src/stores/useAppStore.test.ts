@@ -1144,4 +1144,99 @@ describe('device connection integration', () => {
       expect(state.pending).not.toContain('root\\app\\amp\\gain');
     });
   });
+
+  it('stores the MIDI view from a snapshot', async () => {
+    client.getSnapshot.mockResolvedValue(fixture.snapshot);
+    client.selectBlock.mockImplementation(async (path: string) => fixture.editors[path]);
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+
+    const snapshot = structuredClone(fixture.snapshot);
+    snapshot.revision = useAppStore.getState().save.revision;
+    snapshot.midi = {
+      channel: { path: 'root\\settings\\misc\\midi_a', value: 4, min: 0, max: 15 },
+      pc_map: {
+        path: 'root\\cpst',
+        entries: Array.from({ length: 60 }, (_, index) => index),
+        preset_count: 60,
+      },
+      controllers: [
+        {
+          path: 'root\\app\\output\\pst\\ctl1',
+          label: 'Controller 1',
+          scope: 'preset',
+          index: 1,
+          source: 'MIDI CC',
+          source_options: ['Ctrl', 'MIDI CC'],
+          address: {
+            id: 'root\\app\\output\\pst\\ctl1\\opt1_address',
+            label: 'Address',
+            value: 42,
+            min: 32,
+            max: 127,
+            step: 1,
+            unit: '',
+          },
+          address_set: true,
+          learn: false,
+          position: 66.5,
+          links: [
+            {
+              slot: 1,
+              path: 'root\\app\\drive\\gain',
+              target: {
+                path: 'root\\app\\drive\\gain',
+                block: 'Drive',
+                label: 'Gain',
+                kind: 'float',
+                unit: '',
+                min: 0,
+                max: 10,
+                active: true,
+                linkable: true,
+              },
+              min: 0,
+              max: 100,
+              state: 'active',
+              detail: null,
+            },
+            { slot: 2, path: null, target: null, min: 0, max: 100, state: null, detail: null },
+            { slot: 3, path: null, target: null, min: 0, max: 100, state: null, detail: null },
+          ],
+        },
+      ],
+      link_targets: [
+        {
+          path: 'root\\app\\drive\\gain',
+          block: 'Drive',
+          label: 'Gain',
+          kind: 'float',
+          unit: '',
+          min: 0,
+          max: 10,
+          active: true,
+          linkable: true,
+        },
+      ],
+      fixed_cc: [
+        {
+          cc: 1,
+          path: 'root\\_cc1',
+          label: 'Drive On/Off',
+          behavior: '0–63 off · 64–127 on',
+          target_path: 'root\\app\\drive\\on_off',
+          available: true,
+        },
+      ],
+      clock: { path: 'root\\midi_tempo', value: 120, active: true },
+    };
+
+    useAppStore.getState().applyDeviceSnapshot(snapshot);
+
+    const midi = useAppStore.getState().midi;
+    expect(midi.channel?.value).toBe(4);
+    expect(midi.controllers).toHaveLength(1);
+    expect(midi.controllers[0].links[0].state).toBe('active');
+    expect(midi.fixedCc).toHaveLength(1);
+    expect(midi.clock?.active).toBe(true);
+  });
 });

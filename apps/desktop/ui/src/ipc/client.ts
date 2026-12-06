@@ -142,7 +142,86 @@ export interface RustSnapshot {
   eq: RustEq | null;
   lists: RustLibraryList[];
   auth?: AuthStatus;
+  midi?: RustMidi;
 }
+
+export interface RustMidiChannel {
+  path: string;
+  value: number;
+  min: number;
+  max: number;
+}
+
+export interface RustMidiPcMap {
+  path: string;
+  entries: number[];
+  preset_count: number;
+}
+
+export interface RustMidiController {
+  path: string;
+  label: string;
+  scope: 'preset' | 'global';
+  index: number;
+  source: string;
+  source_options: string[];
+  address: RustControlValue | null;
+  address_set: boolean;
+  learn: boolean;
+  position: number | null;
+  links: RustMidiLink[];
+}
+
+export interface RustMidiLink {
+  slot: number;
+  path: string | null;
+  target: RustMidiTarget | null;
+  min: number;
+  max: number;
+  state: 'active' | 'inactive' | 'unsupported' | 'missing' | null;
+  detail: string | null;
+}
+
+export interface RustMidiTarget {
+  path: string;
+  block: string;
+  label: string;
+  kind: string;
+  unit: string;
+  min: number;
+  max: number;
+  active: boolean;
+  linkable: boolean;
+}
+
+export interface RustFixedCc {
+  cc: number;
+  path: string;
+  label: string;
+  behavior: string;
+  target_path: string;
+  available: boolean;
+}
+
+export interface RustMidiClock {
+  path: string;
+  value: number;
+  active: boolean;
+}
+
+export interface RustMidi {
+  channel: RustMidiChannel | null;
+  pc_map: RustMidiPcMap | null;
+  controllers: RustMidiController[];
+  link_targets: RustMidiTarget[];
+  fixed_cc: RustFixedCc[];
+  clock: RustMidiClock | null;
+}
+
+/** Result of a PC-map Apply attempt. A conflict is not an IPC error. */
+export type MidiPcMapApplyResult =
+  | { status: 'applied'; snapshot: RustSnapshot }
+  | { status: 'conflict'; current: number[]; snapshot: RustSnapshot };
 
 export interface RustTunerView {
   available: boolean;

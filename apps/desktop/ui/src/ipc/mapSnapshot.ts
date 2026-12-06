@@ -10,6 +10,8 @@ import type {
   LibraryList,
   MasterState,
   MeterState,
+  MidiState,
+  MidiTarget,
   PresetState,
 } from '../types';
 import type {
@@ -17,6 +19,7 @@ import type {
   RustBlockEditor,
   RustControlValue,
   RustEditorNode,
+  RustMidiTarget,
   RustSnapshot,
 } from './client';
 
@@ -260,6 +263,7 @@ export interface MappedDevice {
   lists: LibraryList[];
   preset: PresetState;
   meters: MeterState;
+  midi: MidiState;
   connection: ConnectionState;
 }
 
@@ -315,6 +319,91 @@ export const mapInput = (snapshot: RustSnapshot): InputState => ({
   connected1: snapshot.input?.connected1 ?? null,
   connected2: snapshot.input?.connected2 ?? null,
 });
+
+const toMidiTarget = (target: RustMidiTarget): MidiTarget => ({
+  path: target.path,
+  block: target.block,
+  label: target.label,
+  kind: target.kind,
+  unit: target.unit,
+  min: target.min,
+  max: target.max,
+  active: target.active,
+  linkable: target.linkable,
+});
+
+/**
+ * Map the snake_case `midi` snapshot section into the camelCase `MidiState`
+ * the UI consumes. Old snapshots (and fixtures) omit `midi`, so default to an
+ * empty state instead of treating the absence as an error.
+ */
+export const mapMidi = (snapshot: RustSnapshot): MidiState => {
+  const midi = snapshot.midi;
+  if (!midi) {
+    return {
+      channel: null,
+      pcMap: null,
+      controllers: [],
+      linkTargets: [],
+      fixedCc: [],
+      clock: null,
+    };
+  }
+  return {
+    channel: midi.channel
+      ? {
+          path: midi.channel.path,
+          value: midi.channel.value,
+          min: midi.channel.min,
+          max: midi.channel.max,
+        }
+      : null,
+    pcMap: midi.pc_map
+      ? {
+          path: midi.pc_map.path,
+          entries: [...midi.pc_map.entries],
+          presetCount: midi.pc_map.preset_count,
+        }
+      : null,
+    controllers: midi.controllers.map((controller) => ({
+      path: controller.path,
+      label: controller.label,
+      scope: controller.scope,
+      index: controller.index,
+      source: controller.source,
+      sourceOptions: [...controller.source_options],
+      address: toGlobalControl(controller.address, 'Address'),
+      addressSet: controller.address_set,
+      learn: controller.learn,
+      position: controller.position,
+      links: controller.links.map((link) => ({
+        slot: link.slot,
+        path: link.path,
+        target: link.target ? toMidiTarget(link.target) : null,
+        min: link.min,
+        max: link.max,
+        state: link.state,
+        detail: link.detail,
+      })),
+    })),
+    linkTargets: midi.link_targets.map(toMidiTarget),
+    fixedCc: midi.fixed_cc.map((entry) => ({
+      cc: entry.cc,
+      path: entry.path,
+      label: entry.label,
+      behavior: entry.behavior,
+      targetPath: entry.target_path,
+      available: entry.available,
+    })),
+    clock: midi.clock
+      ? {
+          path: midi.clock.path,
+          value: midi.clock.value,
+          active: midi.clock.active,
+        }
+      : null,
+  };
+};
 
 export const mapEq = (
   snapshot: RustSnapshot,
@@ -406,6 +495,7 @@ export function mapSnapshot(
     lists: mapLists(snapshot),
     preset: mapPreset(snapshot, previous.preset),
     meters: mapMeters(snapshot),
+    midi: mapMidi(snapshot),
     connection: {
       ...previous.connection,
       connected: snapshot.connected,

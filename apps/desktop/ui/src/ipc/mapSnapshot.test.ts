@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { ConnectionInfo, RustBlockEditor, RustSnapshot } from './client';
-import { mapPreset, mapSnapshot } from './mapSnapshot';
+import type {
+  ConnectionInfo,
+  RustBlockEditor,
+  RustMidiLink,
+  RustSnapshot,
+} from './client';
+import { mapMidi, mapPreset, mapSnapshot } from './mapSnapshot';
 import type { ConnectionState, PresetState } from '../types';
 
 const loadFixture = (name: string) =>
@@ -246,5 +251,277 @@ describe('hardware 2.4.4 fixture', () => {
       'pnam',
       'ir',
     ]);
+  });
+});
+
+describe('mapMidi', () => {
+  const emptyLinks = (): RustMidiLink[] =>
+    [1, 2, 3].map((slot) => ({
+      slot,
+      path: null,
+      target: null,
+      min: 0,
+      max: 100,
+      state: null,
+      detail: null,
+    }));
+
+  const withMidi = (): RustSnapshot => {
+    const snapshot = structuredClone(fixture.snapshot);
+    snapshot.midi = {
+      channel: { path: 'root\\settings\\misc\\midi_a', value: 4, min: 0, max: 15 },
+      pc_map: {
+        path: 'root\\cpst',
+        entries: Array.from({ length: 60 }, (_, index) => index),
+        preset_count: 60,
+      },
+      controllers: [
+        {
+          path: 'root\\app\\output\\pst\\ctl1',
+          label: 'Controller 1',
+          scope: 'preset',
+          index: 1,
+          source: 'MIDI CC',
+          source_options: ['Ctrl', 'MIDI CC'],
+          address: {
+            id: 'root\\app\\output\\pst\\ctl1\\opt1_address',
+            label: 'Address',
+            value: 42,
+            min: 32,
+            max: 127,
+            step: 1,
+            unit: '',
+          },
+          address_set: true,
+          learn: false,
+          position: 66.5,
+          links: [
+            {
+              slot: 1,
+              path: 'root\\app\\drive\\gain',
+              target: {
+                path: 'root\\app\\drive\\gain',
+                block: 'Drive',
+                label: 'Gain',
+                kind: 'float',
+                unit: '',
+                min: 0,
+                max: 10,
+                active: true,
+                linkable: true,
+              },
+              min: 0,
+              max: 100,
+              state: 'active',
+              detail: null,
+            },
+            ...emptyLinks().slice(1),
+          ],
+        },
+        {
+          path: 'root\\app\\output\\pst\\ctl2',
+          label: 'Controller 2',
+          scope: 'preset',
+          index: 2,
+          source: 'Ctrl',
+          source_options: ['Ctrl', 'MIDI CC'],
+          address: null,
+          address_set: false,
+          learn: false,
+          position: 0,
+          links: [
+            {
+              slot: 1,
+              path: 'root\\app\\ghost\\param',
+              target: null,
+              min: 0,
+              max: 100,
+              state: 'missing',
+              detail: null,
+            },
+            ...emptyLinks().slice(1),
+          ],
+        },
+        {
+          path: 'root\\app\\output\\pst\\ctl3',
+          label: 'Controller 3',
+          scope: 'preset',
+          index: 3,
+          source: 'MIDI CC',
+          source_options: ['Ctrl', 'MIDI CC'],
+          address: null,
+          address_set: false,
+          learn: false,
+          position: null,
+          links: emptyLinks(),
+        },
+        {
+          path: 'root\\settings\\misc\\ctl3',
+          label: 'Global Controller 1',
+          scope: 'global',
+          index: 1,
+          source: 'MIDI CC',
+          source_options: ['Ctrl', 'MIDI CC'],
+          address: null,
+          address_set: false,
+          learn: false,
+          position: 0,
+          links: [
+            {
+              slot: 1,
+              path: 'root\\app\\rotary\\rate',
+              target: {
+                path: 'root\\app\\rotary\\rate',
+                block: 'Rotary',
+                label: 'Rate',
+                kind: 'float',
+                unit: 'Hz',
+                min: 0,
+                max: 10,
+                active: false,
+                linkable: false,
+              },
+              min: 0,
+              max: 100,
+              state: 'inactive',
+              detail: 'Not in this preset',
+            },
+            ...emptyLinks().slice(1),
+          ],
+        },
+        {
+          path: 'root\\settings\\misc\\ctl4',
+          label: 'Global Controller 2',
+          scope: 'global',
+          index: 2,
+          source: 'Ctrl',
+          source_options: ['Ctrl', 'MIDI CC'],
+          address: null,
+          address_set: false,
+          learn: false,
+          position: null,
+          links: emptyLinks(),
+        },
+        {
+          path: 'root\\settings\\misc\\ctl5',
+          label: 'Global Controller 3',
+          scope: 'global',
+          index: 3,
+          source: 'MIDI CC',
+          source_options: ['Ctrl', 'MIDI CC'],
+          address: null,
+          address_set: false,
+          learn: false,
+          position: 0,
+          links: emptyLinks(),
+        },
+      ],
+      link_targets: [
+        {
+          path: 'root\\app\\drive\\gain',
+          block: 'Drive',
+          label: 'Gain',
+          kind: 'float',
+          unit: '',
+          min: 0,
+          max: 10,
+          active: true,
+          linkable: true,
+        },
+        {
+          path: 'root\\app\\delay\\mix',
+          block: 'Delay',
+          label: 'Mix',
+          kind: 'float',
+          unit: '%',
+          min: 0,
+          max: 100,
+          active: true,
+          linkable: true,
+        },
+      ],
+      fixed_cc: [
+        {
+          cc: 1,
+          path: 'root\\_cc1',
+          label: 'Drive On/Off',
+          behavior: '0–63 off · 64–127 on',
+          target_path: 'root\\app\\drive\\on_off',
+          available: true,
+        },
+        {
+          cc: 64,
+          path: 'root\\_cc3',
+          label: 'Preset up',
+          behavior: 'trigger',
+          target_path: 'root\\pst_up',
+          available: true,
+        },
+      ],
+      clock: { path: 'root\\midi_tempo', value: 120, active: true },
+    };
+    return snapshot;
+  };
+
+  it('maps channel, PC map, six controllers, link states, fixed CC, and clock', () => {
+    const midi = mapMidi(withMidi());
+
+    expect(midi.channel).toEqual({
+      path: 'root\\settings\\misc\\midi_a',
+      value: 4,
+      min: 0,
+      max: 15,
+    });
+    expect(midi.pcMap).toMatchObject({ path: 'root\\cpst', presetCount: 60 });
+    expect(midi.pcMap?.entries).toHaveLength(60);
+    expect(midi.pcMap?.entries[0]).toBe(0);
+    expect(midi.pcMap?.entries[59]).toBe(59);
+
+    expect(midi.controllers).toHaveLength(6);
+    expect(midi.controllers.filter((c) => c.scope === 'preset')).toHaveLength(3);
+    expect(midi.controllers.filter((c) => c.scope === 'global')).toHaveLength(3);
+
+    const ctl1 = midi.controllers[0];
+    expect(ctl1.label).toBe('Controller 1');
+    expect(ctl1.address).toMatchObject({ value: 42, min: 32, max: 127 });
+    expect(ctl1.addressSet).toBe(true);
+    expect(ctl1.position).toBe(66.5);
+    expect(ctl1.links).toHaveLength(3);
+    expect(ctl1.links[0]).toMatchObject({
+      slot: 1,
+      path: 'root\\app\\drive\\gain',
+      state: 'active',
+    });
+    expect(ctl1.links[0].target).toMatchObject({
+      block: 'Drive',
+      label: 'Gain',
+      active: true,
+      linkable: true,
+    });
+    expect(ctl1.links[1].state).toBeNull();
+
+    const ctl2 = midi.controllers[1];
+    expect(ctl2.links[0].state).toBe('missing');
+    expect(ctl2.links[0].target).toBeNull();
+
+    const g1 = midi.controllers[3];
+    expect(g1.scope).toBe('global');
+    expect(g1.links[0].state).toBe('inactive');
+    expect(g1.links[0].detail).toBe('Not in this preset');
+
+    expect(midi.linkTargets).toHaveLength(2);
+    expect(midi.fixedCc).toHaveLength(2);
+    expect(midi.fixedCc[0]).toMatchObject({ cc: 1, targetPath: 'root\\app\\drive\\on_off' });
+    expect(midi.clock).toMatchObject({ value: 120, active: true });
+  });
+
+  it('returns an empty MIDI state when the snapshot has no midi', () => {
+    const midi = mapMidi(fixture.snapshot);
+    expect(midi.channel).toBeNull();
+    expect(midi.pcMap).toBeNull();
+    expect(midi.controllers).toEqual([]);
+    expect(midi.linkTargets).toEqual([]);
+    expect(midi.fixedCc).toEqual([]);
+    expect(midi.clock).toBeNull();
   });
 });

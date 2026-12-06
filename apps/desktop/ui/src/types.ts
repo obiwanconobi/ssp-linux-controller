@@ -355,3 +355,79 @@ export interface SaveState {
   lastSaved: string;
   revision: number;
 }
+
+export type MidiScope = 'preset' | 'global';
+export type MidiLinkState = 'active' | 'inactive' | 'unsupported' | 'missing';
+
+export interface MidiChannel {
+  path: string;
+  value: number;
+  min: number;
+  max: number;
+}
+
+export interface MidiPcMap {
+  path: string;
+  entries: number[];
+  presetCount: number;
+}
+
+export interface MidiTarget {
+  path: string;
+  block: string;
+  label: string;
+  kind: string;
+  unit: string;
+  min: number;
+  max: number;
+  active: boolean;
+  linkable: boolean;
+}
+
+export interface MidiLink {
+  slot: number;
+  path: string | null;
+  target: MidiTarget | null;
+  min: number;
+  max: number;
+  state: MidiLinkState | null;
+  detail: string | null;
+}
+
+export interface MidiController {
+  path: string;
+  label: string;
+  scope: MidiScope;
+  index: number;
+  source: string;
+  sourceOptions: string[];
+  address: Control | null;
+  addressSet: boolean;
+  learn: boolean;
+  position: number | null;
+  links: MidiLink[];
+}
+
+export interface FixedCc {
+  cc: number;
+  path: string;
+  label: string;
+  behavior: string;
+  targetPath: string;
+  available: boolean;
+}
+
+export interface MidiClock {
+  path: string;
+  value: number;
+  active: boolean;
+}
+
+export interface MidiState {
+  channel: MidiChannel | null;
+  pcMap: MidiPcMap | null;
+  controllers: MidiController[];
+  linkTargets: MidiTarget[];
+  fixedCc: FixedCc[];
+  clock: MidiClock | null;
+}
