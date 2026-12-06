@@ -606,7 +606,7 @@ export const Tone3000View = () => {
     };
 
     const onResume = () => {
-      if (!flowPendingRef.current || resumeSyncRef.current) return;
+      if (resumeSyncRef.current) return;
       resumeSyncRef.current = true;
       void sync(0);
     };

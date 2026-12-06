@@ -297,6 +297,34 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
+  it('reads a saved tone on resume even when the view was remounted', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+
+    // The view mounted while Chrome was open. The callback arrived after that,
+    // so the local pending flag is gone; resume must still read Rust's copy.
+    takeFlow.mockResolvedValueOnce({
+      status: 'complete',
+      toneId: 'live-1',
+      message: null,
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('stomp:app-resume'));
+    });
+    await flush();
+    await flush();
+
+    expect(getTone).toHaveBeenCalledWith('live-1');
+    expect(container.textContent).toContain('Amber Live · Standard');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
   it('opens the saved tone when the view mounts after a WebView reload', async () => {
     takeFlow.mockResolvedValueOnce({
       status: 'complete',
