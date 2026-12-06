@@ -175,6 +175,34 @@ fn seed_payloads(state: &mut SimState) {
     }
 }
 
+/// Fixed MIDI CC reference targets, indexed by CC number (1..=22).
+///
+/// CCs 17–19 are not present in the live 2.5.3 tree and stay unassigned.
+const FIXED_CC_TARGETS: [&str; 22] = [
+    r"root\app\drive\on_off",       // CC 1  drive
+    r"root\app\mod_pre\on_off",     // CC 2  modulation (pre)
+    r"root\app\amp\on_off",         // CC 3  amp
+    r"root\app\ir\on_off",          // CC 4  IR
+    r"root\app\reverb\on_off",      // CC 5  reverb
+    r"root\app\mod\on_off",         // CC 6  mod
+    r"root\app\tremolo\on_off",     // CC 7  tremolo
+    r"root\app\comp\on_off",        // CC 8  compressor
+    r"root\app\gate\on_off",        // CC 9  gate
+    r"root\app\delay\on_off",       // CC 10 delay
+    r"root\settings\tuner\on_off",  // CC 11 tuner
+    r"root\app\exp\on_off",         // CC 12 expression pedal
+    r"root\app\exp\vfold\on_off",   // CC 13 expression boost
+    r"root\app\exp\wfolder\on_off", // CC 14 expression wah
+    r"root\app\eq\on_off",          // CC 15 EQ
+    r"root\app\pitch\on_off",       // CC 16 pitch
+    "",                             // CC 17 not in the live tree
+    "",                             // CC 18 not in the live tree
+    "",                             // CC 19 not in the live tree
+    r"root\app\output\vol",         // CC 20 volume
+    r"root\pst_up",                 // CC 21 preset up
+    r"root\pst_down",               // CC 22 preset down
+];
+
 pub fn demo_store() -> NodeStore {
     let mut store = NodeStore::new();
     let mut add = |path: &str, fields: Value| {
@@ -684,32 +712,8 @@ pub fn demo_store() -> NodeStore {
     );
 
     // Fixed MIDI CC reference (read-only). `value` is the CC number, `ref` is
-    // the target parameter path. CCs 12–19 are unassigned on 2.5.3.
-    let fixed_cc_targets: [&str; 22] = [
-        r"root\app\drive\on_off",
-        r"root\app\mod_pre\on_off",
-        r"root\app\amp\on_off",
-        r"root\app\ir\on_off",
-        r"root\app\reverb\on_off",
-        r"root\app\mod\on_off",
-        r"root\app\tremolo\on_off",
-        r"root\app\comp\on_off",
-        r"root\app\gate\on_off",
-        r"root\app\delay\on_off",
-        r"root\settings\tuner\on_off",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        r"root\app\output\vol",
-        r"root\pst_up",
-        r"root\pst_down",
-    ];
-    for (index, target) in fixed_cc_targets.iter().enumerate() {
+    // the target parameter path from the live 2.5.3 tree.
+    for (index, target) in FIXED_CC_TARGETS.iter().enumerate() {
         let cc = index + 1;
         add(
             &format!(r"root\_cc{cc}"),
@@ -1268,6 +1272,21 @@ mod tests {
         // The live position node is reported for every controller.
         assert!(text.contains(r"root\app\output\pst\ctl1\_st"), "{text}");
         assert!(text.contains(r"root\settings\misc\ctl5\_st"), "{text}");
+    }
+
+    #[test]
+    fn fixed_cc_targets_match_the_live_table() {
+        let store = demo_store();
+        for (index, expected) in FIXED_CC_TARGETS.iter().enumerate() {
+            let cc = index + 1;
+            let path = format!(r"root\_cc{cc}");
+            let node = store.get(&path).unwrap_or_else(|| panic!("missing {path}"));
+            let reference = node.reference().unwrap_or_default();
+            assert_eq!(reference, *expected, "_cc{cc} target mismatch");
+            if !expected.is_empty() {
+                assert!(!reference.is_empty(), "_cc{cc} must have a target");
+            }
+        }
     }
 
     #[test]
