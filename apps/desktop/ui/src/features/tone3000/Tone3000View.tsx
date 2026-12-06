@@ -505,6 +505,22 @@ export const Tone3000View = () => {
     [notify],
   );
 
+  // If Android recreated the WebView while Chrome was open, the resume event
+  // can fire before this view mounts. Pick up the saved tone result on mount.
+  useEffect(() => {
+    if (!tauri) return;
+    let cancelled = false;
+    void tauriClient
+      .tone3000TakeFlow()
+      .then((result) => {
+        if (!cancelled && result) handleFlowEvent(result);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [tauri, handleFlowEvent]);
+
   useEffect(() => {
     if (!tauri) return;
     const onBlur = () => {
@@ -662,6 +678,8 @@ export const Tone3000View = () => {
     let unlisten: (() => void) | undefined;
     void listen<Tone3000FlowEvent>('tone3000://flow', (event) => {
       handleFlowEvent(event.payload);
+      // Consume the Rust copy so a later mount cannot replay it.
+      void tauriClient.tone3000TakeFlow().catch(() => undefined);
     })
       .then((stop) => {
         unlisten = stop;

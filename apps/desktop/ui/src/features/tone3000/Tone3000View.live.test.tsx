@@ -297,6 +297,28 @@ describe('Tone3000View live client', () => {
     document.body.innerHTML = '';
   });
 
+  it('opens the saved tone when the view mounts after a WebView reload', async () => {
+    takeFlow.mockResolvedValueOnce({
+      status: 'complete',
+      toneId: 'live-1',
+      message: null,
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<Tone3000View />));
+    await flush();
+    await flush();
+
+    expect(getTone).toHaveBeenCalledWith('live-1');
+    expect(container.textContent).toContain('Amber Live · Standard');
+    expect(container.textContent).toContain('Back to TONE3000');
+
+    await act(async () => root.unmount());
+    container.remove();
+    document.body.innerHTML = '';
+  });
+
   it('opens the selected tone when Android resumes after a missed catalog callback', async () => {
     const container = document.createElement('div');
     document.body.append(container);
