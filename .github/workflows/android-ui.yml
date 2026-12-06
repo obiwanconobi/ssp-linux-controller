@@ -121,10 +121,11 @@ jobs:
           arch: x86_64
           profile: pixel_7
           cores: 4
-          # The system WebView, Appium/UiAutomator2, and Google services together
-          # exceed a 2 GB AVD. That pressure killed system apps, tripped the
-          # system_server watchdog, and detached the WebDriver renderer mid-run.
-          ram-size: 4096M
+          # The system WebView, Appium/UiAutomator2, and Google services leave
+          # too little headroom in a 4 GB AVD. Opening DocumentsUI pushed the
+          # app and its WebView sandbox into lowmemorykiller during the picker
+          # test, which lost the session. The runner host reports ~16 GB free.
+          ram-size: 8192M
           heap-size: 1024M
           disk-size: 4096M
           disable-animations: true
