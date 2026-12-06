@@ -59,6 +59,126 @@ assert snapshot["input"]["connected2"] is False, snapshot["input"]
 print("snapshot assertions passed")
 PY
 
+echo "== MIDI snapshot =="
+python3 - "$TMP/snapshot.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+midi = snapshot["midi"]
+assert midi["channel"]["value"] == 0, midi["channel"]
+assert midi["channel"]["max"] == 15, midi["channel"]
+controllers = midi["controllers"]
+assert len(controllers) == 6, [c["path"] for c in controllers]
+preset = [c for c in controllers if c["scope"] == "preset"]
+global_ = [c for c in controllers if c["scope"] == "global"]
+assert len(preset) == 3, [c["label"] for c in preset]
+assert len(global_) == 3, [c["label"] for c in global_]
+assert [c["index"] for c in preset] == [1, 2, 3], preset
+assert [c["index"] for c in global_] == [1, 2, 3], global_
+assert len(midi["pc_map"]["entries"]) == 60, midi["pc_map"]
+ctl1 = next(c for c in preset if c["index"] == 1)
+active = [l for l in ctl1["links"] if l["state"] == "active"]
+assert len(active) == 1, ctl1["links"]
+assert active[0]["path"] == r"root\app\drive\gain", active[0]
+assert midi["clock"]["active"] is False, midi["clock"]
+print("MIDI snapshot assertions passed")
+PY
+
+echo "== MIDI channel write/read-back =="
+"$CLI" set-control "$ADDR" 'root\settings\misc\midi_a' '"4"' >"$TMP/midi-channel.json" 2>"$TMP/midi-channel.log"
+python3 - "$TMP/midi-channel.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+assert snapshot["midi"]["channel"]["value"] == 4, snapshot["midi"]["channel"]
+print("MIDI channel assertion passed")
+PY
+
+echo "== MIDI controller source write/read-back =="
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\src' '"Ctrl"' >"$TMP/midi-src.json" 2>"$TMP/midi-src.log"
+python3 - "$TMP/midi-src.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+ctl1 = next(c for c in snapshot["midi"]["controllers"] if c["scope"] == "preset" and c["index"] == 1)
+assert ctl1["source"] == "Ctrl", ctl1["source"]
+print("MIDI source assertion passed")
+PY
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\src' '"MIDI CC"' >/dev/null 2>&1
+
+echo "== MIDI controller address write/read-back =="
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\opt1_address' '42' >"$TMP/midi-addr.json" 2>"$TMP/midi-addr.log"
+python3 - "$TMP/midi-addr.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+ctl1 = next(c for c in snapshot["midi"]["controllers"] if c["scope"] == "preset" and c["index"] == 1)
+assert ctl1["address"]["value"] == 42.0, ctl1["address"]
+assert ctl1["address_set"] is True, ctl1
+print("MIDI address assertion passed")
+PY
+
+echo "== MIDI controller learn write/read-back =="
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\lrn' '"ON"' >"$TMP/midi-learn.json" 2>"$TMP/midi-learn.log"
+python3 - "$TMP/midi-learn.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+ctl1 = next(c for c in snapshot["midi"]["controllers"] if c["scope"] == "preset" and c["index"] == 1)
+assert ctl1["learn"] is True, ctl1
+print("MIDI learn assertion passed")
+PY
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\lrn' '"OFF"' >/dev/null 2>&1
+
+echo "== MIDI link/unlink =="
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\lnk2\lnk' '"root\\app\\drive\\lvl"' >"$TMP/midi-link.json" 2>"$TMP/midi-link.log"
+python3 - "$TMP/midi-link.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+ctl1 = next(c for c in snapshot["midi"]["controllers"] if c["scope"] == "preset" and c["index"] == 1)
+link2 = ctl1["links"][1]
+assert link2["path"] == r"root\app\drive\lvl", link2
+assert link2["state"] == "active", link2
+print("MIDI link assertion passed")
+PY
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\lnk2\lnk' '""' >"$TMP/midi-unlink.json" 2>"$TMP/midi-unlink.log"
+python3 - "$TMP/midi-unlink.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+ctl1 = next(c for c in snapshot["midi"]["controllers"] if c["scope"] == "preset" and c["index"] == 1)
+link2 = ctl1["links"][1]
+assert link2["path"] is None, link2
+assert link2["state"] is None, link2
+print("MIDI unlink assertion passed")
+PY
+
+echo "== MIDI range write/read-back =="
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\lnk1\min' '20' >/dev/null 2>&1
+"$CLI" set-control "$ADDR" 'root\app\output\pst\ctl1\lnk1\max' '80' >"$TMP/midi-range.json" 2>"$TMP/midi-range.log"
+python3 - "$TMP/midi-range.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+ctl1 = next(c for c in snapshot["midi"]["controllers"] if c["scope"] == "preset" and c["index"] == 1)
+link1 = ctl1["links"][0]
+assert link1["min"] == 20.0, link1
+assert link1["max"] == 80.0, link1
+print("MIDI range assertion passed")
+PY
+
+echo "== MIDI PC-map write/read-back =="
+PC_MAP="$(python3 -c 'import json; print(json.dumps([(i + 1) % 60 for i in range(60)]))')"
+"$CLI" set-control "$ADDR" 'root\cpst' "$PC_MAP" >"$TMP/midi-pc.json" 2>"$TMP/midi-pc.log"
+python3 - "$TMP/midi-pc.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+assert snapshot["midi"]["pc_map"]["entries"] == [(i + 1) % 60 for i in range(60)], snapshot["midi"]["pc_map"]["entries"][:5]
+print("MIDI PC-map write assertion passed")
+PY
+PC_MAP_ID="$(python3 -c 'import json; print(json.dumps(list(range(60))))')"
+"$CLI" set-control "$ADDR" 'root\cpst' "$PC_MAP_ID" >/dev/null 2>&1
+"$CLI" dump "$ADDR" >"$TMP/midi-dump.json" 2>"$TMP/midi-dump.log"
+python3 - "$TMP/midi-dump.json" <<'PY'
+import json, sys
+snapshot = json.load(open(sys.argv[1]))
+assert snapshot["midi"]["pc_map"]["entries"] == list(range(60)), "PC map did not read back identity"
+print("MIDI PC-map read-back assertion passed")
+PY
+
 echo "== remove / add / replace chain blocks =="
 "$CLI" remove-block "$ADDR" 0 2 >"$TMP/remove.json" 2>"$TMP/remove.log"
 python3 - "$TMP/remove.json" <<'PY'

@@ -665,6 +665,113 @@ pub fn demo_store() -> NodeStore {
         json!({"type":"float","value":-18.0,"def":0.0,"min":-60.0,"max":0.0,"desc":"Level","unit":"dB"}),
     );
 
+    // MIDI controller configuration (firmware 2.5.3 live shapes).
+    add(
+        r"root\settings\misc\midi_a",
+        json!({
+            "type":"enum","value":"0","def":"0","desc":"MIDI Address",
+            "options":["0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"]
+        }),
+    );
+    let pc_map: Vec<Value> = (0..60).map(|value| json!(value)).collect();
+    add(
+        r"root\cpst",
+        json!({"type":"ctrl","src":"midipc","ref":"root\\app\\preset","desc":"Midi PC","value":pc_map}),
+    );
+    add(
+        r"root\midi_tempo",
+        json!({"type":"ctrl","src":"midick","ref":"root\\app\\output\\tempo_bpm","desc":"MIDI Clock","value":0.0}),
+    );
+
+    // Fixed MIDI CC reference (read-only). `value` is the CC number, `ref` is
+    // the target parameter path. CCs 12–19 are unassigned on 2.5.3.
+    let fixed_cc_targets: [&str; 22] = [
+        r"root\app\drive\on_off",
+        r"root\app\mod_pre\on_off",
+        r"root\app\amp\on_off",
+        r"root\app\ir\on_off",
+        r"root\app\reverb\on_off",
+        r"root\app\mod\on_off",
+        r"root\app\tremolo\on_off",
+        r"root\app\comp\on_off",
+        r"root\app\gate\on_off",
+        r"root\app\delay\on_off",
+        r"root\settings\tuner\on_off",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        r"root\app\output\vol",
+        r"root\pst_up",
+        r"root\pst_down",
+    ];
+    for (index, target) in fixed_cc_targets.iter().enumerate() {
+        let cc = index + 1;
+        add(
+            &format!(r"root\_cc{cc}"),
+            json!({"type":"ctrl","src":"midicc","desc":"Midi CC","value":cc,"ref":target}),
+        );
+    }
+
+    // Assignable controllers: three preset, three global. Each is an
+    // `item_type=module` with `value=mctrl`, matching the live discovery rule.
+    for (base, desc, link) in [
+        (
+            r"root\app\output\pst\ctl1",
+            "Controller 1",
+            Some(r"root\app\drive\gain"),
+        ),
+        (r"root\app\output\pst\ctl2", "Controller 2", None),
+        (r"root\app\output\pst\ctl3", "Controller 3", None),
+        (r"root\settings\misc\ctl3", "Global Controller 1", None),
+        (r"root\settings\misc\ctl4", "Global Controller 2", None),
+        (r"root\settings\misc\ctl5", "Global Controller 3", None),
+    ] {
+        add(
+            base,
+            json!({"type":"item","item_type":"module","value":"mctrl","def":"mctrl","desc":desc}),
+        );
+        add(
+            &format!("{base}\\src"),
+            json!({"type":"enum","value":"MIDI CC","def":"MIDI CC","options":["Ctrl","MIDI CC"]}),
+        );
+        add(
+            &format!("{base}\\opt1_address"),
+            json!({"type":"float","value":32.0,"min":32.0,"max":127.0,"dec":0}),
+        );
+        add(
+            &format!("{base}\\lrn"),
+            json!({"type":"enum","value":"OFF","def":"OFF","options":["ON","OFF"]}),
+        );
+        add(
+            &format!("{base}\\_st"),
+            json!({"type":"float","value":0.0,"min":0.0,"max":100.0,"unit":"%"}),
+        );
+        for slot in 1..=3 {
+            add(
+                &format!("{base}\\lnk{slot}"),
+                json!({"type":"item","item_type":"vfolder_tc","desc":format!("Link {slot}")}),
+            );
+            let target = if slot == 1 { link.unwrap_or("") } else { "" };
+            add(
+                &format!("{base}\\lnk{slot}\\lnk"),
+                json!({"type":"item","item_type":"link","value":target}),
+            );
+            add(
+                &format!("{base}\\lnk{slot}\\min"),
+                json!({"type":"float","value":0.0,"min":0.0,"max":100.0,"unit":"%"}),
+            );
+            add(
+                &format!("{base}\\lnk{slot}\\max"),
+                json!({"type":"float","value":100.0,"min":0.0,"max":100.0,"unit":"%"}),
+            );
+        }
+    }
+
     store
 }
 
@@ -823,6 +930,32 @@ fn respond_body(command: &str, state: &mut SimState) -> Vec<String> {
                         "{meter_path}:{}",
                         Value::Object(node.raw().clone())
                     ));
+                }
+            }
+            // Live controller deltas so the poll sees learn/address/position
+            // changes that happen on the device (e.g. LEARN locking an address).
+            let controller_paths: Vec<String> = [r"root\app\output\pst", r"root\settings\misc"]
+                .into_iter()
+                .flat_map(|dir| {
+                    state
+                        .nodes
+                        .children(dir)
+                        .into_iter()
+                        .filter(|(_, node)| {
+                            node.node_type() == "item"
+                                && node.item_type() == "module"
+                                && node.value_str() == Some("mctrl")
+                        })
+                        .map(|(path, _)| path.clone())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for controller in controller_paths {
+                for field in ["_st", "lrn", "opt1_address"] {
+                    let live_path = format!(r"{controller}\{field}");
+                    if let Some(node) = state.nodes.get(&live_path) {
+                        lines.push(format!("{live_path}:{}", Value::Object(node.raw().clone())));
+                    }
                 }
             }
             return lines;
@@ -1062,6 +1195,79 @@ mod tests {
                 .map(Vec::len),
             Some(52)
         );
+    }
+
+    #[test]
+    fn demo_store_has_the_midi_controller_nodes() {
+        let store = demo_store();
+
+        // MIDI channel enum.
+        let midi_a = store.get(r"root\settings\misc\midi_a").expect("midi_a");
+        assert_eq!(midi_a.node_type(), "enum");
+        assert_eq!(midi_a.value_str(), Some("0"));
+        assert_eq!(midi_a.options().len(), 16);
+
+        // 60-entry PC map.
+        let cpst = store.get(r"root\cpst").expect("cpst");
+        assert_eq!(
+            cpst.value().and_then(Value::as_array).map(Vec::len),
+            Some(60)
+        );
+
+        // MIDI clock.
+        assert!(store.contains(r"root\midi_tempo"));
+
+        // Six `mctrl` modules: three preset + three global.
+        let is_mctrl = |path: &str| {
+            store.get(path).is_some_and(|node| {
+                node.node_type() == "item"
+                    && node.item_type() == "module"
+                    && node.value_str() == Some("mctrl")
+            })
+        };
+        let preset = ["ctl1", "ctl2", "ctl3"]
+            .iter()
+            .filter(|name| is_mctrl(&format!(r"root\app\output\pst\{name}")))
+            .count();
+        let global = ["ctl3", "ctl4", "ctl5"]
+            .iter()
+            .filter(|name| is_mctrl(&format!(r"root\settings\misc\{name}")))
+            .count();
+        assert_eq!(preset, 3);
+        assert_eq!(global, 3);
+
+        // Fixed CC reference `_cc1..22`.
+        for index in 1..=22 {
+            assert!(store.contains(&format!(r"root\_cc{index}")), "_cc{index}");
+        }
+    }
+
+    #[test]
+    fn read_root_reports_live_controller_nodes() {
+        let mut state = SimState::new();
+
+        // Learn writes must be visible through the polled `read root` delta.
+        respond(
+            r#"write root\app\output\pst\ctl1\lrn:{"value":"ON"}"#,
+            &mut state,
+        );
+        respond(
+            r#"write root\app\output\pst\ctl1\opt1_address:{"value":45}"#,
+            &mut state,
+        );
+
+        let reply = respond("read root", &mut state);
+        let text = String::from_utf8_lossy(&reply);
+        assert!(text.contains(r"root\app\output\pst\ctl1\lrn"), "{text}");
+        assert!(text.contains("\"ON\""), "{text}");
+        assert!(
+            text.contains(r"root\app\output\pst\ctl1\opt1_address"),
+            "{text}"
+        );
+        assert!(text.contains("45"), "{text}");
+        // The live position node is reported for every controller.
+        assert!(text.contains(r"root\app\output\pst\ctl1\_st"), "{text}");
+        assert!(text.contains(r"root\settings\misc\ctl5\_st"), "{text}");
     }
 
     #[test]
