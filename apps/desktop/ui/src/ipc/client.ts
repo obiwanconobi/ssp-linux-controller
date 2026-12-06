@@ -547,6 +547,7 @@ export const tauriClient = {
       prompt: prompt ?? null,
     }),
   tone3000CancelFlow: () => invoke<void>('tone3000_cancel_flow'),
+  tone3000TakeFlow: () => invoke<Tone3000FlowEvent | null>('tone3000_take_flow'),
   tone3000List: (
     kind: string,
     gear?: string | null,
