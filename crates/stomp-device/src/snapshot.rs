@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use stomp_eq::{BandType, EqBand};
 
 use crate::device::AuthStatus;
+use crate::midi::MidiView;
 use stomp_protocol::editor::block_model_type;
 use stomp_protocol::preset::preset_references;
 use stomp_protocol::router::{ChainBlock, ChainSlot};
@@ -37,6 +38,8 @@ pub struct DeviceSnapshot {
     pub capabilities: Capabilities,
     #[serde(default)]
     pub auth: AuthStatus,
+    #[serde(default)]
+    pub midi: MidiView,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

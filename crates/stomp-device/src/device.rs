@@ -36,6 +36,7 @@ use stomp_upload::{
     AckOutcome, Preflight, PreparedUpload, UploadKind, UploadState,
 };
 
+use crate::midi::midi_view;
 use crate::snapshot::{
     capabilities, device_info, eq_view, input_view, library_lists, master_view, meters,
     AvailableBlock, ChainView, DeviceSnapshot, PresetView, INPUT_GAIN_1_PATH, INPUT_GAIN_2_PATH,
@@ -2571,6 +2572,7 @@ impl Device {
             preset_path: preset.path.clone(),
         };
         let capabilities = capabilities(&self.nodes, &chain);
+        let midi = midi_view(&self.nodes, &chain);
         DeviceSnapshot {
             revision: self.revision,
             connected: self.connected,
@@ -2587,6 +2589,7 @@ impl Device {
             lists: library_lists(&self.nodes),
             capabilities,
             auth: self.auth_status(),
+            midi,
         }
     }
 

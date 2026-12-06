@@ -2,6 +2,7 @@
 //! the derived snapshot the UI consumes.
 
 pub mod device;
+pub mod midi;
 pub mod snapshot;
 
 pub use device::{
