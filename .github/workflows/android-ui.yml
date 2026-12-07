@@ -100,13 +100,11 @@ jobs:
         working-directory: apps/desktop/ui
         run: pnpm install --frozen-lockfile
 
-      - name: Build debug APK and simulator
+      - name: Build debug APK
         shell: bash
         env:
           STOMPSTATION_TONE3000_CLIENT_ID: ${{ secrets.TONE3000_CLIENT_ID }}
-        run: |
-          ./scripts/build-android.sh x86_64 debug
-          cargo build -p stomp-sim
+        run: ./scripts/build-android.sh x86_64 debug
 
       - name: Run Appium suite in emulator
         uses: reactivecircus/android-emulator-runner@v2
@@ -136,11 +134,11 @@ jobs:
             -camera-back none -no-metrics
           script: |
             set -euo pipefail
-            ./target/debug/stomp-sim --port 45700 > /tmp/stomp-sim.log 2>&1 &
-            SIM_PID=$!
-            trap 'kill "$SIM_PID" 2>/dev/null || true' EXIT
-            sleep 2
-            ./scripts/android-e2e.sh appium --skip-build --no-sim
+            # Let the harness start the simulator: it waits for the port instead
+            # of relying on a fixed sleep, cleans the process up on exit, and
+            # writes the simulator log into dist/android/e2e/logs with the rest
+            # of the failure artifacts.
+            ./scripts/android-e2e.sh appium --skip-build
 
       - name: Upload Android test artifacts
         if: always()

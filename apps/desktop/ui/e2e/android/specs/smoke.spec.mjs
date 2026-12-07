@@ -44,7 +44,7 @@ describe('StompStation Android smoke', () => {
       { timeout: 10_000, timeoutMsg: 'slider keyboard commit did not change the value' },
     );
 
-    const readout = $('.inspector .knob__readout[title^="Threshold:"]');
+    const readout = $('.inspector .knob__readout[aria-label^="Threshold:"]');
     await readout.waitForDisplayed({ timeout: 10_000 });
     expect((await readout.getText()).trim()).toBe(
       (await dial.getAttribute('aria-valuetext')).trim(),

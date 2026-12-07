@@ -13,10 +13,10 @@ describe('StompStation Android typed controls', () => {
 
     const dial = $('.inspector .knob__dial[aria-label^="Threshold"]');
     await dial.waitForDisplayed({ timeout: 15_000 });
-    const readout = $('.inspector .knob__readout[title^="Threshold:"]');
+    const readout = $('.inspector .knob__readout[aria-label^="Threshold:"]');
     await readout.waitForDisplayed({ timeout: 10_000 });
 
-    await jsClick(browser, '.inspector .knob__readout[title^="Threshold:"]');
+    await jsClick(browser, '.inspector .knob__readout[aria-label^="Threshold:"]');
     await browser.pause(200);
     const focused = await browser.execute(() => {
       const input = document.querySelector('.inspector .knob__readout-input');

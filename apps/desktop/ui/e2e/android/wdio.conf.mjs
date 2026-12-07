@@ -100,7 +100,10 @@ export const config = {
   framework: 'mocha',
   mochaOpts: {
     ui: 'bdd',
-    timeout: 180_000,
+    // The background/resume spec normally takes ~1m40s-2m on the hosted
+    // emulator. A 180s limit left too little headroom when a runner is slow;
+    // one slow run also left the next session in a bad state.
+    timeout: 300_000,
   },
   connectionRetryCount: 0,
   // The board intentionally has multiple `.pedal`/`.knob` elements; `$`

@@ -371,6 +371,7 @@ export const Knob = ({
         <button
           type="button"
           className="knob__readout"
+          aria-label={`${label ?? control.label}: ${display}. Type a value.`}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
