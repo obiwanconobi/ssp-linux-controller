@@ -24,6 +24,16 @@ fn init_android_certificate_verifier() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKitGTK 2.54's Skia compositor can reuse stale layer contents and paint
+    // another pedal's label inside a block (observed on NVIDIA/Wayland). The
+    // TextureMapper fallback does not; keep it until the upstream regression is
+    // fixed. An explicit setting still wins so the faster path can be tested.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_USE_SKIA_FOR_COMPOSITION").is_none() {
+        std::env::set_var("WEBKIT_USE_SKIA_FOR_COMPOSITION", "0");
+        eprintln!("WebKitGTK: using TextureMapper composition (Skia disabled)");
+    }
+
     let state = AppState::default();
     let demo = std::env::args().any(|argument| argument == "--demo")
         || std::env::var("STOMPSTATION_DEMO")
