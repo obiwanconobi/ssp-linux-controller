@@ -306,7 +306,7 @@ export const Knob = ({
         onPointerCancel={endDrag}
         onKeyDown={onKeyDown}
         onDoubleClick={() => commit(defaultTick(control))}
-        title={`${label ?? control.label} — drag, shift for fine, double-click to reset${control.conflict ? ' · changed on device' : ''}`}
+        title={`${label ?? control.label} — drag, shift for fine, double-click to reset, click the value to type${control.conflict ? ' · changed on device' : ''}`}
       >
         <svg className="knob__svg" viewBox="0 0 100 100" aria-hidden="true">
           {tickAngles.map((tickAngle) => {
@@ -371,7 +371,6 @@ export const Knob = ({
         <button
           type="button"
           className="knob__readout"
-          title={`${label ?? control.label}: ${display}. Click to type a value.`}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();

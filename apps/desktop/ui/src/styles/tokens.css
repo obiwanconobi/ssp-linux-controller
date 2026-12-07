@@ -23,6 +23,8 @@
   --panel: #e9dfc8;
   --panel-ink: #241f18;
   --panel-line: #c9bca3;
+  --tooltip-bg: #15130f;
+  --tooltip-ink: #f5ecdd;
 
   --drive: #6d322b;
   --drive-ink: #f3d7c9;
@@ -119,6 +121,8 @@
   --panel: #f3ead6;
   --panel-ink: #241f18;
   --panel-line: #c9bca3;
+  --tooltip-bg: #2b241b;
+  --tooltip-ink: #fff7eb;
   --drive: #7a352b;
   --drive-ink: #f7e2d8;
   --mod: #2f5b52;
@@ -174,6 +178,8 @@
   --panel: #e7dfc9;
   --panel-ink: #20251c;
   --panel-line: #c4bda6;
+  --tooltip-bg: #0c110c;
+  --tooltip-ink: #ece6d5;
   --drive: #5c332b;
   --drive-ink: #f2d9ce;
   --mod: #31564a;

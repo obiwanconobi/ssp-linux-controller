@@ -34,6 +34,9 @@
   border-radius: 50%;
   outline: none;
   cursor: pointer;
+  /* Native title tooltips inherit the element color in WebKitGTK. The dial
+     has no visible text, so keep it light for light-faced pedal skins. */
+  color: var(--tooltip-ink);
 }
 
 .knob__dial:focus-visible {
@@ -206,9 +209,9 @@
   transform: translateX(-50%);
   padding: 3px 7px;
   border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--hairline));
-  background: var(--canvas);
-  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--tooltip-bg));
+  background: var(--tooltip-bg);
+  color: var(--tooltip-ink);
   box-shadow: 0 5px 14px rgba(0, 0, 0, 0.4);
   font-family: var(--font-mono);
   font-size: 10px;

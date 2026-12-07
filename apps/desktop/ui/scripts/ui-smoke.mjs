@@ -133,6 +133,33 @@ try {
     'knob edit did not mark the preset edited',
   );
 
+  // Light-faced amp skins and the cab must still get a readable knob tooltip.
+  const assertKnobTooltipContrast = async (scope, label) => {
+    const target = page.locator(`${scope} .knob__dial`).first();
+    await target.scrollIntoViewIfNeeded();
+    const targetBox = await target.boundingBox();
+    await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      targetBox.x + targetBox.width / 2 + 8,
+      targetBox.y + targetBox.height / 2 - 8,
+      { steps: 3 },
+    );
+    const style = await page.locator('.knob__bubble').first().evaluate((element) => {
+      const computed = getComputedStyle(element);
+      return { color: computed.color, background: computed.backgroundColor };
+    });
+    await page.mouse.up();
+    assert(
+      style.color === 'rgb(245, 236, 221)' && style.background === 'rgb(21, 19, 15)',
+      `${label} knob tooltip lost its light-on-dark contrast`,
+    );
+  };
+  await assertKnobTooltipContrast('.pedal--amp', 'amp');
+  await assertKnobTooltipContrast('.pedal--cab', 'cab');
+  await page.locator('.signal-chain .pedal').nth(3).locator('.pedal__model').click();
+  await page.waitForSelector('.inspector .control-grid');
+
   // Click the value text to type an exact value, then reject an out-of-range one.
   await page.locator('.inspector .control-grid .knob__readout').first().click();
   const valueInput = page.locator('.inspector .control-grid .knob__readout-input').first();
