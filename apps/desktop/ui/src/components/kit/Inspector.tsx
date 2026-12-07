@@ -312,6 +312,11 @@ export const Inspector = ({
           </div>
         </div>
         <div className="inspector__head-actions">
+          {block.family === 'amp' && !mobile && !isMobileRuntime() && (
+            <button type="button" className="btn btn--sm" onClick={() => setView('amp')}>
+              <Boxes size={12} /> Amp room
+            </button>
+          )}
           <BlockPresetsMenu block={block} />
           <button
             type="button"
@@ -441,20 +446,7 @@ export const Inspector = ({
           onModel={(model) => setBlockModel(block.id, model)}
           onLaneModel={(model) => setLaneModel(block.id, model)}
           onLaneEnabled={(enabled) => setLaneEnabled(block.id, enabled)}
-          onOpenAmpRoom={
-            block.family === 'amp' && !mobile && !isMobileRuntime()
-              ? () => setView('amp')
-              : undefined
-          }
         />
-      )}
-
-      {!dual && block.family === 'amp' && !mobile && !isMobileRuntime() && (
-        <button type="button" className="inspector__focus" onClick={() => setView('amp')}>
-          <Boxes size={13} />
-          Open amp room
-          <span className="kbd">Enter</span>
-        </button>
       )}
 
       {!dual && (

@@ -26,7 +26,7 @@ The new layout must make three things obvious at a glance:
 - Move pan/balance context and truly shared controls out of the lane B group.
 - Replace the full-width model selector with a compact, searchable picker in
   each lane header.
-- Make the single/dual mode explicit with a mode switch.
+- Make lane B's state explicit with its On/Off switch.
 - Keep the layout usable on narrow screens without stacking two long forms.
 - Preserve control-link (MIDI) badges and menus for lane controls.
 - Keep the generic inspector for all other block families.
@@ -70,7 +70,6 @@ The new layout must make three things obvious at a glance:
 
 ```text
 AMP · Match Brave Hi D 3                      [Presets] [On] [⋯]
-[ Single | Dual ]                              NAM · 4 loaded
 
 ┌ A · NAM ──────────────────────┐  ┌ B · NAM ───────── [On] ┐
 │ Match Brave Hi D 3        ▾  │  │ 64 Vibroverb D 2    ▾ │
@@ -87,7 +86,6 @@ B   L ──────────●────── R   +30
 
 ```text
 CAB · Stereo IR                               [Presets] [On] [⋯]
-[ Single IR | Stereo pair ]                    2 IRs loaded
 
 ┌ IR A ─────────────────────────┐  ┌ IR B ───────────── [On] ┐
 │ TJ3 58BND310              ▾   │  │ TJ3 57              ▾  │
@@ -122,13 +120,12 @@ Each lane header gets a trigger of the form:
 
 ### Mode and lane state
 
-- `Single | Dual` (amp) and `Single IR | Stereo pair` (cab) is a segmented
-  switch in the dual editor header.
-- Lane B has its own On/Off switch. When off, the card dims but stays in place;
-  the layout does not reflow.
-- The mode switch writes the lane B `onOffId` through the existing
-  `setLaneEnabled` action.
-- Single mode keeps lane B visible but bypassed. It does not hide the lane.
+- Lane B has its own On/Off switch. That switch is the only single/dual control;
+  there is no separate mode switch.
+- When off, the card dims but stays in place; the layout does not reflow.
+- The switch writes the lane B `onOffId` through the existing `setLaneEnabled`
+  action.
+- A bypassed lane B stays visible. It is not hidden.
 
 ### Responsive
 
@@ -189,8 +186,8 @@ Rules:
 - `components/kit/dual/LaneCard.tsx` — lane header, model picker, type switch,
   control grid.
 - `components/kit/dual/StereoStrip.tsx` — shared cab controls + A/B pan rows.
-- `components/kit/dual/DualBlockEditor.tsx` — mode switch, lane grid, narrow
-  tabs, shared strip.
+- `components/kit/dual/DualBlockEditor.tsx` — lane grid, narrow tabs, shared
+  strip.
 - `components/kit/ControlField.tsx` — extract the existing `Continuous` and
   `ControlField` from `Inspector.tsx` so lane cards keep link badges/menus and
   select/bool/text support.
@@ -212,8 +209,8 @@ Rules:
     `balance1`/`balance2` in the stereo group;
   - a block with no second lane.
 - SSR-test `ModelPicker` trigger markup and the search filter.
-- SSR-test `DualBlockEditor` for two lanes, shared strip, pan rows, disabled
-  lane B, and the single/dual switch.
+- SSR-test `DualBlockEditor` for two lanes, shared strip, pan rows, and the
+  disabled lane B switch.
 - Verify with `pnpm test`, `pnpm lint`, and a Playwright screenshot pass at
   1440 px and 700 px in the browser demo.
 - No new dependency is required; the picker reuses

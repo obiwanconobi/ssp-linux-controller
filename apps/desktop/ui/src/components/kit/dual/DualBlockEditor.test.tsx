@@ -35,6 +35,8 @@ describe('DualBlockEditor', () => {
     expect(markup).toContain('aria-label="Amp A pan"');
     expect(markup).toContain('aria-label="Amp B pan"');
     expect(markup).not.toContain('DUAL AMP');
+    expect(markup).not.toContain('dual-block__mode');
+    expect(markup).not.toContain('Lane configuration');
   });
 
   it('keeps cab cuts and blend on both IRs while level stays shared', () => {

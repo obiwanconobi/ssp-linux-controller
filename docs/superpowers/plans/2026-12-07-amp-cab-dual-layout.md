@@ -45,7 +45,7 @@
 
 - [ ] **Step 1: Write the failing tests**
 
-Cover the demo amp/cab, a hardware-shaped amp with `pan1`/`pan2` in lane B, a hardware-shaped cab with duplicated shared controls and `balance1`/`balance2`, and a block without a second lane.
+Cover the demo amp/cab, a hardware-shaped amp with `pan1`/`pan2` in lane B, a hardware-shaped cab with repeated cuts/blend and `balance1`/`balance2`, and a block without a second lane.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -180,7 +180,7 @@ Expected: FAIL because the components do not exist.
 
 - [ ] **Step 3: Implement the components**
 
-`DualBlockEditor` uses `useMediaQuery('(max-width: 760px)')`; wide layouts render both lane cards, narrow layouts render A/B tabs and one lane. The mode switch calls `onLaneEnabled`. `LaneCard` uses `ModelPicker`, a compact NAM/P-NAM segmented switch, and `ControlField` for lane controls. `StereoStrip` renders cab-shared controls and A/B pan range inputs with `formatPan`.
+`DualBlockEditor` uses `useMediaQuery('(max-width: 760px)')`; wide layouts render both lane cards, narrow layouts render A/B tabs and one lane. The lane B On/Off switch calls `onLaneEnabled`; there is no separate mode switch. `LaneCard` uses `ModelPicker`, a compact NAM/P-NAM segmented switch, and `ControlField` for lane controls. `StereoStrip` renders the shared cab level and A/B pan range inputs with `formatPan`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 

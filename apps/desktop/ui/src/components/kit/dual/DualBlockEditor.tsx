@@ -1,4 +1,3 @@
-import { Boxes } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { dualBlockLayout } from '../../../lib/dualBlockLayout';
 import { useMediaQuery } from '../../../lib/useMediaQuery';
@@ -14,7 +13,6 @@ export const DualBlockEditor = ({
   onModel,
   onLaneModel,
   onLaneEnabled,
-  onOpenAmpRoom,
 }: {
   block: Block;
   pending: Set<string>;
@@ -23,7 +21,6 @@ export const DualBlockEditor = ({
   onModel: (model: string) => void;
   onLaneModel: (model: string) => void;
   onLaneEnabled: (enabled: boolean) => void;
-  onOpenAmpRoom?: () => void;
 }) => {
   const layout = dualBlockLayout(block);
   const compact = useMediaQuery('(max-width: 760px)');
@@ -36,61 +33,8 @@ export const DualBlockEditor = ({
 
   if (!layout) return null;
 
-  const singleLabel = layout.family === 'amp' ? 'Single' : 'Single IR';
-  const dualLabel = layout.family === 'amp' ? 'Dual' : 'Stereo pair';
-  const modeName =
-    layout.family === 'amp'
-      ? layout.mode === 'dual'
-        ? 'Two NAM lanes'
-        : 'Single NAM lane'
-      : layout.mode === 'dual'
-        ? 'Two IRs'
-        : 'Single IR';
-
   return (
     <div className="dual-block">
-      {layout.laneB && (
-        <div className="dual-block__mode">
-          <div className="dual-block__mode-copy">
-            <span className="eyebrow">
-              {layout.family === 'amp' ? 'Dual amplifier' : 'Stereo cabinet'}
-            </span>
-            <strong>{modeName}</strong>
-          </div>
-          <div className="dual-block__mode-actions">
-            {onOpenAmpRoom && (
-              <button
-                type="button"
-                className="btn btn--sm dual-block__amp-room"
-                onClick={onOpenAmpRoom}
-              >
-                <Boxes size={12} /> Amp room
-              </button>
-            )}
-            <div
-              className="segmented dual-block__mode-switch"
-              role="group"
-              aria-label="Lane configuration"
-            >
-              <button
-                type="button"
-                aria-pressed={!layout.laneB.enabled}
-                onClick={() => onLaneEnabled(false)}
-              >
-                {singleLabel}
-              </button>
-              <button
-                type="button"
-                aria-pressed={layout.laneB.enabled}
-                onClick={() => onLaneEnabled(true)}
-              >
-                {dualLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {compact && layout.laneB && (
         <div className="dual-block__tabs" role="tablist" aria-label="Lanes">
           <button
