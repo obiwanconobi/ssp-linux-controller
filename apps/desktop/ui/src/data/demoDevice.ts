@@ -262,6 +262,8 @@ export const CAB_CONTROLS: Control[] = [
   float('cab.level', 'lvl', 'Level', -3.5, -20, 20, 'dB', 0.1),
   float('cab.blend', 'blend', 'Blend', 38, 0, 100, '%', 1),
   float('cab.balance1', 'balance1', 'Balance', 0, -100, 100, '', 1),
+  float('cab.lo_cut', 'lo_cut', 'Low cut', 80, 20, 500, 'Hz', 1),
+  float('cab.hi_cut', 'hi_cut', 'High cut', 9000, 1000, 20000, 'Hz', 10),
   float('cab.pan', 'pan', 'Pan', 0, -100, 100, '', 1),
 ];
 
@@ -272,7 +274,10 @@ export const CAB_SECOND: ControlGroup = {
   enabled: false,
   controls: [
     choice('cab.ir2.model', 'ir', 'IR', 'TJ3 57', ['TJ3 58BND310', 'TJ3 57', 'G12M Greenback']),
+    float('cab.ir2.blend', 'blend', 'Blend', 38, 0, 100, '%', 1),
     float('cab.ir2.balance2', 'balance2', 'Balance', 20, -100, 100, '', 1),
+    float('cab.ir2.lo_cut', 'lo_cut', 'Low cut', 80, 20, 500, 'Hz', 1),
+    float('cab.ir2.hi_cut', 'hi_cut', 'High cut', 9000, 1000, 20000, 'Hz', 10),
     float('cab.ir2.pan', 'pan', 'Pan', -20, -100, 100, '', 1),
   ],
 };

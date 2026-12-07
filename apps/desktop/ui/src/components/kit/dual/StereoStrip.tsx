@@ -2,6 +2,66 @@ import type { Control } from '../../../types';
 import { formatPan } from '../../../lib/dualBlockLayout';
 import { ControlField } from '../ControlField';
 
+const isContinuous = (control: Control): boolean =>
+  control.kind === 'float' || control.kind === 'pfloat' || control.kind === 'number';
+
+const formatControlValue = (control: Control): string => {
+  const raw = Number(control.value);
+  if (!Number.isFinite(raw)) return '—';
+  const decimals = control.decimals ?? (Math.abs(control.step ?? 1) < 1 ? 1 : 0);
+  if (control.kind === 'pfloat') {
+    const displayMin = control.displayMin ?? 0;
+    const displayMax = control.displayMax ?? 1;
+    const rawMin = control.min ?? 0;
+    const rawMax = control.max ?? 1;
+    const fraction = rawMax === rawMin ? 0 : (raw - rawMin) / (rawMax - rawMin);
+    const display = displayMin + fraction * (displayMax - displayMin);
+    return `${display.toFixed(decimals)}${control.unit ? ` ${control.unit}` : ''}`;
+  }
+  return `${raw.toFixed(decimals)}${control.unit ? ` ${control.unit}` : ''}`;
+};
+
+const SharedRow = ({
+  control,
+  pending,
+  linkable,
+  onControl,
+}: {
+  control: Control;
+  pending: Set<string>;
+  linkable: boolean;
+  onControl: (id: string, value: number | string | boolean) => void;
+}) => {
+  if (!isContinuous(control)) {
+    return (
+      <ControlField
+        control={control}
+        pending={pending.has(control.id)}
+        linkable={linkable}
+        onChange={(value) => onControl(control.id, value)}
+        size="sm"
+      />
+    );
+  }
+  return (
+    <label className="shared-row">
+      <span className="shared-row__label">{control.label}</span>
+      <input
+        type="range"
+        className="shared-row__range"
+        min={control.min ?? 0}
+        max={control.max ?? 1}
+        step={control.step ?? 0.1}
+        value={Number(control.value)}
+        aria-label={control.label}
+        disabled={pending.has(control.id)}
+        onChange={(event) => onControl(control.id, Number(event.target.value))}
+      />
+      <span className="shared-row__value mono">{formatControlValue(control)}</span>
+    </label>
+  );
+};
+
 const PanRow = ({
   lane,
   name,
@@ -79,13 +139,12 @@ export const StereoStrip = ({
           </header>
           <div className="dual-block__shared-controls">
             {shared.map((control) => (
-              <ControlField
+              <SharedRow
                 key={control.id}
                 control={control}
-                pending={pending.has(control.id)}
+                pending={pending}
                 linkable={linkable}
-                size="md"
-                onChange={(value) => onControl(control.id, value)}
+                onControl={onControl}
               />
             ))}
           </div>

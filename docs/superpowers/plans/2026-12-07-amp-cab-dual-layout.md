@@ -14,7 +14,7 @@
 
 - Scope is `amp` and `cab` blocks in the Board inspector only. Do not change the Amp room.
 - Pan A and pan B are per-lane controls; render them together in the shared stereo strip.
-- Cab shared controls are `lvl`, `blend`, `lo_cut`/`locut`, `hi_cut`/`hicut`. IR selection and balance are per lane.
+- Cab shared control is `lvl` only. IR selection, balance, blend, low cut, and high cut are per lane.
 - Preserve MIDI control-link badges/menus on lane controls.
 - No new npm dependency.
 - Run commands from `apps/desktop/ui`.
@@ -22,7 +22,7 @@
 ## Review Focus
 
 - Hardware firmware puts `pan1`/`pan2` inside `nam2`: lane A's pan must still appear in the shared strip, not disappear or remain a lane knob.
-- Hardware firmware duplicates cab cuts/blend in `ir2`: shared controls must render once, not under IR B.
+- Hardware firmware repeats cab cuts/blend in `ir2`: each IR must keep its own copies; only level is shared.
 - A blocked or empty model list must leave the picker usable and show the current value.
 - Narrow inspector widths must not produce a two-screen stack of lane cards.
 - Lane B off must dim/bypass only lane B; lane A and shared controls stay usable.
@@ -54,7 +54,7 @@ Expected: FAIL because `dualBlockLayout` does not exist.
 
 - [ ] **Step 3: Implement the helper**
 
-Implement canonical name matching (strip non-alphanumerics and lowercase), remove model/type/pan/shared controls, assign `balance1` to A and `balance2` to B, deduplicate shared controls by canonical name, and keep unknown controls in their source lane. Return `null` for non-amp/cab blocks.
+Implement canonical name matching (strip non-alphanumerics and lowercase), remove model/type/pan controls, assign `balance1` to A and `balance2` to B, keep blend/cuts with each lane, deduplicate only the cab level, and keep unknown controls in their source lane. Return `null` for non-amp/cab blocks.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -171,7 +171,7 @@ git commit -m "feat: add compact searchable model picker"
 
 - [ ] **Step 1: Write failing SSR tests**
 
-Assert the amp editor renders two `.lane-card` elements, both model names, the stereo strip, and no `DUAL AMP` group label. Assert the cab editor renders "Shared", "affects both IRs", IR A/IR B, shared Level/Mix, and two pan rows. Assert a disabled lane B gets `lane-card--off`.
+Assert the amp editor renders two `.lane-card` elements, both model names, the stereo strip, and no `DUAL AMP` group label. Assert the cab editor renders "Shared", "affects both IRs", IR A/IR B, shared Level, Blend/Low cut/High cut on both lanes, and two pan rows. Assert a disabled lane B gets `lane-card--off`.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 

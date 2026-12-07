@@ -1511,15 +1511,40 @@
 }
 
 .dual-block__shared-controls {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
-  gap: 8px 6px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.dual-block__shared-controls .control-select {
-  grid-column: span 2;
+.dual-block__shared-controls .control-select,
+.dual-block__shared-controls .control-text {
   padding-top: 0;
+}
+
+.shared-row {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 58px;
+  align-items: center;
+  gap: 8px;
+}
+
+.shared-row__label {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.shared-row__range {
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.shared-row__value {
+  color: var(--text-2);
+  font-size: 9px;
+  text-align: right;
 }
 
 .stereo-strip__rows {

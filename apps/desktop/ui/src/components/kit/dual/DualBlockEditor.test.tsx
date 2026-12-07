@@ -37,17 +37,17 @@ describe('DualBlockEditor', () => {
     expect(markup).not.toContain('DUAL AMP');
   });
 
-  it('renders cab shared controls once and keeps IR A/IR B separate', () => {
+  it('keeps cab cuts and blend on both IRs while level stays shared', () => {
     const markup = render(cab);
 
     expect(markup).toContain('IR A');
     expect(markup).toContain('IR B');
     expect(markup).toContain('Shared');
     expect(markup).toContain('affects both IRs');
-    expect(markup).toContain('Level');
-    expect(markup).toContain('Blend');
     expect(markup.match(/>Level</g)).toHaveLength(1);
-    expect(markup.match(/>Blend</g)).toHaveLength(1);
+    expect(markup.match(/>Blend</g)).toHaveLength(2);
+    expect(markup.match(/>Low cut</g)).toHaveLength(2);
+    expect(markup.match(/>High cut</g)).toHaveLength(2);
     expect(markup).toContain('aria-label="IR A pan"');
     expect(markup).toContain('aria-label="IR B pan"');
   });

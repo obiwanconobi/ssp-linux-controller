@@ -22,7 +22,7 @@ export interface DualBlockLayout {
   shared: Control[];
 }
 
-const CAB_SHARED = new Set(['lvl', 'blend', 'locut', 'hicut']);
+const CAB_SHARED = new Set(['lvl']);
 
 const canonical = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -50,9 +50,9 @@ const modelOptions = (model: string | undefined, options: string[] | undefined):
 
 /**
  * The firmware groups controls by editor folder, not by signal lane. In
- * particular, `nam2` can own both pan controls and `ir2` can repeat the cab's
- * shared cuts. Classify by control identity/name so the UI can show lane
- * controls and shared controls where they belong.
+ * particular, `nam2` can own both pan controls and `ir2` repeats the cab's cuts
+ * and blend for the second IR. Classify by control identity/name so the UI can
+ * show each lane's own controls and the genuinely shared controls.
  */
 export const dualBlockLayout = (block: Block): DualBlockLayout | null => {
   if (block.family !== 'amp' && block.family !== 'cab') return null;

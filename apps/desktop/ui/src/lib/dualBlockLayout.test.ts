@@ -115,7 +115,7 @@ describe('dualBlockLayout', () => {
     expect(layout.laneB?.controls.some((item) => item.name.startsWith('pan'))).toBe(false);
   });
 
-  it('deduplicates cab shared controls and assigns balance1/balance2 per lane', () => {
+  it('keeps cab cuts and blend per lane and assigns balance1/balance2 per lane', () => {
     const block = baseBlock({
       id: 'root\\app\\ir',
       label: 'IR / Cabinet',
@@ -150,14 +150,19 @@ describe('dualBlockLayout', () => {
 
     const layout = dualBlockLayout(block)!;
 
-    expect(layout.shared.map((item) => item.id)).toEqual([
-      'root\\app\\ir\\lvl',
-      'root\\app\\ir\\blend',
-      'root\\app\\ir\\lo_cut',
-      'root\\app\\ir\\hi_cut',
+    expect(layout.shared.map((item) => item.id)).toEqual(['root\\app\\ir\\lvl']);
+    expect(layout.laneA.controls.map((item) => item.name)).toEqual([
+      'blend',
+      'lo_cut',
+      'hi_cut',
+      'balance1',
     ]);
-    expect(layout.laneA.controls.map((item) => item.name)).toEqual(['balance1']);
-    expect(layout.laneB?.controls.map((item) => item.name)).toEqual(['balance2']);
+    expect(layout.laneB?.controls.map((item) => item.name)).toEqual([
+      'lo_cut',
+      'hi_cut',
+      'blend',
+      'balance2',
+    ]);
     expect(layout.panA?.id).toBe('root\\app\\ir\\ir2\\pan1');
     expect(layout.panB?.id).toBe('root\\app\\ir\\ir2\\pan2');
     expect(layout.laneB?.model).toBe('B');
@@ -168,11 +173,21 @@ describe('dualBlockLayout', () => {
     const layout = dualBlockLayout(cab)!;
 
     expect(layout.mode).toBe('single');
-    expect(layout.shared.map((item) => item.name)).toEqual(['lvl', 'blend']);
+    expect(layout.shared.map((item) => item.name)).toEqual(['lvl']);
     expect(layout.panA?.id).toBe('cab.pan');
     expect(layout.panB?.id).toBe('cab.ir2.pan');
-    expect(layout.laneA.controls.map((item) => item.name)).toEqual(['balance1']);
-    expect(layout.laneB?.controls.map((item) => item.name)).toEqual(['balance2']);
+    expect(layout.laneA.controls.map((item) => item.name)).toEqual([
+      'blend',
+      'balance1',
+      'lo_cut',
+      'hi_cut',
+    ]);
+    expect(layout.laneB?.controls.map((item) => item.name)).toEqual([
+      'blend',
+      'balance2',
+      'lo_cut',
+      'hi_cut',
+    ]);
     expect(layout.laneB?.model).toBe('TJ3 57');
   });
 

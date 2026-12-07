@@ -46,8 +46,8 @@ The new layout must make three things obvious at a glance:
 - **Pan semantics:** pan A and pan B are per-lane values. They are rendered
   together in a shared "Stereo image" strip because they only make sense as a
   pair.
-- **Cab split:** level, mix/blend, low cut, and high cut are cab-wide (shared).
-  IR selection and balance are per lane. Pan is the stereo pair.
+- **Cab split:** level is cab-wide (shared). IR selection, balance, blend,
+  low cut, and high cut are per lane. Pan is the stereo pair.
 
 ## Current-state findings
 
@@ -91,11 +91,12 @@ CAB · Stereo IR                               [Presets] [On] [⋯]
 
 ┌ IR A ─────────────────────────┐  ┌ IR B ───────────── [On] ┐
 │ TJ3 58BND310              ▾   │  │ TJ3 57              ▾  │
-│ [Balance]                     │  │ [Balance]              │
+│ [Blend] [Balance]             │  │ [Blend] [Balance]      │
+│ [Low cut] [High cut]          │  │ [Low cut] [High cut]   │
 └───────────────────────────────┘  └────────────────────────┘
 
 SHARED · affects both IRs
-[Level -3.5 dB]  [Mix 38%]  [Low cut 80 Hz]  [High cut 9 kHz]
+[Level -3.5 dB]
 
 STEREO IMAGE · affects both IRs
 A   L ──────●────────── R   -20
@@ -175,9 +176,9 @@ Rules:
 - Cab pans: same rule, including `pan1` and `pan2` inside the `ir2` group.
 - Cab balances: `balance1` belongs to lane A, `balance2` to lane B. A generic
   `balance` belongs to the lane that owns it.
-- Cab shared: `lvl`, `blend`, `lo_cut`/`locut`, `hi_cut`/`hicut`. Deduplicate
-  by canonical name, prefer the lane A control, and remove shared controls from
-  both lane control lists.
+- Cab shared: `lvl` only. Blend and the cuts stay with the lane whose group owns
+  them; the `ir2` group repeats the names for lane B but uses distinct paths.
+  Keep both copies instead of deduplicating by name.
 - Unknown controls stay in the lane whose group they came from. This is the
   safety net for firmware variants.
 - Amps have no shared control list in this pass (only the pan pair).
@@ -207,7 +208,7 @@ Rules:
 - Unit-test `dualBlockLayout` against:
   - demo amp and cab;
   - a hardware-shaped amp where `pan1`/`pan2` live in the `nam2` group;
-  - a hardware-shaped cab with duplicated `lo_cut`/`hi_cut`/`blend` and
+  - a hardware-shaped cab with repeated `lo_cut`/`hi_cut`/`blend` and
     `balance1`/`balance2` in the stereo group;
   - a block with no second lane.
 - SSR-test `ModelPicker` trigger markup and the search filter.
