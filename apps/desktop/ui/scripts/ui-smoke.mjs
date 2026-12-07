@@ -282,17 +282,23 @@ try {
 
   await page.locator('.nav-tab', { hasText: 'Board' }).click();
   await page.locator('.signal-chain .pedal', { hasText: 'AMP / NAM' }).click();
-  await page.waitForSelector('.inspector-group__model');
-  await page.locator('.inspector').evaluate((element) => element.scrollTo(0, element.scrollHeight));
-  const dualType = page.locator('.inspector-group__model .segmented');
-  await dualType.getByRole('button', { name: 'Parametric NAM' }).click();
+  await page.waitForSelector('.dual-block__lanes .lane-card--b');
+  const dualType = page.locator('.lane-card--b .lane-card__type');
+  await dualType.getByTitle('Parametric NAM').click();
   await page.waitForTimeout(150);
   assert(
-    (await page.locator('.inspector-group__model .inspector__model-select option').allTextContents()).some(
-      (option) => option.includes('PNAM'),
-    ),
-    'Dual Amp inspector did not switch to the Parametric NAM model list',
+    (await page.locator('.lane-card--b .model-picker__tag').innerText()).includes('P-NAM'),
+    'Dual Amp lane B did not switch to the Parametric NAM list',
   );
+  await page.locator('.lane-card--b .model-picker__trigger').click();
+  await page.waitForSelector('.model-picker__menu');
+  assert(
+    (await page.locator('.model-picker__option').allTextContents()).some((option) =>
+      option.includes('PNAM'),
+    ),
+    'Dual Amp lane B model picker did not show the Parametric NAM models',
+  );
+  await page.keyboard.press('Escape');
   await dualType.getByRole('button', { name: 'NAM', exact: true }).click();
 
   await page.locator('.nav-tab', { hasText: 'Global EQ' }).click();

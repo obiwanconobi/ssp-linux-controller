@@ -11,10 +11,10 @@ import {
 import { isMobileRuntime } from '../../ipc/client';
 import { parametricEqModel } from '../../lib/parametricEq';
 import { useAppStore } from '../../stores/useAppStore';
-import type { Block, Control, ControlGroup } from '../../types';
+import type { Block, ControlGroup } from '../../types';
 import { BlockPresetsMenu } from './BlockPresetsMenu';
-import { ControlLinkBadge, ControlLinkMenu, isLinkableControl } from './ControlLinkMenu';
-import { Knob } from './Knob';
+import { ControlField } from './ControlField';
+import { DualBlockEditor } from './dual/DualBlockEditor';
 import { ParametricEqPanel } from './ParametricEqPanel';
 
 /** Parametric EQ bands are rendered by `ParametricEqPanel`, never as linkable rows. */
@@ -35,40 +35,6 @@ const familyLabel: Record<Block['family'], string> = {
   reverb: 'Verb',
   vxamp: 'VXAMP',
   utility: 'Utility',
-};
-
-const Continuous = ({
-  control,
-  pending,
-  onChange,
-  size = 'lg',
-  linkable = false,
-}: {
-  control: Control;
-  pending: boolean;
-  onChange: (value: number) => void;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
-  linkable?: boolean;
-}) => {
-  const knob = (
-    <div className="control-field">
-      <Knob
-        control={control}
-        size={size}
-        pending={pending}
-        onChange={onChange}
-        label={control.label}
-      />
-    </div>
-  );
-  if (!linkable || !isLinkableControl(control)) return knob;
-  return (
-    <div className="control-field-wrap">
-      {knob}
-      <ControlLinkBadge control={control} />
-      <ControlLinkMenu control={control} />
-    </div>
-  );
 };
 
 const Segmented = ({
@@ -105,73 +71,6 @@ const Segmented = ({
     </div>
   </div>
 );
-
-const ControlField = ({
-  control,
-  pending,
-  onChange,
-  linkable = false,
-}: {
-  control: Control;
-  pending: boolean;
-  onChange: (value: number | string | boolean) => void;
-  linkable?: boolean;
-}) => {
-  if (control.kind === 'float' || control.kind === 'pfloat' || control.kind === 'number') {
-    return (
-      <Continuous
-        control={control}
-        pending={pending}
-        linkable={linkable}
-        onChange={(value) => onChange(value)}
-      />
-    );
-  }
-  if (control.kind === 'enum' || control.kind === 'choice') {
-    return (
-      <label className="control-select">
-        <span className="field-label">{control.label}</span>
-        <select
-          className="select"
-          value={String(control.value)}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          {(control.options ?? []).map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-      </label>
-    );
-  }
-  if (control.kind === 'bool') {
-    return (
-      <button
-        type="button"
-        role="switch"
-        className="switch control-switch"
-        aria-checked={Boolean(control.value)}
-        onClick={() => onChange(!control.value)}
-      >
-        <span className="switch__track">
-          <span className="switch__thumb" />
-        </span>
-        <span>{control.label}</span>
-      </button>
-    );
-  }
-  return (
-    <label className="control-text">
-      <span className="field-label">{control.label}</span>
-      <input
-        className="input"
-        value={String(control.value)}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
-  );
-};
 
 const GroupSection = ({
   group,
@@ -307,6 +206,8 @@ export const Inspector = ({
   const pending = new Set(useAppStore((state) => state.pending));
   const setControl = useAppStore((state) => state.setControl);
   const setBlockModel = useAppStore((state) => state.setBlockModel);
+  const setLaneModel = useAppStore((state) => state.setLaneModel);
+  const setLaneEnabled = useAppStore((state) => state.setLaneEnabled);
   const toggleBlock = useAppStore((state) => state.toggleBlock);
   const setLink = useAppStore((state) => state.setLink);
   const removeBlock = useAppStore((state) => state.removeBlock);
@@ -351,10 +252,27 @@ export const Inspector = ({
       !blocks.some((existing) => existing.id === item.id || existing.label === item.label),
   );
   const parametricEq = parametricEqModel(block);
+  const dual = block.family === 'amp' || block.family === 'cab';
+  const laneGroupId = block.secondLane?.id;
+  const isLaneGroup = (id: string): boolean => {
+    if (!dual) return false;
+    if (id === laneGroupId) return true;
+    const name = id.split('\\').pop();
+    return name === 'nam2' || name === 'ir2';
+  };
   const visibleGroups = block.groups.filter(
-    (group) => group.id !== parametricEq?.group.id,
+    (group) => group.id !== parametricEq?.group.id && !isLaneGroup(group.id),
   );
   const linkable = !isParametricEqBlock(block);
+  const subLabel = dual
+    ? `${block.family === 'amp' ? 'Dual NAM' : 'Stereo IR'} · ${
+        block.secondLane
+          ? block.secondLane.enabled
+            ? '2 lanes active'
+            : 'lane 2 bypassed'
+          : 'single lane'
+      }`
+    : `${block.controls.length + block.groups.length} controls`;
 
   const toggleGroup = (id: string, value: boolean) => {
     if (id.endsWith('on_off')) {
@@ -388,7 +306,7 @@ export const Inspector = ({
           <div>
             <h2 className="inspector__title">{block.label}</h2>
             <p className="inspector__sub">
-              {block.controls.length + block.groups.length} controls
+              {subLabel}
               {block.fixed && ' · fixed slot'}
             </p>
           </div>
@@ -480,7 +398,7 @@ export const Inspector = ({
         </div>
       </header>
 
-      {(showType || block.modelOptions) && (
+      {!dual && (showType || block.modelOptions) && (
         <div className="inspector__selectors">
           {showType && typeControl && (
             <Segmented
@@ -514,7 +432,24 @@ export const Inspector = ({
         </div>
       )}
 
-      {block.family === 'amp' && !mobile && !isMobileRuntime() && (
+      {dual && (
+        <DualBlockEditor
+          block={block}
+          pending={pending}
+          linkable={linkable}
+          onControl={setControl}
+          onModel={(model) => setBlockModel(block.id, model)}
+          onLaneModel={(model) => setLaneModel(block.id, model)}
+          onLaneEnabled={(enabled) => setLaneEnabled(block.id, enabled)}
+          onOpenAmpRoom={
+            block.family === 'amp' && !mobile && !isMobileRuntime()
+              ? () => setView('amp')
+              : undefined
+          }
+        />
+      )}
+
+      {!dual && block.family === 'amp' && !mobile && !isMobileRuntime() && (
         <button type="button" className="inspector__focus" onClick={() => setView('amp')}>
           <Boxes size={13} />
           Open amp room
@@ -522,33 +457,35 @@ export const Inspector = ({
         </button>
       )}
 
-      <div className="control-grid">
-        {block.controls
-          .filter(
-            (control) =>
-              control.id !== block.modelControlId &&
-              control.id !== typeControl?.id &&
-              control.visible !== false,
-          )
-          .map((control) => (
+      {!dual && (
+        <div className="control-grid">
+          {block.controls
+            .filter(
+              (control) =>
+                control.id !== block.modelControlId &&
+                control.id !== typeControl?.id &&
+                control.visible !== false,
+            )
+            .map((control) => (
+              <ControlField
+                key={control.id}
+                control={control}
+                pending={pending.has(control.id)}
+                linkable={linkable}
+                onChange={(value) => setControl(control.id, value)}
+              />
+            ))}
+          {modelControl && (
             <ControlField
-              key={control.id}
-              control={control}
-              pending={pending.has(control.id)}
+              key={modelControl.id}
+              control={modelControl}
+              pending={pending.has(modelControl.id)}
               linkable={linkable}
-              onChange={(value) => setControl(control.id, value)}
+              onChange={(value) => setControl(modelControl.id, value)}
             />
-          ))}
-        {modelControl && (
-          <ControlField
-            key={modelControl.id}
-            control={modelControl}
-            pending={pending.has(modelControl.id)}
-            linkable={linkable}
-            onChange={(value) => setControl(modelControl.id, value)}
-          />
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {parametricEq && <ParametricEqPanel block={block} />}
 
