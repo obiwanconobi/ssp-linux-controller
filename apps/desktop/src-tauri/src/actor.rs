@@ -622,7 +622,13 @@ impl Actor {
             return;
         }
         let network = self.is_network();
-        let browse = network && now.duration_since(self.last_browse) >= NETWORK_BROWSE_INTERVAL;
+        // A full browse can block for BROWSE_TIMEOUT. While the link is
+        // already failing, keep probing with the short `read root` poll so
+        // the strike counter can reach a decision instead of spending the
+        // whole budget inside browse timeouts.
+        let browse = network
+            && self.consecutive_errors == 0
+            && now.duration_since(self.last_browse) >= NETWORK_BROWSE_INTERVAL;
 
         let result = {
             let Some(device) = self.device.as_mut() else {
@@ -2204,6 +2210,47 @@ mod tests {
             node_count: 0,
             auth: Default::default(),
         }
+    }
+
+    /// A transport whose link is already gone: every command write fails.
+    struct OffTransport;
+
+    impl Transport for OffTransport {
+        fn description(&self) -> String {
+            "off test link".to_string()
+        }
+
+        fn open(&mut self) -> Result<(), ProtocolError> {
+            Ok(())
+        }
+
+        fn close(&mut self) {}
+
+        fn write_all(&mut self, _bytes: &[u8]) -> Result<(), ProtocolError> {
+            Err(ProtocolError::Io("the device is off".to_string()))
+        }
+
+        fn read(&mut self, _buffer: &mut [u8], _timeout: Duration) -> Result<usize, ProtocolError> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_failed_browse_refresh_reports_the_link_as_lost() {
+        let mut actor = test_actor();
+        actor.device = Some(Device::new(OffTransport));
+        actor.last_info = Some(test_info());
+        actor.connected.store(true, Ordering::SeqCst);
+        actor.last_poll = Instant::now() - Duration::from_secs(10);
+        actor.last_browse = Instant::now() - Duration::from_secs(10);
+
+        actor.tick();
+
+        assert!(
+            actor.device.is_none(),
+            "a refresh where nothing answered must close the connection"
+        );
+        assert!(!actor.connected.load(Ordering::SeqCst));
     }
 
     #[test]

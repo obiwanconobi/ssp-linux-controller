@@ -241,6 +241,18 @@ pub struct Device {
     auth_nonce: Option<String>,
 }
 
+/// Preserve a connection-loss failure over a plain timeout so callers can
+/// disconnect immediately instead of waiting out the poll strike counter.
+fn keep_worst_failure(slot: &mut Option<ProtocolError>, error: ProtocolError) {
+    let fatal = matches!(
+        error,
+        ProtocolError::Io(_) | ProtocolError::ConnectionClosed | ProtocolError::NotConnected
+    );
+    if slot.is_none() || fatal {
+        *slot = Some(error);
+    }
+}
+
 impl Device {
     pub fn new(transport: impl Transport + 'static) -> Self {
         let transport = Box::new(transport);
@@ -554,14 +566,40 @@ impl Device {
     }
 
     pub fn refresh_full_state(&mut self) -> Result<DeviceSnapshot, ProtocolError> {
+        // Every read below is individually best-effort so older firmware that
+        // lacks `browse root` (or some fallback paths) still refreshes. But a
+        // refresh where *nothing* answered means the link is gone; swallowing
+        // that made the network poll keep reporting a powered-off pedal as
+        // connected. Keep the most severe failure so the caller can decide
+        // between immediate loss and the timeout strike counter.
+        let mut first_error: Option<ProtocolError> = None;
+        let mut received = false;
+
         let browsed = match self.browse_root() {
-            Ok(count) => count,
+            Ok(count) => {
+                received = count > 0;
+                count
+            }
             Err(error) => {
                 tracing::warn!(%error, "browse root unavailable; trying read root");
+                first_error = Some(error);
                 0
             }
         };
-        let _ = self.read_root();
+        match self.read_root() {
+            Ok(_) => received = true,
+            Err(error) => {
+                keep_worst_failure(&mut first_error, error);
+                if browsed == 0 {
+                    // `browse root` and `read root` both went unanswered, so
+                    // the link is not delivering frames. Probing individual
+                    // paths only burns another 7 s of timeouts.
+                    if let Some(error) = first_error.take() {
+                        return Err(error);
+                    }
+                }
+            }
+        }
         if browsed == 0 {
             for path in [
                 r"root\app\preset",
@@ -574,7 +612,15 @@ impl Device {
                 r"root\usb\_status",
                 IR_PATH,
             ] {
-                let _ = self.read_path(path, Duration::from_millis(800));
+                match self.read_path(path, Duration::from_millis(800)) {
+                    Ok(_) => received = true,
+                    Err(error) => keep_worst_failure(&mut first_error, error),
+                }
+            }
+        }
+        if !received {
+            if let Some(error) = first_error {
+                return Err(error);
             }
         }
         self.revision += 1;
@@ -3252,6 +3298,37 @@ mod tests {
         let mut bytes = text.into_bytes();
         bytes.push(0);
         bytes
+    }
+
+    /// A transport whose link is already gone: every command write fails.
+    struct DeadTransport;
+
+    impl Transport for DeadTransport {
+        fn description(&self) -> String {
+            "dead test link".to_string()
+        }
+
+        fn open(&mut self) -> Result<(), ProtocolError> {
+            Ok(())
+        }
+
+        fn close(&mut self) {}
+
+        fn write_all(&mut self, _bytes: &[u8]) -> Result<(), ProtocolError> {
+            Err(ProtocolError::Io("the device is off".to_string()))
+        }
+
+        fn read(&mut self, _buffer: &mut [u8], _timeout: Duration) -> Result<usize, ProtocolError> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn refresh_full_state_reports_a_dead_transport() {
+        let mut device = Device::new(DeadTransport);
+        device.transport.open().unwrap();
+        let error = device.refresh_full_state().unwrap_err();
+        assert!(matches!(error, ProtocolError::Io(_)), "{error}");
     }
 
     fn dwrite_steps(prepared: &PreparedUpload) -> Vec<Step> {
