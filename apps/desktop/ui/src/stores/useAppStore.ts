@@ -303,6 +303,27 @@ const snapshotOf = (state: AppStore): Snapshot => ({
 const now = () =>
   new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
+const activityReport = (activity: ActivityEntry[]) => {
+  const lines = ['', 'activity log (newest first):'];
+  if (activity.length === 0) {
+    lines.push('- no activity recorded');
+    return lines.join('\n');
+  }
+  for (const entry of activity) {
+    const tone = entry.tone ?? 'neutral';
+    const [first, ...rest] = (entry.detail ?? '').split(/\r?\n/);
+    lines.push(
+      entry.detail
+        ? `- ${entry.time} [${tone}] ${entry.title} — ${first}`
+        : `- ${entry.time} [${tone}] ${entry.title}`,
+    );
+    for (const line of rest) {
+      lines.push(`  ${line}`);
+    }
+  }
+  return lines.join('\n');
+};
+
 const toastId = { current: 1 };
 const desktopRuntime = isTauriRuntime();
 
@@ -4728,6 +4749,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
             `state: ${state.connection.connected ? 'connected' : 'offline'}`,
           ].join('\n');
         }
+        text = `${text}\n${activityReport(get().activity)}`;
         let copied = false;
         try {
           if (navigator.clipboard?.writeText) {

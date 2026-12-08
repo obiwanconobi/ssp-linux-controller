@@ -108,6 +108,13 @@ const client = {
   setMidiPcMap: vi.fn(
     async (): Promise<MidiPcMapApplyResult> => ({ status: 'applied', snapshot: fixture.snapshot }),
   ),
+  copyDiagnostics: vi.fn(async () =>
+    [
+      'StompStation PRO diagnostic report',
+      'transport: network 127.0.0.1:45678',
+      'connection: connected',
+    ].join('\n'),
+  ),
 };
 
 vi.mock('../ipc/client', () => ({
@@ -350,6 +357,52 @@ describe('device connection integration', () => {
       .getState()
       .activity.find((entry) => entry.title === 'Preset import failed');
     expect(failure?.detail).toContain('preset upload failed');
+  });
+
+  it('includes the full activity log in the copied diagnostic report', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    useAppStore.setState({
+      activity: [
+        {
+          id: 'activity-test',
+          time: '12:34',
+          title: 'Preset import failed',
+          detail: 'bundle manifest is invalid\nunsupported bundle version "1.5.12"',
+          tone: 'bad',
+        },
+      ],
+    });
+
+    useAppStore.getState().copyDiagnostics();
+
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const report = writeText.mock.calls[0][0];
+    expect(report).toContain('activity log (newest first):');
+    expect(report).toContain(
+      '- 12:34 [bad] Preset import failed — bundle manifest is invalid\n  unsupported bundle version "1.5.12"',
+    );
+  });
+
+  it('reports an empty activity log without a dangling heading', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    useAppStore.setState({ activity: [] });
+
+    useAppStore.getState().copyDiagnostics();
+
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain(
+      'activity log (newest first):\n- no activity recorded',
+    );
   });
 
   it('refreshes on resume but respects an explicit disconnect', async () => {
