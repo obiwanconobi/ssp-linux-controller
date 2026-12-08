@@ -740,6 +740,33 @@ root\app\output\pst\level:{"value":0.000000}
 
         manifest.version = "not-a-version".to_string();
         assert!(write_bundle_to_vec(&manifest, &preset_bytes(), &dependencies).is_err());
+
+        manifest.version = String::new();
+        assert!(write_bundle_to_vec(&manifest, &preset_bytes(), &dependencies).is_err());
+    }
+
+    #[test]
+    fn rejects_a_manifest_without_a_version() {
+        let manifest = serde_json::json!({
+            "applicationName": APPLICATION_NAME,
+            "author": AUTHOR,
+            "preset": {
+                "name": "Brave",
+                "extension": "pst",
+                "nodePath": r"root\presets",
+                "archivePath": "preset/Brave.pst"
+            },
+            "dependencies": []
+        });
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file(MANIFEST_PATH, SimpleFileOptions::default())
+            .unwrap();
+        writer
+            .write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        assert!(matches!(read_bundle(&bytes), Err(BundleError::Manifest(_))));
     }
 
     #[test]

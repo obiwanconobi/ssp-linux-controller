@@ -375,6 +375,12 @@ describe('device connection integration', () => {
           detail: 'bundle manifest is invalid\nunsupported bundle version "1.5.12"',
           tone: 'bad',
         },
+        {
+          id: 'activity-test-no-detail',
+          time: '12:30',
+          title: 'Device synced',
+          tone: 'good',
+        },
       ],
     });
 
@@ -386,6 +392,8 @@ describe('device connection integration', () => {
     expect(report).toContain(
       '- 12:34 [bad] Preset import failed — bundle manifest is invalid\n  unsupported bundle version "1.5.12"',
     );
+    expect(report).toContain('\n- 12:30 [good] Device synced');
+    expect(report).not.toContain('Device synced —');
   });
 
   it('reports an empty activity log without a dangling heading', async () => {
