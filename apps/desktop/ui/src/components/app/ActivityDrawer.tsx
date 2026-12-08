@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Activity, Copy, X } from 'lucide-react';
+import { ActivityList } from '../kit/ActivityList';
 import { useAppStore } from '../../stores/useAppStore';
 
 export const ActivityDrawer = () => {
@@ -36,18 +37,7 @@ export const ActivityDrawer = () => {
               <Copy size={12} /> Copy report
             </button>
           </div>
-          <ul className="activity-list activity-list--full">
-            {activity.map((entry) => (
-              <li key={entry.id} className="activity-item">
-                <span className={`activity-dot activity-dot--${entry.tone ?? 'neutral'}`} aria-hidden="true" />
-                <div className="activity-item__body">
-                  <strong>{entry.title}</strong>
-                  {entry.detail && <span>{entry.detail}</span>}
-                </div>
-                <span className="activity-item__time mono">{entry.time}</span>
-              </li>
-            ))}
-          </ul>
+          <ActivityList entries={activity} />
           <footer className="activity-drawer__foot">
             <span className="hint">Session log · newest 80 entries · no payloads</span>
           </footer>

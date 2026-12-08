@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { ActivityList } from '../../components/kit/ActivityList';
 import { Knob } from '../../components/kit/Knob';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
 import type {
@@ -1522,18 +1523,7 @@ export const SettingsView = () => {
                   </div>
                   <Keyboard size={15} />
                 </header>
-                <ul className="activity-list activity-list--full">
-                  {activity.slice(0, 8).map((entry) => (
-                    <li key={entry.id} className="activity-item">
-                      <span className={`activity-dot activity-dot--${entry.tone ?? 'neutral'}`} aria-hidden="true" />
-                      <div className="activity-item__body">
-                        <strong>{entry.title}</strong>
-                        {entry.detail && <span>{entry.detail}</span>}
-                      </div>
-                      <span className="activity-item__time mono">{entry.time}</span>
-                    </li>
-                  ))}
-                </ul>
+                <ActivityList entries={activity.slice(0, 8)} />
               </section>
             </>
           )}

@@ -38,6 +38,7 @@ import {
   rememberDirectoryForPath,
 } from '../../lib/recentPaths';
 import { uploadTargetPath } from '../../lib/uploads';
+import { ActivityList } from '../../components/kit/ActivityList';
 import { VirtualRows } from '../../components/kit/VirtualRows';
 import { useAppStore } from '../../stores/useAppStore';
 import type { LibraryList, LibrarySlot, UploadTask } from '../../types';
@@ -1912,18 +1913,7 @@ export const LibraryView = () => {
             </div>
             <Activity size={16} />
           </header>
-          <ul className="activity-list activity-list--full">
-            {activity.map((entry) => (
-              <li key={entry.id} className="activity-item">
-                <span className={`activity-dot activity-dot--${entry.tone ?? 'neutral'}`} aria-hidden="true" />
-                <div className="activity-item__body">
-                  <strong>{entry.title}</strong>
-                  {entry.detail && <span>{entry.detail}</span>}
-                </div>
-                <span className="activity-item__time mono">{entry.time}</span>
-              </li>
-            ))}
-          </ul>
+          <ActivityList entries={activity} />
         </section>
       )}
 

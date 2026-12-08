@@ -1,5 +1,6 @@
 import { CircleDot, Usb, Wifi } from 'lucide-react';
 import { useAppStore } from '../../stores/useAppStore';
+import { ActivityList } from './ActivityList';
 
 export const UtilityRail = () => {
   const activity = useAppStore((state) => state.activity);
@@ -99,18 +100,7 @@ export const UtilityRail = () => {
           <span className="eyebrow">Activity</span>
           <span className="mono utility-card__count">{activity.length} entries</span>
         </header>
-        <ul className="activity-list activity-list--compact">
-          {activity.slice(0, 6).map((entry) => (
-            <li key={entry.id} className="activity-item">
-              <span className={`activity-dot activity-dot--${entry.tone ?? 'neutral'}`} aria-hidden="true" />
-              <div className="activity-item__body">
-                <strong>{entry.title}</strong>
-                {entry.detail && <span>{entry.detail}</span>}
-              </div>
-              <span className="activity-item__time mono">{entry.time}</span>
-            </li>
-          ))}
-        </ul>
+        <ActivityList entries={activity.slice(0, 6)} variant="compact" />
         <button
           type="button"
           className="btn btn--ghost btn--sm utility-card__action"
