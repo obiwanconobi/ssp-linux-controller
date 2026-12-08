@@ -317,9 +317,9 @@ fn validate_manifest(manifest: &BundleManifest) -> Result<(), BundleError> {
         .split('.')
         .next()
         .and_then(|value| value.parse::<u32>().ok());
-    if major != Some(2) {
+    if !matches!(major, Some(1 | 2)) {
         return Err(BundleError::Manifest(format!(
-            "unsupported bundle version {:?}; this build imports 2.x bundles",
+            "unsupported bundle version {:?}; this build imports 1.x and 2.x bundles",
             manifest.version
         )));
     }
@@ -724,9 +724,28 @@ root\app\output\pst\level:{"value":0.000000}
     }
 
     #[test]
+    fn accepts_official_one_x_bundle_versions() {
+        let (mut manifest, dependencies) = bundle();
+        manifest.version = "1.5.12".to_string();
+        let bytes = write_bundle_to_vec(&manifest, &preset_bytes(), &dependencies).unwrap();
+        let loaded = read_bundle(&bytes).unwrap();
+        assert_eq!(loaded.manifest.version, "1.5.12");
+    }
+
+    #[test]
+    fn still_rejects_unknown_bundle_majors() {
+        let (mut manifest, dependencies) = bundle();
+        manifest.version = "3.0.0".to_string();
+        assert!(write_bundle_to_vec(&manifest, &preset_bytes(), &dependencies).is_err());
+
+        manifest.version = "not-a-version".to_string();
+        assert!(write_bundle_to_vec(&manifest, &preset_bytes(), &dependencies).is_err());
+    }
+
+    #[test]
     fn rejects_wrong_dependency_kinds_and_manifest_versions() {
         let (mut manifest, dependencies) = bundle();
-        manifest.version = "1.9.0".to_string();
+        manifest.version = "3.9.0".to_string();
         assert!(write_bundle_to_vec(&manifest, &preset_bytes(), &dependencies).is_err());
 
         let (mut manifest, mut dependencies) = bundle();

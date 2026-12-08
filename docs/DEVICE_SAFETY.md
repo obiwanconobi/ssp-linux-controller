@@ -188,9 +188,9 @@ dwrite <listPath>:{"index":N,"chunk":-1,"value":"00" * 128}
 Preset bundle import writes dependencies first and the preset payload last. The
 import path is deliberately narrower than a generic list uploader:
 
-- `bdinfo.json` must name `StompStation`/`StompStation PRO`, a `2.x` version,
-  `root\presets`, a `.pst` entry under `preset/`, and dependencies that resolve
-  to one of the six capture lists.
+- `bdinfo.json` must name `StompStation`/`StompStation PRO`, a `1.x` or `2.x`
+  version, `root\presets`, a `.pst` entry under `preset/`, and dependencies that
+  resolve to one of the six capture lists.
 - Archive entries are regular relative paths only. Absolute paths, `..`,
   backslashes, duplicate entries, undeclared entries, and any path outside
   `bdinfo.json`, `preset/`, or `dependencies/` are rejected before a device
