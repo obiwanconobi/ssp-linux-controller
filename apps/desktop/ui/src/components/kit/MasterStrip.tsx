@@ -3,6 +3,7 @@ import { useAppStore } from '../../stores/useAppStore';
 import type { Control } from '../../types';
 import { Knob } from './Knob';
 import { LevelMeter } from './LevelMeter';
+import { PresetColorPicker } from './PresetColorPicker';
 
 const asControl = (
   id: string,
@@ -30,6 +31,7 @@ const asControl = (
 export const MasterStrip = () => {
   const master = useAppStore((state) => state.master);
   const setMaster = useAppStore((state) => state.setMaster);
+  const setPresetColor = useAppStore((state) => state.setPresetColor);
   const edited = useAppStore((state) => state.save.edited);
   const saving = useAppStore((state) => state.save.saving);
   const savePreset = useAppStore((state) => state.savePreset);
@@ -150,6 +152,16 @@ export const MasterStrip = () => {
           </button>
         </div>
       </div>
+      {master.presetColor && master.presetColorId && (
+        <div className="master-strip__group master-strip__color">
+          <span className="eyebrow">LED</span>
+          <PresetColorPicker
+            value={master.presetColor}
+            pending={pending.has('master.presetColor')}
+            onChange={(color) => setPresetColor(color)}
+          />
+        </div>
+      )}
       <div className="master-strip__group master-strip__tempo">
         <span className="eyebrow">Tempo</span>
         <div className="tempo-readout">

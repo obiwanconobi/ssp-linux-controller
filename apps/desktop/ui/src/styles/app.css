@@ -1908,6 +1908,50 @@
   align-items: flex-start;
 }
 
+.master-strip__color {
+  align-items: flex-start;
+}
+
+.preset-color {
+  position: relative;
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+
+.preset-color__swatch {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  border: 1px solid var(--hairline);
+  background: var(--preset-color);
+  box-shadow:
+    0 0 8px color-mix(in srgb, var(--preset-color) 55%, transparent),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.18);
+}
+
+.preset-color__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.preset-color__input:disabled {
+  cursor: wait;
+}
+
+.preset-color:focus-within .preset-color__swatch {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .master-strip__meters {
   flex: 1 1 auto;
   display: flex;
