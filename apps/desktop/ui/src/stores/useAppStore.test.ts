@@ -360,6 +360,68 @@ describe('device connection integration', () => {
     expect(useAppStore.getState().master.presetColor).toBe('00aa00');
   });
 
+  it('keeps the new preset LED colour when a stale poll arrives during the write', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const colourPath = 'root\\app\\output\\pst\\color';
+    useAppStore.setState({
+      master: {
+        ...useAppStore.getState().master,
+        presetColor: '00aa00',
+        presetColorId: colourPath,
+      },
+    });
+
+    const stale = structuredClone(fixture.snapshot);
+    stale.master.preset_color = { id: colourPath, value: '00aa00' };
+    stale.revision = useAppStore.getState().save.revision;
+    const written = structuredClone(stale);
+    written.master.preset_color = { id: colourPath, value: 'ff0000' };
+    written.revision = stale.revision + 1;
+
+    let resolveWrite: ((snapshot: RustSnapshot) => void) | undefined;
+    client.setControl.mockImplementationOnce(
+      () =>
+        new Promise<RustSnapshot>((resolve) => {
+          resolveWrite = resolve;
+        }),
+    );
+
+    useAppStore.getState().setPresetColor('#FF0000');
+    useAppStore.getState().applyDeviceSnapshot(stale);
+    expect(useAppStore.getState().master.presetColor).toBe('ff0000');
+
+    await vi.waitFor(() => expect(resolveWrite).toBeTypeOf('function'));
+    resolveWrite!(written);
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().save.revision).toBe(written.revision),
+    );
+
+    useAppStore.getState().applyDeviceSnapshot(stale);
+    expect(useAppStore.getState().master.presetColor).toBe('ff0000');
+  });
+
+  it('reverts the preset LED colour when the write fails', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const colourPath = 'root\\app\\output\\pst\\color';
+    useAppStore.setState({
+      master: {
+        ...useAppStore.getState().master,
+        presetColor: '00aa00',
+        presetColorId: colourPath,
+      },
+    });
+
+    client.getSnapshot.mockRejectedValueOnce(new Error('device went offline'));
+    client.setControl.mockRejectedValueOnce(new Error('device rejected the colour'));
+
+    useAppStore.getState().setPresetColor('ff0000');
+
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().master.presetColor).toBe('00aa00'),
+    );
+    expect(useAppStore.getState().pending).not.toContain('master.presetColor');
+  });
+
   it('applies a Global EQ preset through the device EQ commands', async () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     const state = useAppStore.getState();

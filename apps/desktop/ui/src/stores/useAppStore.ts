@@ -687,7 +687,7 @@ const pendingInputWrites = new Map<string, { value: number; until: number }>();
 const midiLearnStarts = new Map<string, number | null>();
 const midiLearnTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-type PendingWriteKind = 'control' | 'model' | 'master' | 'eq';
+type PendingWriteKind = 'control' | 'model' | 'master' | 'preset-color' | 'eq';
 interface PendingDeviceWrite {
   id: string;
   kind: PendingWriteKind;
@@ -802,6 +802,11 @@ const pendingStatePatch = (
   if (pending.kind === 'master' && pending.field) {
     return {
       master: { ...state.master, [pending.field]: Number(value) } as MasterState,
+    };
+  }
+  if (pending.kind === 'preset-color') {
+    return {
+      master: { ...state.master, presetColor: String(value) },
     };
   }
   if (pending.kind === 'eq') {
@@ -2755,7 +2760,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   setPresetColor: (color) => {
     const state = get();
     const id = state.master.presetColorId;
-    const previous = state.master.presetColor;
+    const previous = normalizePresetColor(state.master.presetColor ?? '');
     if (!id || !previous) {
       get().notify('The preset LED colour is not exposed by this firmware', 'warn');
       return;
@@ -2789,6 +2794,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }, 260);
 
     if (state.connection.mode === 'device') {
+      const pendingEntry = rememberPendingWrite({
+        id: 'master.presetColor',
+        kind: 'preset-color',
+        label: 'Preset LED colour',
+        localValue: next,
+        previousValue: previous,
+      });
       get().recordDeviceOperation(
         {
           kind: 'preset-color',
@@ -2804,7 +2816,19 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         'master.presetColor',
         () => tauriClient.setControl(id, next),
         (message, error) =>
-          get().handleWriteFailure('master.presetColor', message, error),
+          get().handleWriteFailure(pendingEntry.id, message, error),
+        (result) => {
+          clearPendingWrite(pendingEntry);
+          const snapshot = result as RustSnapshot | undefined;
+          if (snapshot) {
+            set((current) => ({
+              save: {
+                ...current.save,
+                revision: Math.max(current.save.revision, snapshot.revision),
+              },
+            }));
+          }
+        },
       );
     }
   },
@@ -4255,6 +4279,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         (nextMaster as unknown as Record<string, ConflictValue>)[entry.field] =
           Number(entry.localValue);
         addedConflict = true;
+      } else if (entry.kind === 'preset-color') {
+        if (Date.now() < entry.until) {
+          nextMaster.presetColor = String(entry.localValue);
+        } else if (
+          nextMaster.presetColor !== undefined &&
+          sameConflictValue(nextMaster.presetColor, entry.localValue)
+        ) {
+          conflicts.delete(entry.id);
+        }
       } else if (entry.kind === 'eq') {
         if (entry.id === 'eq.enabled') {
           if (Date.now() - entry.issuedAt < 250) {
@@ -4316,7 +4349,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const masterChanged =
       state.master.volume !== nextMaster.volume ||
       state.master.tempo !== nextMaster.tempo ||
-      state.master.presetLevel !== nextMaster.presetLevel;
+      state.master.presetLevel !== nextMaster.presetLevel ||
+      state.master.presetColor !== nextMaster.presetColor;
     const eqChanged =
       state.eqEnabled !== nextEqEnabled ||
       nextEq.some((band) => {
