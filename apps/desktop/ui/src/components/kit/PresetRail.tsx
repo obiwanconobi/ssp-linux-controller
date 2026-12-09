@@ -280,8 +280,7 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
       </div>
 
       <div className="preset-rail__foot">
-        <span className="led led--on" aria-hidden="true" />
-        <span>Synced · slot {preset.index + 1} / {preset.names.length}</span>
+        <span>slot {preset.index + 1} / {preset.names.length}</span>
       </div>
 
       <PresetNameDialog
