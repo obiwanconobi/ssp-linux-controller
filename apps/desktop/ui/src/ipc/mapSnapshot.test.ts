@@ -108,6 +108,23 @@ describe('mapSnapshot', () => {
     expect(ir.activeSlot).toBe(0);
   });
 
+  it('maps the per-preset LED colour', () => {
+    const snapshot = structuredClone(fixture.snapshot);
+    snapshot.master.preset_color = {
+      id: 'root\\app\\output\\pst\\color',
+      value: '001cff',
+    };
+
+    const mappedColor = mapSnapshot(snapshot, fixture.editors, info, {
+      preset,
+      connection,
+      eq: [],
+    });
+
+    expect(mappedColor.master.presetColor).toBe('001cff');
+    expect(mappedColor.master.presetColorId).toBe('root\\app\\output\\pst\\color');
+  });
+
   it('maps global input settings and the 2.5.3 preset level range', () => {
     const snapshot = structuredClone(fixture.snapshot);
     snapshot.master.preset_level = {

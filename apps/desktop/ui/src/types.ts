@@ -98,6 +98,9 @@ export interface MasterState {
   presetLevelMin?: number;
   presetLevelMax?: number;
   presetLevelStep?: number;
+  /** Per-preset footswitch LED colour: six hex digits without a leading `#`. */
+  presetColor?: string;
+  presetColorId?: string;
   tempo: number;
   tempoMin?: number;
   tempoMax?: number;
@@ -278,6 +281,14 @@ export type DeviceOperation =
       field: MasterField;
       before: number;
       after: number;
+    }
+  | {
+      kind: 'preset-color';
+      key: string;
+      label: string;
+      path: string;
+      before: string;
+      after: string;
     }
   | {
       kind: 'eq';

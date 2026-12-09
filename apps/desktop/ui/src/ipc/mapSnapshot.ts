@@ -288,6 +288,8 @@ export const mapMaster = (snapshot: RustSnapshot): MasterState => ({
     snapshot.master.preset_level && snapshot.master.preset_level.step > 0
       ? snapshot.master.preset_level.step
       : 0.1,
+  presetColor: snapshot.master.preset_color?.value,
+  presetColorId: snapshot.master.preset_color?.id,
   tempo: snapshot.master.tempo?.value ?? 120,
   tempoMin: snapshot.master.tempo?.min ?? 20,
   tempoMax: snapshot.master.tempo?.max ?? 300,

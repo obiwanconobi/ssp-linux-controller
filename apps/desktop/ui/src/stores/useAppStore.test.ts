@@ -305,6 +305,61 @@ describe('device connection integration', () => {
     });
   });
 
+  it('writes the preset LED colour and records an undo step', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    useAppStore.setState({
+      master: {
+        ...useAppStore.getState().master,
+        presetColor: '00aa00',
+        presetColorId: 'root\\app\\output\\pst\\color',
+      },
+    });
+
+    useAppStore.getState().setPresetColor('#FF0000');
+
+    await vi.waitFor(() =>
+      expect(client.setControl).toHaveBeenCalledWith(
+        'root\\app\\output\\pst\\color',
+        'ff0000',
+      ),
+    );
+    expect(useAppStore.getState().master.presetColor).toBe('ff0000');
+    expect(useAppStore.getState().save.edited).toBe(true);
+    expect(useAppStore.getState().deviceUndoStack.at(-1)).toMatchObject({
+      kind: 'preset-color',
+      path: 'root\\app\\output\\pst\\color',
+      before: '00aa00',
+      after: 'ff0000',
+    });
+
+    await useAppStore.getState().undo();
+
+    await vi.waitFor(() =>
+      expect(client.setControl).toHaveBeenLastCalledWith(
+        'root\\app\\output\\pst\\color',
+        '00aa00',
+      ),
+    );
+    expect(useAppStore.getState().master.presetColor).toBe('00aa00');
+  });
+
+  it('rejects an invalid preset LED colour', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    useAppStore.setState({
+      master: {
+        ...useAppStore.getState().master,
+        presetColor: '00aa00',
+        presetColorId: 'root\\app\\output\\pst\\color',
+      },
+    });
+    client.setControl.mockClear();
+
+    useAppStore.getState().setPresetColor('not-a-colour');
+
+    expect(client.setControl).not.toHaveBeenCalled();
+    expect(useAppStore.getState().master.presetColor).toBe('00aa00');
+  });
+
   it('applies a Global EQ preset through the device EQ commands', async () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     const state = useAppStore.getState();

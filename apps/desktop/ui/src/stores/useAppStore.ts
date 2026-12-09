@@ -199,6 +199,7 @@ interface AppStore {
   clearChain: () => void;
   replaceBlock: (id: string, replacementId: string) => void;
   setMaster: (field: keyof MasterState, value: number) => void;
+  setPresetColor: (color: string) => void;
   setInputGain: (channel: 1 | 2, value: number) => void;
   setEqBand: (index: number, patch: Partial<EqBand>) => void;
   applyEqPreset: (preset: BlockPreset) => void;
@@ -302,6 +303,11 @@ const snapshotOf = (state: AppStore): Snapshot => ({
 
 const now = () =>
   new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+const normalizePresetColor = (color: string): string | null => {
+  const value = color.trim().replace(/^#/, '').toLowerCase();
+  return /^[0-9a-f]{6}$/.test(value) ? value : null;
+};
 
 const activityReport = (activity: ActivityEntry[]) => {
   const lines = ['', 'activity log (newest first):'];
@@ -880,6 +886,9 @@ const mergeDeviceOperation = (
   if (top.kind === 'master' && operation.kind === 'master') {
     return { ...top, after: operation.after };
   }
+  if (top.kind === 'preset-color' && operation.kind === 'preset-color') {
+    return { ...top, after: operation.after };
+  }
   if (top.kind === 'eq' && operation.kind === 'eq') {
     return {
       ...top,
@@ -959,6 +968,11 @@ const operationStatePatch = (
         ...state.master,
         [operation.field]: operation[value],
       } as MasterState,
+    };
+  }
+  if (operation.kind === 'preset-color') {
+    return {
+      master: { ...state.master, presetColor: operation[value] },
     };
   }
   if (operation.kind === 'eq') {
@@ -1044,6 +1058,12 @@ async function applyDeviceOperation(
   } else if (operation.kind === 'master') {
     const snapshot = await tauriClient.setMaster(
       operation.field === 'presetLevel' ? 'preset_level' : operation.field,
+      direction === 'undo' ? operation.before : operation.after,
+    );
+    revision = snapshot.revision;
+  } else if (operation.kind === 'preset-color') {
+    const snapshot = await tauriClient.setControl(
+      operation.path,
       direction === 'undo' ? operation.before : operation.after,
     );
     revision = snapshot.revision;
@@ -2728,6 +2748,63 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         () => tauriClient.setMaster(field === 'presetLevel' ? 'preset_level' : field, value),
         (message, error) => get().handleWriteFailure(pendingEntry.id, message, error),
         () => clearPendingWrite(pendingEntry),
+      );
+    }
+  },
+
+  setPresetColor: (color) => {
+    const state = get();
+    const id = state.master.presetColorId;
+    const previous = state.master.presetColor;
+    if (!id || !previous) {
+      get().notify('The preset LED colour is not exposed by this firmware', 'warn');
+      return;
+    }
+    const next = normalizePresetColor(color);
+    if (!next) {
+      get().notify('Preset LED colour must be six hex digits', 'bad');
+      return;
+    }
+    if (next === previous) return;
+
+    const before = snapshotOf(state);
+    const firstInGroup =
+      state.lastEdit.key !== 'master.presetColor' || Date.now() - state.lastEdit.at > 600;
+    set({
+      master: { ...state.master, presetColor: next },
+      undoStack: firstInGroup
+        ? [...state.undoStack, before].slice(-40)
+        : state.undoStack,
+      redoStack: firstInGroup ? [] : state.redoStack,
+      save: { ...state.save, edited: true },
+      pending: state.pending.includes('master.presetColor')
+        ? state.pending
+        : [...state.pending, 'master.presetColor'],
+      lastEdit: { key: 'master.presetColor', at: Date.now() },
+    });
+    window.setTimeout(() => {
+      set((current) => ({
+        pending: current.pending.filter((item) => item !== 'master.presetColor'),
+      }));
+    }, 260);
+
+    if (state.connection.mode === 'device') {
+      get().recordDeviceOperation(
+        {
+          kind: 'preset-color',
+          key: 'master.presetColor',
+          label: 'Preset LED colour',
+          path: id,
+          before: previous,
+          after: next,
+        },
+        !firstInGroup,
+      );
+      coalesce(
+        'master.presetColor',
+        () => tauriClient.setControl(id, next),
+        (message, error) =>
+          get().handleWriteFailure('master.presetColor', message, error),
       );
     }
   },

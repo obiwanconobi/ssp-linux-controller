@@ -493,6 +493,8 @@ export const INITIAL_MASTER: MasterState = {
   volumeMax: 100,
   presetLevel: 1.5,
   presetLevelAvailable: true,
+  presetColor: '00aa00',
+  presetColorId: 'root\\app\\output\\pst\\color',
   tempo: 120,
   tempoMin: 20,
   tempoMax: 300,

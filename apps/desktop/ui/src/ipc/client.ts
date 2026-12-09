@@ -49,10 +49,16 @@ export interface RustPreset {
 
 export type RustBlockPreset = BlockPreset;
 
+export interface RustPresetColor {
+  id: string;
+  value: string;
+}
+
 export interface RustMaster {
   volume: RustControlValue | null;
   tempo: RustControlValue | null;
   preset_level: RustControlValue | null;
+  preset_color: RustPresetColor | null;
 }
 
 export interface RustInput {
