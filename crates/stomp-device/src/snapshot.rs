@@ -67,10 +67,17 @@ pub struct AvailableBlock {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PresetColorView {
+    pub id: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MasterView {
     pub volume: Option<ControlValue>,
     pub tempo: Option<ControlValue>,
     pub preset_level: Option<ControlValue>,
+    pub preset_color: Option<PresetColorView>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -192,10 +199,19 @@ pub fn master_view(store: &NodeStore) -> MasterView {
     let preset_level = control(store, &format!("{base}\\pst\\level"), "Preset level", 0.1)
         .or_else(|| control(store, &format!("{base}\\pst\\lvl"), "Preset level", 0.1))
         .or_else(|| control(store, &format!("{base}\\pst\\vol"), "Preset level", 0.1));
+    let color_path = format!("{base}\\pst\\color");
+    let preset_color = store
+        .get(&color_path)
+        .and_then(|node| node.value_str())
+        .map(|value| PresetColorView {
+            id: color_path,
+            value: value.to_string(),
+        });
     MasterView {
         volume,
         tempo,
         preset_level,
+        preset_color,
     }
 }
 
@@ -636,6 +652,25 @@ mod tests {
         assert!((level.min + 20.0).abs() < f64::EPSILON);
         assert!((level.max - 20.0).abs() < f64::EPSILON);
         assert!((level.step - 0.1).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn master_view_reads_the_per_preset_led_colour() {
+        let mut store = NodeStore::new();
+        put(
+            &mut store,
+            r"root\app\output\vol",
+            json!({"type":"float","value":72.0,"min":0.0,"max":100.0}),
+        );
+        put(
+            &mut store,
+            r"root\app\output\pst\color",
+            json!({"type":"item","item_type":"color","value":"001cff"}),
+        );
+
+        let colour = master_view(&store).preset_color.expect("preset colour");
+        assert_eq!(colour.id, r"root\app\output\pst\color");
+        assert_eq!(colour.value, "001cff");
     }
 
     #[test]

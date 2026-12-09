@@ -539,6 +539,10 @@ pub fn demo_store() -> NodeStore {
         r"root\app\output\pst\level",
         json!({"type":"float","value":0.0,"min":-20.0,"max":20.0,"desc":"Preset level","unit":"dB"}),
     );
+    add(
+        r"root\app\output\pst\color",
+        json!({"type":"item","item_type":"color","value":"00AA00"}),
+    );
 
     // Global EQ.
     add(
