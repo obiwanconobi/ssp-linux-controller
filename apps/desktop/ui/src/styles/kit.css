@@ -936,6 +936,28 @@
   opacity: 0.8;
 }
 
+.level-meter__clip {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--danger) 26%, black);
+  box-shadow:
+    inset 0 1px 1px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(0, 0, 0, 0.3);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.level-meter__clip--on {
+  background: var(--danger);
+  box-shadow:
+    0 0 6px color-mix(in srgb, var(--danger) 75%, transparent),
+    0 0 12px color-mix(in srgb, var(--danger) 35%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+
 .level-meter__db {
   width: 30px;
   text-align: right;
