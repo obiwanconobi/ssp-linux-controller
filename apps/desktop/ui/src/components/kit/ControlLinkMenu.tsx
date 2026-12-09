@@ -131,9 +131,13 @@ export const ControlLinkBadge = ({ control }: { control: Control }) => {
 export const ControlLinkMenu = ({
   control,
   className = '',
+  open,
+  onOpenChange,
 }: {
   control: Control;
   className?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) => {
   const controllers = useAppStore((state) => state.midi.controllers);
   const setControllerLink = useAppStore((state) => state.setControllerLink);
@@ -189,7 +193,7 @@ export const ControlLinkMenu = ({
   };
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
         <button
           ref={triggerRef}

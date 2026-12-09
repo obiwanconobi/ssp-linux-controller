@@ -12,10 +12,13 @@ interface KnobProps {
   color?: string;
   label?: string;
   format?: (value: number) => string;
+  onLongPress?: () => void;
 }
 
 const ANGLE_MIN = -135;
 const ANGLE_MAX = 135;
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE_PX = 10;
 
 const polar = (angle: number, radius = 42) => {
   const radians = ((angle - 90) * Math.PI) / 180;
@@ -90,6 +93,7 @@ export const Knob = ({
   color,
   label,
   format,
+  onLongPress,
 }: KnobProps) => {
   const [dragging, setDragging] = useState(false);
   const [dragValue, setDragValue] = useState<number | null>(null);
@@ -101,6 +105,21 @@ export const Knob = ({
   const lastCommit = useRef(0);
   const dialRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const longPress = useRef({
+    timer: undefined as number | undefined,
+    x: 0,
+    y: 0,
+    fired: false,
+  });
+
+  const cancelLongPress = useCallback(() => {
+    if (longPress.current.timer !== undefined) {
+      window.clearTimeout(longPress.current.timer);
+      longPress.current.timer = undefined;
+    }
+  }, []);
+
+  useEffect(() => () => cancelLongPress(), [cancelLongPress]);
 
   const [min, max] = controlRange(control);
   const step = control.step ?? 0.1;
@@ -177,18 +196,44 @@ export const Knob = ({
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
+    const element = event.currentTarget;
+    const pointerId = event.pointerId;
     setEditing(false);
-    event.currentTarget.setPointerCapture(event.pointerId);
+    element.setPointerCapture(pointerId);
     drag.current = { y: event.clientY, value };
     dragValueRef.current = value;
     lastCommit.current = 0;
     setDragValue(value);
     setDragging(true);
-    event.currentTarget.focus();
+    element.focus();
+    cancelLongPress();
+    longPress.current = { timer: undefined, x: event.clientX, y: event.clientY, fired: false };
+    if (onLongPress) {
+      longPress.current.timer = window.setTimeout(() => {
+        longPress.current.timer = undefined;
+        longPress.current.fired = true;
+        setDragging(false);
+        dragValueRef.current = null;
+        setDragValue(null);
+        try {
+          element.releasePointerCapture(pointerId);
+        } catch {
+          /* pointer may already be released */
+        }
+        onLongPress();
+      }, LONG_PRESS_MS);
+    }
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
+    if (
+      longPress.current.timer !== undefined &&
+      Math.hypot(event.clientX - longPress.current.x, event.clientY - longPress.current.y) >
+        LONG_PRESS_MOVE_PX
+    ) {
+      cancelLongPress();
+    }
+    if (longPress.current.fired || !dragging) return;
     event.stopPropagation();
     const fine = event.shiftKey ? 10 : 1;
     const span = max - min;
@@ -204,6 +249,18 @@ export const Knob = ({
   };
 
   const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    cancelLongPress();
+    if (longPress.current.fired) {
+      longPress.current.fired = false;
+      setDragging(false);
+      setDragValue(null);
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        /* pointer may already be released */
+      }
+      return;
+    }
     if (!dragging) return;
     event.stopPropagation();
     setDragging(false);
@@ -220,6 +277,15 @@ export const Knob = ({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      onLongPress &&
+      (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      onLongPress();
+      return;
+    }
     const fine = event.shiftKey ? 10 : 1;
     const increment = step / fine;
     let next: number | null = null;
@@ -299,14 +365,26 @@ export const Knob = ({
         aria-valuemax={max}
         aria-valuenow={Number(value.toFixed(4))}
         aria-valuetext={display}
+        aria-description={
+          onLongPress
+            ? 'Long press, or press Shift+F10, to link this control to a MIDI controller.'
+            : undefined
+        }
         aria-disabled={false}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onKeyDown={onKeyDown}
+        onContextMenu={
+          onLongPress
+            ? (event) => {
+                event.preventDefault();
+              }
+            : undefined
+        }
         onDoubleClick={() => commit(defaultTick(control))}
-        title={`${label ?? control.label} — drag, shift for fine, double-click to reset, click the value to type${control.conflict ? ' · changed on device' : ''}`}
+        title={`${label ?? control.label} — drag, shift for fine, double-click to reset, click the value to type${onLongPress ? ', hold to link MIDI' : ''}${control.conflict ? ' · changed on device' : ''}`}
       >
         <svg className="knob__svg" viewBox="0 0 100 100" aria-hidden="true">
           {tickAngles.map((tickAngle) => {

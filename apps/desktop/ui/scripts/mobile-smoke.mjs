@@ -100,23 +100,68 @@ try {
   const phoneViewport = page.viewportSize();
   const mobileLinkTrigger = page.locator('.inspector--mobile .control-link-menu').first();
   assert(await mobileLinkTrigger.isVisible(), 'mobile Inspector has no link-menu trigger');
-  const linkTriggerStyle = await mobileLinkTrigger.evaluate((element) => {
+  const linkTriggerGeometry = await mobileLinkTrigger.evaluate((element) => {
     const box = element.getBoundingClientRect();
+    const dial = element
+      .closest('.control-field-wrap')
+      ?.querySelector('.knob__dial')
+      ?.getBoundingClientRect();
     return {
       opacity: Number.parseFloat(getComputedStyle(element).opacity),
       width: box.width,
       height: box.height,
+      menu: { left: box.left, right: box.right, top: box.top, bottom: box.bottom },
+      dial: dial
+        ? {
+            width: dial.width,
+            height: dial.height,
+            left: dial.left,
+            right: dial.right,
+            top: dial.top,
+            bottom: dial.bottom,
+          }
+        : null,
     };
   });
   assert(
-    linkTriggerStyle.opacity >= 0.99,
-    `mobile link trigger is not visible without hover (opacity ${linkTriggerStyle.opacity})`,
+    linkTriggerGeometry.opacity >= 0.99,
+    `mobile link trigger is not visible without hover (opacity ${linkTriggerGeometry.opacity})`,
+  );
+  assert(linkTriggerGeometry.dial, 'mobile link trigger is not attached to a dial');
+  assert(
+    linkTriggerGeometry.width < linkTriggerGeometry.dial.width &&
+      linkTriggerGeometry.height < linkTriggerGeometry.dial.height,
+    `mobile link trigger (${linkTriggerGeometry.width}×${linkTriggerGeometry.height}) is not smaller than its dial (${linkTriggerGeometry.dial.width}×${linkTriggerGeometry.dial.height})`,
+  );
+  const triggerOverlapX = Math.max(
+    0,
+    Math.min(linkTriggerGeometry.menu.right, linkTriggerGeometry.dial.right) -
+      Math.max(linkTriggerGeometry.menu.left, linkTriggerGeometry.dial.left),
+  );
+  const triggerOverlapY = Math.max(
+    0,
+    Math.min(linkTriggerGeometry.menu.bottom, linkTriggerGeometry.dial.bottom) -
+      Math.max(linkTriggerGeometry.menu.top, linkTriggerGeometry.dial.top),
   );
   assert(
-    linkTriggerStyle.width >= 44 && linkTriggerStyle.height >= 44,
-    `mobile link trigger is below the 44px touch target (${linkTriggerStyle.width}×${linkTriggerStyle.height})`,
+    triggerOverlapX === 0 || triggerOverlapY === 0,
+    `mobile link trigger overlaps its dial (${triggerOverlapX}×${triggerOverlapY})`,
   );
-  await mobileLinkTrigger.click();
+
+  // The compact trigger is a secondary affordance; a long press on the dial is
+  // the primary touch path and must open the same menu.
+  const mobileDial = page
+    .locator('.inspector--mobile .control-field-wrap .knob__dial')
+    .first();
+  const mobileDialBox = await mobileDial.boundingBox();
+  assert(mobileDialBox, 'mobile Inspector has no dial to long-press');
+  await page.mouse.move(
+    mobileDialBox.x + mobileDialBox.width / 2,
+    mobileDialBox.y + mobileDialBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.waitForTimeout(650);
+  await page.mouse.up();
   await page.waitForSelector('.menu--link');
   const linkMenuBox = await page.locator('.menu--link').boundingBox();
   assert(
@@ -137,6 +182,12 @@ try {
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   assert(linkOverflow <= 2, `mobile link menu has horizontal overflow (${linkOverflow}px)`);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.menu--link', { state: 'detached' });
+
+  // The visible corner trigger still works for people who tap it directly.
+  await mobileLinkTrigger.click();
+  await page.waitForSelector('.menu--link');
   await page.keyboard.press('Escape');
   await page.waitForSelector('.menu--link', { state: 'detached' });
 

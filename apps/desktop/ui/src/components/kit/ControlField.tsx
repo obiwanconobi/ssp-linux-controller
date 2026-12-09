@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { Knob } from './Knob';
 import {
   ControlLinkBadge,
@@ -19,6 +21,9 @@ export const Continuous = ({
   size?: 'sm' | 'md' | 'lg' | 'xl';
   linkable?: boolean;
 }) => {
+  const coarsePointer = useMediaQuery('(hover: none), (pointer: coarse)');
+  const [linkMenuOpen, setLinkMenuOpen] = useState(false);
+  const canLink = linkable && isLinkableControl(control);
   const knob = (
     <div className="control-field">
       <Knob
@@ -27,15 +32,20 @@ export const Continuous = ({
         pending={pending}
         onChange={onChange}
         label={control.label}
+        onLongPress={canLink && coarsePointer ? () => setLinkMenuOpen(true) : undefined}
       />
     </div>
   );
-  if (!linkable || !isLinkableControl(control)) return knob;
+  if (!canLink) return knob;
   return (
     <div className="control-field-wrap">
       {knob}
       <ControlLinkBadge control={control} />
-      <ControlLinkMenu control={control} />
+      <ControlLinkMenu
+        control={control}
+        open={linkMenuOpen}
+        onOpenChange={setLinkMenuOpen}
+      />
     </div>
   );
 };
