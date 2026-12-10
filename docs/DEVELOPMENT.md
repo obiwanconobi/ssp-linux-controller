@@ -25,7 +25,7 @@ without hardware.
 | --- | --- |
 | Phase 0 — protocol freeze | Core ported and tested; simulator + hardware fixtures; Python/Rust differential is clean on 2.4.4 and live 2.5.3 |
 | Phase 1 — walking skeleton | Tauri commands, USB/TCP transports, browse, writes, presets, chain edits, snapshot mapping, real connect path; the single-owner actor owns polling, reconnect backoff, and monotonic snapshot revisions; reversible gate write/readback/restore passed on hardware; launch discovery is Wi-Fi → USB with an explicit no-device state |
-| Phase 2 — design system & board | Design tokens, three themes, component kit, Board, Amp room, Global EQ, Library, Settings, Stage mode, command palette, tuner deck, responsive layouts |
+| Phase 2 — design system & board | Design tokens, four themes, component kit, Board, Amp room, Global EQ, Library, Settings, Stage mode, command palette, tuner deck, responsive layouts |
 | Phase 3 — deep parity | Uploads are wired end-to-end for NAM, Parametric NAM, IR, and the legacy VXAMP list: native picker, device preflight with model/WAV structural validation, capture-list guard, slot selection, ACK progress, cancel-after-current-chunk, and refreshed-list highlighting. Both NAM A1 (flat WaveNet/LSTM weights) and NAM A2 (`SlimmableContainer` submodels) are supported and covered by validator/simulator tests; NAM A1, NAM A2, PNAM, and IR uploads are validated on 2.5.3, including the `wav_48000` IR list type. VXAMP is uploaded as an opaque, zero-padded 12 KiB raw payload and has been tested working on hardware. Upload cancel-after-ACK and overwrite paths are validated on 2.5.3; audio readback remains. Preset save, chain add/remove, Wi-Fi discovery, and the Parametric NAM editor are hardware-validated on 2.4.4; 2.5.3 PNAM switches and multi-client Wi-Fi were verified live |
 | Live updates | Single-owner device actor emits snapshots every 500 ms, with a 2 s browse on TCP; uploads pause polling |
 | Local library | Sectioned Amps/Drives/IRs browser with NAM/Parametric NAM/VXAMP subsections, recursive `.nam`/`.pnam`/`.wav`/`.vxamp` folder indexing, preflight, and target/format validation |
@@ -158,10 +158,10 @@ pnpm test         # unit + mapping tests (Vitest)
 pnpm test:ui       # Playwright interaction smoke against the built bundle
 pnpm test:mobile   # phone geometry: centered connection sheet, chain editor, no Amp tab
 pnpm test:startup  # Playwright startup smoke: Wi-Fi/USB failure, --demo, USB success
-pnpm test:a11y     # axe WCAG AA scan: three themes, every view and overlay
+pnpm test:a11y     # axe WCAG AA scan: four themes, every view and overlay
 pnpm test:keyboard # keyboard-only pass: skip link, tabs, dialogs, knobs, shortcuts
 pnpm test:states   # focused, pending, conflict, and error state checks
-pnpm test:visual   # compare 21 screenshots against committed baselines
+pnpm test:visual   # compare 32 screenshots against committed baselines
 pnpm test:visual:update # regenerate the visual baselines
 pnpm test:perf     # startup, paint, DOM-node, and idle-heap budgets
 ```
@@ -478,15 +478,15 @@ to update.
    and crash-report opt-in remain.
 8. **Accessibility audit.** Knobs expose the ARIA slider contract, LEDs have
    text labels, graphs have numeric cards, and focus order follows the chain.
-   All three themes pass the WCAG AA axe scan, the keyboard-only pass covers
+   All four themes pass the WCAG AA axe scan, the keyboard-only pass covers
    every view and overlay, and focused/pending/conflict/error states are
    checked automatically.
 
 ## Design notes
 
-- Default theme **Studio Black**; **Cream Tolex** and **British Green** are
-  token-only variants. Themes are validated token files in the real app; this
-  build ships the three built-ins as CSS token sets.
+- Default theme **Studio Black**; **Cream Tolex**, **British Green**, and
+  **Vox Burgundy** are token-only variants. Themes are validated token files in
+  the real app; this build ships the four built-ins as CSS token sets.
 - DOM + CSS + SVG only. No canvas. Meters use a small `requestAnimationFrame`
   loop outside React state; knobs write local state immediately and coalesce
   device writes at 50 ms in the typed IPC client.

@@ -39,7 +39,7 @@ const waitForServer = async () => {
   throw new Error(`preview server did not start\n${serverLog}`);
 };
 
-const themes = ['studio', 'cream', 'british'];
+const themes = ['studio', 'cream', 'british', 'vox'];
 const MAX_DIFF_RATIO = 0.015;
 
 const assert = (condition, message) => {

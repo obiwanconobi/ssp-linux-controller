@@ -45,9 +45,9 @@ Android app.
 - **Safety-first writes.** Preflight checks, read-back verification, and
   destructive-action confirmations; a deterministic simulator and demo mode let
   you explore every surface without hardware.
-- **Accessible and themeable.** Studio Black, Cream Tolex, and British Green
-  themes; WCAG AA scans, keyboard paths for every pointer gesture, and reduced
-  motion support.
+- **Accessible and themeable.** Studio Black, Cream Tolex, British Green, and
+  Vox Burgundy themes; WCAG AA scans, keyboard paths for every pointer gesture,
+  and reduced motion support.
 
 ## Screenshots
 
