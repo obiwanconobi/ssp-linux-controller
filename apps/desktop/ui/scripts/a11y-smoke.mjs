@@ -103,6 +103,13 @@ try {
       }
     }
 
+    await page.locator('.nav-tab', { hasText: 'Settings' }).click();
+    await page.waitForSelector('.settings-nav__item');
+    await page.locator('.settings-nav__item', { hasText: 'Appearance' }).click();
+    await page.waitForSelector('.theme-card');
+    await page.waitForTimeout(120);
+    await scan(`${theme}/appearance`);
+
     await page.locator('.nav-tab', { hasText: 'Board' }).click();
     await page.waitForSelector('.pedal');
     await page.locator('.chain-add').click();

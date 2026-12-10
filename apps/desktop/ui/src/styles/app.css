@@ -4949,7 +4949,7 @@
 }
 
 .settings-nav__item small {
-  color: var(--muted-2);
+  color: var(--muted);
   font-size: 8px;
   white-space: nowrap;
   overflow: hidden;

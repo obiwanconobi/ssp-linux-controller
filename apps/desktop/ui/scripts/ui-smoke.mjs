@@ -541,6 +541,42 @@ try {
   await page.locator('.settings-nav__item', { hasText: 'Appearance' }).click();
   await page.waitForSelector('.theme-card');
   assert((await page.locator('.theme-card').count()) === 4, 'expected four built-in themes');
+  const themeGridMetrics = () =>
+    page.evaluate(() => {
+      const grid = document.querySelector('.theme-grid');
+      if (!(grid instanceof HTMLElement)) return null;
+      const bounds = grid.getBoundingClientRect();
+      const cards = [...grid.querySelectorAll('.theme-card')];
+      return {
+        count: cards.length,
+        overflowX: grid.scrollWidth - grid.clientWidth,
+        outside: cards.some((card) => {
+          const rect = card.getBoundingClientRect();
+          return rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5;
+        }),
+        pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+  const desktopGrid = await themeGridMetrics();
+  assert(
+    desktopGrid?.count === 4 &&
+      desktopGrid.overflowX <= 0 &&
+      !desktopGrid.outside &&
+      desktopGrid.pageOverflow <= 1,
+    `theme grid overflows at desktop: ${JSON.stringify(desktopGrid)}`,
+  );
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.waitForTimeout(200);
+  const narrowGrid = await themeGridMetrics();
+  assert(
+    narrowGrid?.count === 4 &&
+      narrowGrid.overflowX <= 0 &&
+      !narrowGrid.outside &&
+      narrowGrid.pageOverflow <= 1,
+    `theme grid overflows at 800px: ${JSON.stringify(narrowGrid)}`,
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(150);
   await page.locator('.theme-card', { hasText: 'Cream Tolex' }).click();
   assert((await page.locator('html').getAttribute('data-theme')) === 'cream', 'theme did not apply');
   await page.locator('.theme-card', { hasText: 'Vox Burgundy' }).click();
