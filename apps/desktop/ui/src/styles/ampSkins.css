@@ -609,12 +609,11 @@
   --amp-panel: #0b0a09;
   --amp-panel-ink: #e8ddc9;
   --amp-panel-line: #6b5530;
-  --amp-piping: #e6d6b0;
+  --amp-piping: #c9a45e;
   --amp-grille:
-    repeating-linear-gradient(45deg, rgba(239, 227, 198, 0.35) 0 1px, transparent 1px 5px),
-    repeating-linear-gradient(-45deg, rgba(239, 227, 198, 0.35) 0 1px, transparent 1px 5px),
-    repeating-linear-gradient(45deg, rgba(180, 80, 60, 0.12) 0 2px, transparent 2px 10px),
-    linear-gradient(180deg, #6b4f33, #3a2a1b);
+    repeating-linear-gradient(45deg, rgba(239, 227, 198, 0.4) 0 1px, transparent 1px 9px),
+    repeating-linear-gradient(-45deg, rgba(239, 227, 198, 0.4) 0 1px, transparent 1px 9px),
+    linear-gradient(180deg, #662b25, #471a17);
   --amp-jewel: #2f7d5c;
   --amp-knob-cap: #0d0c0b;
   --amp-knob-cap-2: #3a3430;

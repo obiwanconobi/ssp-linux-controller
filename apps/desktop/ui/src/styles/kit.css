@@ -519,6 +519,14 @@
   --pedal-w: var(--pedal-amp-w);
 }
 
+[data-theme='vox'] .pedal--cab {
+  background:
+    repeating-linear-gradient(45deg, rgba(201, 164, 94, 0.42) 0 1px, transparent 1px 9px),
+    repeating-linear-gradient(-45deg, rgba(201, 164, 94, 0.42) 0 1px, transparent 1px 9px),
+    linear-gradient(180deg, #662b25, #4e1f1a 62%, #3c1714);
+  border-color: #2b100e;
+}
+
 
 
 

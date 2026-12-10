@@ -540,9 +540,11 @@ try {
   assert((await page.locator('#manual-tcp').count()) === 1, 'settings manual TCP field is missing');
   await page.locator('.settings-nav__item', { hasText: 'Appearance' }).click();
   await page.waitForSelector('.theme-card');
-  assert((await page.locator('.theme-card').count()) === 3, 'expected three built-in themes');
+  assert((await page.locator('.theme-card').count()) === 4, 'expected four built-in themes');
   await page.locator('.theme-card', { hasText: 'Cream Tolex' }).click();
   assert((await page.locator('html').getAttribute('data-theme')) === 'cream', 'theme did not apply');
+  await page.locator('.theme-card', { hasText: 'Vox Burgundy' }).click();
+  assert((await page.locator('html').getAttribute('data-theme')) === 'vox', 'Vox theme did not apply');
   await page.locator('.settings-card__head .btn', { hasText: 'Reset to Studio Black' }).click();
   assert((await page.locator('html').getAttribute('data-theme')) === 'studio', 'theme reset failed');
 

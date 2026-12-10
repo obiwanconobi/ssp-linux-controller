@@ -87,7 +87,7 @@ const summarize = (violations) =>
     })),
   }));
 
-const themes = ['studio', 'cream', 'british'];
+const themes = ['studio', 'cream', 'british', 'vox'];
 
 let browser;
 try {
@@ -136,6 +136,8 @@ try {
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('.pedal');
     await page.waitForFunction(() => Boolean(window.__stompTest));
+    const appliedTheme = await page.locator('html').getAttribute('data-theme');
+    assert(appliedTheme === theme, `${theme}: theme was not applied (${appliedTheme})`);
 
     // Block numbers must stay legible on every pedal colour. The badge reads a
     // theme-level ink token, not the pedal-local ink, so this covers all families.

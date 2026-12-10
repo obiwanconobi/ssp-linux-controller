@@ -34,7 +34,7 @@ const waitForServer = async () => {
   throw new Error(`preview server did not start\n${serverLog}`);
 };
 
-const themes = ['studio', 'cream', 'british'];
+const themes = ['studio', 'cream', 'british', 'vox'];
 const views = [
   { id: 'board', label: 'Board', selector: '.pedal' },
   { id: 'amp', label: 'Amp room', selector: '.amp-lane' },

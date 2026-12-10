@@ -34,6 +34,14 @@ export const THEMES: ThemeDefinition[] = [
     swatches: ['#101410', '#1a2018', '#d6a347', '#79c98f', '#e7dfc9'],
     chassis: '#29402e',
   },
+  {
+    id: 'vox',
+    name: 'Vox Burgundy',
+    description: 'Black tolex, burgundy diamond grille, gold piping.',
+    mode: 'dark',
+    swatches: ['#141210', '#1c1917', '#c9a45e', '#79c98f', '#f2e9d8'],
+    chassis: '#5a2521',
+  },
 ];
 
 export const themeById = (id: ThemeId): ThemeDefinition =>
@@ -67,7 +75,7 @@ export const loadAppearance = (): {
   const density = read('stomp.density', 'comfortable');
   const motion = read('stomp.motion', 'full');
   return {
-    theme: (['studio', 'cream', 'british'].includes(theme) ? theme : 'studio') as ThemeId,
+    theme: (['studio', 'cream', 'british', 'vox'].includes(theme) ? theme : 'studio') as ThemeId,
     density: (density === 'compact' ? 'compact' : 'comfortable') as Density,
     motion: (motion === 'reduced' ? 'reduced' : 'full') as Motion,
   };

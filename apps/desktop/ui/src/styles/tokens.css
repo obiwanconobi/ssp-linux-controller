@@ -201,6 +201,64 @@
     linear-gradient(180deg, #273021, #1b2219 58%, #141a13);
 }
 
+[data-theme='vox'] {
+  --canvas: #141210;
+  --surface: #1c1917;
+  --raised: #25211e;
+  --raised-2: #2d2824;
+  --hairline: #423a33;
+  --hairline-soft: #332d28;
+  --text: #f2e9d8;
+  --text-2: #d9cdb9;
+  --muted: #a99c89;
+  --muted-2: #8a7e6e;
+  --accent: #c9a45e;
+  --accent-soft: #6b5226;
+  --amber: #ddb15f;
+  --led: #79c98f;
+  --led-dark: #2f6847;
+  --danger: #d56757;
+  --danger-soft: #5b2b26;
+  --info: #74a9c7;
+  --panel: #efe6d4;
+  --panel-ink: #221c17;
+  --panel-line: #c8bca6;
+  --tooltip-bg: #0f0d0c;
+  --tooltip-ink: #f5ecd9;
+  --drive: #6b2a25;
+  --drive-ink: #f3ddd3;
+  --mod: #3d4a3c;
+  --mod-ink: #d8e5d0;
+  --delay: #383b50;
+  --delay-ink: #d9ddef;
+  --reverb: #4b3a4c;
+  --reverb-ink: #e9dfec;
+  --cab: #5a2521;
+  --cab-ink: #efe3cb;
+  --utility: #2d2926;
+  --utility-ink: #e9dfcc;
+  --shadow-panel: 0 8px 20px rgba(0, 0, 0, 0.34);
+  --shadow-pedal: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 9px rgba(0, 0, 0, 0.3);
+  --shadow-float: 0 18px 50px rgba(0, 0, 0, 0.46);
+  --texture-tolex:
+    radial-gradient(circle at 18% 24%, rgba(255, 255, 255, 0.035) 0 1px, transparent 1.4px),
+    radial-gradient(circle at 78% 68%, rgba(0, 0, 0, 0.2) 0 1px, transparent 1.4px),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.012) 0 2px, transparent 2px 4px),
+    linear-gradient(180deg, #262220, #191614 58%, #12100e);
+  --texture-grille:
+    repeating-linear-gradient(45deg, rgba(201, 164, 94, 0.42) 0 1px, transparent 1px 9px),
+    repeating-linear-gradient(-45deg, rgba(201, 164, 94, 0.42) 0 1px, transparent 1px 9px),
+    radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.06), transparent 62%),
+    linear-gradient(160deg, #662b25, #471a17);
+  --texture-brushed:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 2px),
+    linear-gradient(180deg, #3e3832, #26211d);
+  --texture-panel:
+    radial-gradient(circle at 12% 19%, rgba(255, 255, 255, 0.42) 0 1px, transparent 1.3px),
+    radial-gradient(circle at 72% 55%, rgba(0, 0, 0, 0.04) 0 1px, transparent 1.4px),
+    linear-gradient(170deg, #f5ecda, #e5dac4);
+}
+
 [data-density='compact'] {
   --space-2: 6px;
   --space-3: 9px;

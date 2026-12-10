@@ -6,7 +6,7 @@ export type ViewId =
   | 'tone3000'
   | 'settings'
   | 'stage';
-export type ThemeId = 'studio' | 'cream' | 'british';
+export type ThemeId = 'studio' | 'cream' | 'british' | 'vox';
 export type Density = 'comfortable' | 'compact';
 export type Motion = 'full' | 'reduced';
 

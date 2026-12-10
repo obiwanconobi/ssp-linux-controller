@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { THEMES } from '../../theme/themes';
+import { THEMES, themeById } from '../../theme/themes';
 import { isMobileRuntime } from '../../ipc/client';
 import { useAppStore } from '../../stores/useAppStore';
 import type { ViewId } from '../../types';
@@ -87,7 +87,7 @@ export const CommandPalette = () => {
       { id: 'connect', title: 'Connect or disconnect', detail: 'Choose USB, network, or the simulator', group: 'Device', icon: Wifi, run: () => setConnectionOpen(true) },
       { id: 'offline', title: 'Disconnect from device', detail: 'Keep the board readable, disable writes', group: 'Device', icon: Unplug, run: () => disconnect() },
       { id: 'activity', title: 'Open activity log', group: 'Device', icon: Activity, run: () => setActivityOpen(true) },
-      { id: 'theme', title: `Switch theme to ${nextTheme.name}`, detail: 'Theme changes stay local', group: 'Appearance', icon: theme === 'cream' ? Moon : Sun, run: () => setTheme(nextTheme.id) },
+      { id: 'theme', title: `Switch theme to ${nextTheme.name}`, detail: 'Theme changes stay local', group: 'Appearance', icon: themeById(theme).mode === 'light' ? Moon : Sun, run: () => setTheme(nextTheme.id) },
       { id: 'copy', title: 'Copy diagnostic report', group: 'Support', icon: Copy, run: () => copyDiagnostics() },
       { id: 'shortcuts', title: 'Open keyboard shortcuts', group: 'Support', icon: Check, shortcut: '?', run: () => setShortcutsOpen(true) },
       { id: 'refresh', title: 'Refresh snapshot from device', group: 'Device', icon: RefreshCw, run: () => refreshSnapshot() },
