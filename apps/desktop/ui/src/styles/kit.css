@@ -655,7 +655,7 @@
   border-radius: 50%;
   border: 1px solid var(--hairline);
   background: var(--canvas);
-  color: var(--text-2);
+  color: var(--badge-ink);
   font-family: var(--font-mono);
   font-size: 7px;
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);

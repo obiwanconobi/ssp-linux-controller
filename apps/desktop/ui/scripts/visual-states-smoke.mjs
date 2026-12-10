@@ -50,6 +50,32 @@ const assert = (condition, message) => {
   if (!condition) throw new Error(message);
 };
 
+const parseColor = (value) => {
+  const match = value.match(/rgba?\(([^)]+)\)/);
+  if (!match) return null;
+  return match[1]
+    .split(',')
+    .slice(0, 3)
+    .map((part) => Number(part.trim()));
+};
+
+const relativeLuminance = ([red, green, blue]) => {
+  const [r, g, b] = [red, green, blue].map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+const contrastRatio = (foreground, background) => {
+  const foregroundLuminance = relativeLuminance(foreground);
+  const backgroundLuminance = relativeLuminance(background);
+  return (
+    (Math.max(foregroundLuminance, backgroundLuminance) + 0.05) /
+    (Math.min(foregroundLuminance, backgroundLuminance) + 0.05)
+  );
+};
+
 const summarize = (violations) =>
   violations.map((violation) => ({
     id: violation.id,
@@ -110,6 +136,33 @@ try {
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('.pedal');
     await page.waitForFunction(() => Boolean(window.__stompTest));
+
+    // Block numbers must stay legible on every pedal colour. The badge reads a
+    // theme-level ink token, not the pedal-local ink, so this covers all families.
+    const numbers = await page.evaluate(() =>
+      [...document.querySelectorAll('.pedal__number')].map((element) => {
+        const style = getComputedStyle(element);
+        return {
+          text: element.textContent?.trim() ?? '',
+          color: style.color,
+          background: style.backgroundColor,
+        };
+      }),
+    );
+    assert(numbers.length > 0, `${theme}/number: no pedal numbers rendered`);
+    for (const number of numbers) {
+      const color = parseColor(number.color);
+      const background = parseColor(number.background);
+      assert(
+        color && background,
+        `${theme}/number ${number.text}: could not read computed colours`,
+      );
+      const ratio = contrastRatio(color, background);
+      assert(
+        ratio >= 4.5,
+        `${theme}/number ${number.text}: contrast ${ratio.toFixed(2)} is below 4.5 (${number.color} on ${number.background})`,
+      );
+    }
 
     // Focus state: keyboard focus must draw the accent ring.
     await page.keyboard.press('Tab');

@@ -10,6 +10,7 @@
   --hairline-soft: #312d26;
   --text: #f5ecdd;
   --text-2: #ddd2c0;
+  --badge-ink: var(--text-2);
   --muted: #a19686;
   --muted-2: #83796c;
   --accent: #ef8548;
