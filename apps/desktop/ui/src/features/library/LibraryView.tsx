@@ -3,15 +3,12 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
-  Download,
   FileAudio,
   FileMusic,
   FolderOpen,
   HardDrive,
-  Pencil,
   RefreshCw,
   Search,
-  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -31,8 +28,6 @@ import {
 } from '../../ipc/client';
 import type { RustDownloadProgress, RustImportPreflight } from '../../ipc/client';
 import { listNameError } from '../../lib/presetNames';
-import { librarySlotStatus } from '../../lib/libraryStatus';
-import type { LibrarySlotStatus } from '../../lib/libraryStatus';
 import {
   loadDirectoryPreference,
   rememberDirectoryForPath,
@@ -42,6 +37,8 @@ import { ActivityList } from '../../components/kit/ActivityList';
 import { VirtualRows } from '../../components/kit/VirtualRows';
 import { useAppStore } from '../../stores/useAppStore';
 import type { LibraryList, LibrarySlot, UploadTask } from '../../types';
+import { CaptureTable } from './CaptureTable';
+import { KIND_LABEL } from './captureMeta';
 import { PresetSlotList } from './PresetSlotList';
 
 type Tab = 'library' | 'presets' | 'local' | 'uploads' | 'activity';
@@ -63,20 +60,6 @@ interface CategoryDef {
   label: string;
   subs: Array<{ id: SubId; label: string; target: string; kind: CaptureKind }>;
 }
-
-const KIND_LABEL: Record<string, string> = {
-  nam: 'NAM',
-  pnam: 'PNAM',
-  ir: 'IR',
-  vxamp: 'VXAMP',
-};
-
-const SLOT_STATUS: Record<LibrarySlotStatus, { label: string; chip: string }> = {
-  active: { label: 'Active', chip: 'chip--good' },
-  'in-use': { label: 'In use', chip: 'chip--warn' },
-  loaded: { label: 'Loaded', chip: '' },
-  free: { label: 'Free', chip: 'chip--muted' },
-};
 
 const VXAMP_SLOT_SIZE = 12 * 1024;
 
@@ -280,183 +263,6 @@ const UploadCard = ({ upload }: { upload: UploadTask }) => {
   );
 };
 
-const LibraryTable = ({
-  list,
-  query,
-  recentUpload,
-  presetNames,
-  selectMode,
-  selected,
-  onToggleSelect,
-  onDelete,
-  onRename,
-  onDownload,
-}: {
-  list?: LibraryList;
-  query: string;
-  recentUpload: { target: string; slot: number; name: string } | null;
-  presetNames: string[];
-  selectMode: boolean;
-  selected: Set<number>;
-  onToggleSelect: (index: number) => void;
-  onDelete: (slot: LibrarySlot) => void;
-  onRename: (slot: LibrarySlot) => void;
-  onDownload: (slot: LibrarySlot) => void;
-}) => {
-  const notify = useAppStore((state) => state.notify);
-  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
-  if (!list) {
-    return (
-      <div className="library-empty">
-        <HardDrive size={18} />
-        <p>This firmware does not expose this capture list.</p>
-      </div>
-    );
-  }
-
-  const rows = list.slots.filter(
-    ({ name }) => !query || name.toLowerCase().includes(query.toLowerCase()),
-  );
-
-  return (
-    <div className="library-table-wrap" ref={setScrollElement}>
-      <table className="library-table">
-        <thead>
-          <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Type</th>
-            <th scope="col">Target</th>
-            <th scope="col">Slot</th>
-            <th scope="col">Status</th>
-            <th scope="col"><span className="sr-only">Actions</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          <VirtualRows
-            rows={rows}
-            scrollElement={scrollElement}
-            columnCount={6}
-            renderRow={(slot) => {
-              const users = (slot.usedBy ?? [])
-                .map(
-                  (index) => presetNames[index] || `preset slot ${index + 1}`,
-                )
-                .join(', ');
-              const renameBlocked = Boolean(users);
-              const renameTitle = renameBlocked
-                ? `Cannot rename — this capture is in use by ${users}`
-                : 'Rename capture';
-              const status = SLOT_STATUS[librarySlotStatus(slot)];
-              const isSelected = selected.has(slot.index);
-              return (
-              <tr
-                key={`${list.id}-${slot.index}`}
-                className={[
-                  slot.active ? 'library-row--active' : '',
-                  isSelected ? 'library-row--selected' : '',
-                  selectMode && slot.used ? 'library-row--selectable' : '',
-                  recentUpload?.target === list.id && recentUpload.slot === slot.index
-                    ? 'library-row--recent'
-                    : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onClick={
-                  selectMode && slot.used ? () => onToggleSelect(slot.index) : undefined
-                }
-              >
-                <td>
-                  <span className="library-name">
-                    {selectMode && (
-                      <input
-                        type="checkbox"
-                        className="selection-check"
-                        checked={isSelected}
-                        disabled={!slot.used}
-                        aria-label={`Select ${slot.name || `slot ${slot.index + 1}`}`}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={() => onToggleSelect(slot.index)}
-                      />
-                    )}
-                    <span className={`library-type-dot library-type-dot--${list.kind}`} aria-hidden="true" />
-                    {slot.name || <span className="muted">Empty slot</span>}
-                  </span>
-                  <span className="library-sub mono">
-                    {slot.name
-                      ? `${formatBytes(list.slotSize)} slot · ${
-                          list.kind === 'nam' || list.kind === 'pnam' ? 'gzip' : 'raw'
-                        }`
-                      : 'No capture loaded'}
-                  </span>
-                </td>
-                <td>
-                  <span className={`type-badge type-badge--${list.kind}`}>{KIND_LABEL[list.kind]}</span>
-                </td>
-                <td>{targetDef(list.id)?.label ?? list.label}</td>
-                <td className="mono">{String(slot.index + 1).padStart(2, '0')}</td>
-                <td>
-                  <span className={`chip ${status.chip}`.trim()}>{status.label}</span>
-                </td>
-                <td className="library-table__actions">
-                  {!selectMode && slot.used && (
-                    <>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`Download ${slot.name}`}
-                        title="Download capture"
-                        onClick={() => onDownload(slot)}
-                      >
-                        <Download size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`icon-btn${renameBlocked ? ' icon-btn--blocked' : ''}`}
-                        aria-label={
-                          renameBlocked
-                            ? `Rename ${slot.name} (blocked: this capture is in use)`
-                            : `Rename ${slot.name}`
-                        }
-                        aria-disabled={renameBlocked || undefined}
-                        title={renameTitle}
-                        onClick={() => {
-                          if (renameBlocked) {
-                            notify(renameTitle, 'warn');
-                            return;
-                          }
-                          onRename(slot);
-                        }}
-                      >
-                        <Pencil size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn icon-btn--danger"
-                        aria-label={`Delete ${slot.name}`}
-                        title="Delete capture"
-                        onClick={() => onDelete(slot)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </>
-                  )}
-                </td>
-              </tr>
-              );
-            }}
-          />
-        </tbody>
-      </table>
-      {rows.length === 0 && (
-        <div className="library-empty">
-          <HardDrive size={18} />
-          <p>No captures match this search.</p>
-        </div>
-      )}
-    </div>
-  );
-};
-
 export const LibraryView = () => {
   const lists = useAppStore((state) => state.lists);
   const uploads = useAppStore((state) => state.uploads);
@@ -472,6 +278,7 @@ export const LibraryView = () => {
   const exportPreset = useAppStore((state) => state.exportPreset);
   const importPreset = useAppStore((state) => state.importPreset);
   const reorderPreset = useAppStore((state) => state.reorderPreset);
+  const reorderCapture = useAppStore((state) => state.reorderCapture);
   const notify = useAppStore((state) => state.notify);
   const addActivity = useAppStore((state) => state.addActivity);
   const deviceMode = useAppStore((state) => state.connection.mode === 'device');
@@ -1262,6 +1069,9 @@ export const LibraryView = () => {
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </label>
+              {query.trim() && (
+                <span className="library-toolbar__hint">Clear search to reorder</span>
+              )}
               <span className="library-toolbar__spacer" />
               <span className="chip">{activeTargetLabel}</span>
               <span className="chip">
@@ -1331,15 +1141,19 @@ export const LibraryView = () => {
                 </button>
               </div>
             )}
-            <LibraryTable
+            <CaptureTable
               key={activeList?.id ?? 'library-list'}
               list={activeList}
               query={query}
               recentUpload={recentUpload}
               presetNames={preset.names}
+              targetLabel={activeTargetLabel}
               selectMode={selectMode}
               selected={selectedCaptures}
               onToggleSelect={toggleCapture}
+              onReorder={(from, to) => {
+                if (activeList) reorderCapture(activeList.id, from, to);
+              }}
               onDelete={(slot) => {
                 if (!activeList) return;
                 setDeleteTarget({
