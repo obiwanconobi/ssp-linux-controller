@@ -172,6 +172,7 @@ interface AppStore {
   savePreset: () => void;
   savePresetAs: (name: string) => boolean;
   renamePreset: (oldName: string, newName: string) => void;
+  reorderPreset: (from: number, to: number) => void;
   exportPreset: (index: number, destination: string) => Promise<boolean>;
   importPreset: (
     bundlePath: string,
@@ -1406,6 +1407,50 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           void get().refreshDevice();
         });
     }
+  },
+
+  reorderPreset: (from, to) => {
+    const { preset, connection } = get();
+    const names = preset.names;
+    if (
+      from === to ||
+      from < 0 ||
+      to < 0 ||
+      from >= names.length ||
+      to >= names.length ||
+      !names[from]?.trim()
+    ) {
+      return;
+    }
+
+    const reordered = [...names];
+    const [moved] = reordered.splice(from, 1);
+    reordered.splice(to, 0, moved);
+    const currentIndex = preset.current ? reordered.indexOf(preset.current) : -1;
+    const index = currentIndex >= 0 ? currentIndex : preset.index;
+    const before = { names, index: preset.index };
+
+    set((state) => ({
+      preset: { ...state.preset, names: reordered, index },
+    }));
+    get().addActivity(
+      'Preset reordered',
+      `${moved} · slot ${from + 1} → ${to + 1}`,
+      'neutral',
+    );
+
+    if (connection.mode !== 'device') return;
+
+    tauriClient
+      .movePreset(from, to)
+      .then((snapshot) => get().applyDeviceSnapshot(snapshot))
+      .catch((error) => {
+        set((state) => ({
+          preset: { ...state.preset, names: before.names, index: before.index },
+        }));
+        get().notify(ipcErrorMessage(error), 'bad');
+        void get().refreshDevice();
+      });
   },
 
   exportPreset: async (index, destination) => {

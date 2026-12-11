@@ -64,6 +64,7 @@ const client = {
   setPreset: vi.fn(async () => fixture.snapshot),
   savePreset: vi.fn(async () => fixture.snapshot),
   renamePreset: vi.fn(async () => fixture.snapshot),
+  movePreset: vi.fn(async () => fixture.snapshot),
   editChain: vi.fn(async () => fixture.snapshot),
   tunerOpen: vi.fn(async () => tuner),
   tunerPoll: vi.fn(async () => tuner),
@@ -1010,6 +1011,66 @@ describe('device connection integration', () => {
       expect(state.preset.current).toBe('Studio Lead');
       expect(state.preset.names).toContain('Studio Lead');
     });
+  });
+
+  it('reorders demo presets from one slot to another and keeps the current preset', () => {
+    useAppStore.setState({
+      connection: { ...useAppStore.getState().connection, mode: 'demo' },
+      preset: {
+        current: 'Second',
+        index: 1,
+        names: ['First', 'Second', 'Third', ''],
+        favorites: [],
+        recent: [],
+      },
+      save: { ...useAppStore.getState().save, edited: false },
+    });
+
+    useAppStore.getState().reorderPreset(1, 3);
+
+    const state = useAppStore.getState();
+    expect(state.preset.names).toEqual(['First', 'Third', '', 'Second']);
+    expect(state.preset.current).toBe('Second');
+    expect(state.preset.index).toBe(3);
+    expect(state.save.edited).toBe(false);
+  });
+
+  it('sends a preset move to the device and applies the returned snapshot', async () => {
+    const moved = structuredClone(fixture.snapshot);
+    moved.revision += 1;
+    const names = [...moved.preset.names];
+    const [first] = names.splice(0, 1);
+    names.splice(2, 0, first);
+    moved.preset.names = names;
+    client.getSnapshot.mockResolvedValue(fixture.snapshot);
+    client.movePreset.mockResolvedValue(moved);
+
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    useAppStore.getState().reorderPreset(0, 2);
+
+    await vi.waitFor(() => expect(client.movePreset).toHaveBeenCalledWith(0, 2));
+    await vi.waitFor(() => {
+      const state = useAppStore.getState();
+      expect(state.preset.names[2]).toBe(first);
+      expect(state.preset.current).toBe(fixture.snapshot.preset.current);
+    });
+  });
+
+  it('restores the preset order when the device rejects a move', async () => {
+    client.getSnapshot.mockResolvedValue(fixture.snapshot);
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const before = [...useAppStore.getState().preset.names];
+    const current = useAppStore.getState().preset.current;
+    client.movePreset.mockRejectedValueOnce(new Error('device rejected move'));
+
+    useAppStore.getState().reorderPreset(0, 2);
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().toast?.message).toContain('device rejected move'),
+    );
+
+    const state = useAppStore.getState();
+    expect(state.preset.names).toEqual(before);
+    expect(state.preset.current).toBe(current);
   });
 
   it('shows an unavailable tuner without polling when firmware has no tuner', async () => {
