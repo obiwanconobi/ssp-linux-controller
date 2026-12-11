@@ -616,6 +616,8 @@ export const tauriClient = {
     invoke<RustSnapshot>('rename_preset', { oldName, newName }),
   movePreset: (from: number, to: number) =>
     invoke<RustSnapshot>('move_preset', { from, to }),
+  moveListItem: (listPath: string, from: number, to: number) =>
+    invoke<RustSnapshot>('move_list_item', { listPath, from, to }),
   editChain: (edit: Record<string, unknown>) => invoke<RustSnapshot>('edit_chain', { edit }),
   setMaster: (control: string, value: number) =>
     invoke<RustSnapshot>('set_master', { control, value }),

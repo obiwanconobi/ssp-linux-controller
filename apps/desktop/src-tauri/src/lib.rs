@@ -96,6 +96,7 @@ pub fn run() {
             commands::save_preset,
             commands::rename_preset,
             commands::move_preset,
+            commands::move_list_item,
             commands::edit_chain,
             commands::set_master,
             commands::set_input_gain,

@@ -122,6 +122,12 @@ pub enum ActorCommand {
         to: usize,
         reply: Reply<DeviceSnapshot>,
     },
+    MoveListItem {
+        list_path: String,
+        from: usize,
+        to: usize,
+        reply: Reply<DeviceSnapshot>,
+    },
     EditChain {
         edit: ChainEdit,
         reply: Reply<DeviceSnapshot>,
@@ -277,6 +283,7 @@ impl ActorCommand {
                 | Self::SavePreset { .. }
                 | Self::RenamePreset { .. }
                 | Self::MovePreset { .. }
+                | Self::MoveListItem { .. }
                 | Self::EditChain { .. }
                 | Self::SetMaster { .. }
                 | Self::SetInputGain { .. }
@@ -741,6 +748,16 @@ impl Actor {
             ActorCommand::MovePreset { from, to, reply } => {
                 self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
                     device.move_preset(from, to)
+                });
+            }
+            ActorCommand::MoveListItem {
+                list_path,
+                from,
+                to,
+                reply,
+            } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.move_list_item(&list_path, from, to)
                 });
             }
             ActorCommand::EditChain { edit, reply } => {

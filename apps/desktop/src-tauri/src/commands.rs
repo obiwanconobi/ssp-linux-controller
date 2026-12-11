@@ -10,7 +10,8 @@ use stomp_device::{
 };
 use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::{
-    ProtocolError, TUNER_FREQ_PATH, TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH,
+    ProtocolError, IR_PATH, NAM_DRIVE_PATH, NAM_PATH, PNAM_DRIVE_PATH, PNAM_PATH, TUNER_FREQ_PATH,
+    TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH, VXAMP_PATH,
 };
 use stomp_tone3000::types::{DownloadRecord, ToneDto};
 use stomp_upload::{Preflight, UploadKind};
@@ -367,6 +368,43 @@ pub async fn move_preset(
     state
         .actor
         .call(|reply| ActorCommand::MovePreset { from, to, reply })
+        .await
+}
+
+const CAPTURE_LIST_PATHS: [&str; 6] = [
+    NAM_PATH,
+    NAM_DRIVE_PATH,
+    PNAM_PATH,
+    PNAM_DRIVE_PATH,
+    IR_PATH,
+    VXAMP_PATH,
+];
+
+fn is_capture_list_path(path: &str) -> bool {
+    CAPTURE_LIST_PATHS.contains(&path)
+}
+
+#[tauri::command]
+pub async fn move_list_item(
+    state: State<'_, AppState>,
+    list_path: String,
+    from: usize,
+    to: usize,
+) -> IpcResult<DeviceSnapshot> {
+    if !is_capture_list_path(&list_path) {
+        return Err(IpcError::from(ProtocolError::InvalidRequest(format!(
+            "{list_path} is not a supported capture list; reorder is limited to \
+             the NAM/PNAM/IR/VXAMP lists"
+        ))));
+    }
+    state
+        .actor
+        .call(|reply| ActorCommand::MoveListItem {
+            list_path,
+            from,
+            to,
+            reply,
+        })
         .await
 }
 
@@ -1554,9 +1592,9 @@ pub fn open_block_presets_folder(app: AppHandle, block_key: String) -> IpcResult
 #[cfg(test)]
 mod tests {
     use super::{
-        delete_preset_from, project_page_allowed, read_presets_from, sanitize_file_stem,
-        save_preset_to, scan_captures_impl, tone3000_page_allowed, tuner_note, tuner_view,
-        validate_block_key, BlockPreset,
+        delete_preset_from, is_capture_list_path, project_page_allowed, read_presets_from,
+        sanitize_file_stem, save_preset_to, scan_captures_impl, tone3000_page_allowed, tuner_note,
+        tuner_view, validate_block_key, BlockPreset,
     };
     use serde_json::{json, Value};
     use std::path::PathBuf;
@@ -1593,6 +1631,23 @@ mod tests {
 
     fn node(value: serde_json::Value) -> Node {
         Node::new(value.as_object().unwrap().clone())
+    }
+
+    #[test]
+    fn only_allows_capture_list_paths() {
+        for path in [
+            stomp_protocol::NAM_PATH,
+            stomp_protocol::NAM_DRIVE_PATH,
+            stomp_protocol::PNAM_PATH,
+            stomp_protocol::PNAM_DRIVE_PATH,
+            stomp_protocol::IR_PATH,
+            stomp_protocol::VXAMP_PATH,
+        ] {
+            assert!(is_capture_list_path(path), "{path}");
+        }
+        assert!(!is_capture_list_path(stomp_protocol::PRESET_LIST_PATH));
+        assert!(!is_capture_list_path(r"root\app\router"));
+        assert!(!is_capture_list_path(r"root\nam_amp\extra"));
     }
 
     #[test]
