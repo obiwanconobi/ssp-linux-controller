@@ -42,6 +42,7 @@ import { ActivityList } from '../../components/kit/ActivityList';
 import { VirtualRows } from '../../components/kit/VirtualRows';
 import { useAppStore } from '../../stores/useAppStore';
 import type { LibraryList, LibrarySlot, UploadTask } from '../../types';
+import { PresetSlotList } from './PresetSlotList';
 
 type Tab = 'library' | 'presets' | 'local' | 'uploads' | 'activity';
 type CaptureKind = 'nam' | 'pnam' | 'ir' | 'vxamp';
@@ -470,6 +471,7 @@ export const LibraryView = () => {
   const renameCapture = useAppStore((state) => state.renameCapture);
   const exportPreset = useAppStore((state) => state.exportPreset);
   const importPreset = useAppStore((state) => state.importPreset);
+  const reorderPreset = useAppStore((state) => state.reorderPreset);
   const notify = useAppStore((state) => state.notify);
   const addActivity = useAppStore((state) => state.addActivity);
   const deviceMode = useAppStore((state) => state.connection.mode === 'device');
@@ -1815,69 +1817,24 @@ export const LibraryView = () => {
               </button>
             </div>
           )}
-          <ul className="preset-slot-list">
-            {preset.names.map((name, index) => {
-              const selected = selectedPresets.has(index);
-              return (
-              <li
-                key={`${name}-${index}`}
-                className={[
-                  name === preset.current ? 'preset-slot--active' : '',
-                  selected ? 'preset-slot--selected' : '',
-                  selectMode && name ? 'preset-slot--selectable' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onClick={selectMode && name ? () => togglePreset(index) : undefined}
-              >
-                {selectMode && (
-                  <input
-                    type="checkbox"
-                    className="selection-check"
-                    checked={selected}
-                    disabled={!name}
-                    aria-label={`Select ${name || `slot ${index + 1}`}`}
-                    onClick={(event) => event.stopPropagation()}
-                    onChange={() => togglePreset(index)}
-                  />
-                )}
-                <span className="mono">{String(index + 1).padStart(2, '0')}</span>
-                <span>{name || 'Empty slot'}</span>
-                {name === preset.current && <span className="chip chip--good">Current</span>}
-                {!selectMode && name && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`Export ${name}`}
-                    title="Export preset bundle"
-                    disabled={exportingPreset != null}
-                    onClick={() => void exportPresetRow(index, name)}
-                  >
-                    <Download size={13} />
-                  </button>
-                )}
-                {!selectMode && name && (
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--danger"
-                    aria-label={`Delete ${name}`}
-                    title="Delete preset"
-                    onClick={() =>
-                      setDeleteTarget({
-                        kind: 'preset',
-                        index,
-                        name,
-                        active: name === preset.current,
-                      })
-                    }
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                )}
-              </li>
-              );
-            })}
-          </ul>
+          <PresetSlotList
+            names={preset.names}
+            current={preset.current}
+            selected={selectedPresets}
+            selectMode={selectMode}
+            exporting={exportingPreset}
+            onToggleSelect={togglePreset}
+            onReorder={reorderPreset}
+            onExport={(index, name) => void exportPresetRow(index, name)}
+            onDelete={(index, name) =>
+              setDeleteTarget({
+                kind: 'preset',
+                index,
+                name,
+                active: name === preset.current,
+              })
+            }
+          />
         </section>
       )}
 
