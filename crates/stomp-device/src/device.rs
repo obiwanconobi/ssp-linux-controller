@@ -1011,6 +1011,82 @@ impl Device {
         Ok(())
     }
 
+    /// Move one slot within a device list.
+    ///
+    /// The official app uses `dmove <list>:{"index":from,"index2":to}`. The
+    /// firmware may not reply to the command, so a timeout after the write is
+    /// treated as "no acknowledgement" and the reordered list is read back and
+    /// verified instead.
+    pub fn move_list_item(
+        &mut self,
+        list_path: &str,
+        from: usize,
+        to: usize,
+    ) -> Result<(), ProtocolError> {
+        let path = normalize_path(list_path);
+        let names = self
+            .nodes
+            .get(&path)
+            .filter(|node| node.node_type() == "list")
+            .and_then(|node| node.value())
+            .and_then(Value::as_array)
+            .ok_or_else(|| ProtocolError::InvalidRequest(format!("{list_path} is not a list")))?;
+        if from >= names.len() || to >= names.len() {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "slot {from} or {to} is outside the {} slot list",
+                names.len()
+            )));
+        }
+        let moved = names
+            .get(from)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| ProtocolError::InvalidRequest("the selected slot is empty".into()))?
+            .to_string();
+        if from == to {
+            return Ok(());
+        }
+
+        let command_text = command_text(command::dmove(&path, from as i64, to as i64)?)?;
+        let sent = self.request_protected(
+            &command_text,
+            |_| true,
+            Duration::from_millis(500),
+            Duration::from_millis(100),
+        );
+        match sent {
+            Ok(_) | Err(ProtocolError::Timeout) => {}
+            Err(error) => return Err(error),
+        }
+
+        for _ in 0..2 {
+            let _ = self.read_path(&path, DEFAULT_TIMEOUT);
+            let moved_into_place = self
+                .nodes
+                .get(&path)
+                .and_then(|node| node.value())
+                .and_then(Value::as_array)
+                .and_then(|items| items.get(to))
+                .and_then(Value::as_str)
+                .is_some_and(|name| name == moved);
+            if moved_into_place {
+                self.revision += 1;
+                return Ok(());
+            }
+        }
+        Err(ProtocolError::Protocol(
+            "the device did not move the selected item into the requested slot".into(),
+        ))
+    }
+
+    pub fn move_preset(&mut self, from: usize, to: usize) -> Result<(), ProtocolError> {
+        let list_path = preset_state(&self.nodes)
+            .list_path
+            .ok_or_else(|| ProtocolError::Unsupported("preset list is unavailable".into()))?;
+        self.move_list_item(&list_path, from, to)
+    }
+
     fn dwrite_ack(
         &mut self,
         path: &str,
@@ -4422,6 +4498,136 @@ mod tests {
         assert!(error.to_string().contains("63 bytes"));
         let error = device.save_preset(Some("other")).unwrap_err();
         assert!(error.to_string().contains("already exists"));
+    }
+
+    fn preset_list_node(names: &[&str]) -> stomp_protocol::node::Node {
+        stomp_protocol::node::Node::new(
+            json!({"type":"list","item_type":"pst_pst","value":names,"size":32768})
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+    }
+
+    fn preset_device(names: &[&str]) -> Device {
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            stomp_protocol::PRESET_PATH,
+            stomp_protocol::node::Node::new(
+                json!({"type":"plist","value":names.first().copied().unwrap_or(""),"ref":PRESET_LIST_PATH})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        );
+        device
+            .nodes
+            .insert(PRESET_LIST_PATH, preset_list_node(names));
+        device
+    }
+
+    #[test]
+    fn move_preset_inserts_and_reads_back() {
+        let updated = format!(
+            r#"{PRESET_LIST_PATH}:{{"type":"list","item_type":"pst_pst","value":["Second","Third","First"],"size":32768}}"#
+        );
+        let steps = vec![
+            Step::new(
+                command::dmove(PRESET_LIST_PATH, 0, 2).unwrap(),
+                reply(updated.clone()),
+            ),
+            Step::new(command::read(PRESET_LIST_PATH), reply(updated)),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            stomp_protocol::PRESET_PATH,
+            stomp_protocol::node::Node::new(
+                json!({"type":"plist","value":"First","ref":PRESET_LIST_PATH})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        );
+        device.nodes.insert(
+            PRESET_LIST_PATH,
+            preset_list_node(&["First", "Second", "Third"]),
+        );
+
+        device.move_preset(0, 2).unwrap();
+        let names: Vec<String> = device
+            .nodes
+            .get(PRESET_LIST_PATH)
+            .and_then(|node| node.value())
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(names, vec!["Second", "Third", "First"]);
+    }
+
+    #[test]
+    fn move_preset_tolerates_a_missing_acknowledgement() {
+        let updated = format!(
+            r#"{PRESET_LIST_PATH}:{{"type":"list","item_type":"pst_pst","value":["Second","Third","First"],"size":32768}}"#
+        );
+        let steps = vec![
+            Step::new(command::dmove(PRESET_LIST_PATH, 0, 2).unwrap(), Vec::new()).dropped(),
+            Step::new(command::read(PRESET_LIST_PATH), reply(updated)),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            PRESET_LIST_PATH,
+            preset_list_node(&["First", "Second", "Third"]),
+        );
+
+        device.move_preset(0, 2).unwrap();
+        let names: Vec<String> = device
+            .nodes
+            .get(PRESET_LIST_PATH)
+            .and_then(|node| node.value())
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(names, vec!["Second", "Third", "First"]);
+    }
+
+    #[test]
+    fn move_preset_rejects_empty_out_of_range_and_non_list_targets() {
+        let mut device = preset_device(&["First", "", "Third"]);
+        let error = device.move_preset(1, 0).unwrap_err();
+        assert!(error.to_string().contains("empty"), "{error}");
+        let error = device.move_preset(0, 3).unwrap_err();
+        assert!(error.to_string().contains("outside"), "{error}");
+        assert!(device.move_preset(0, 0).is_ok());
+        let error = device.move_list_item(r"root\app\router", 0, 1).unwrap_err();
+        assert!(error.to_string().contains("not a list"), "{error}");
+    }
+
+    #[test]
+    fn move_preset_reports_a_device_that_did_not_reorder() {
+        let original = format!(
+            r#"{PRESET_LIST_PATH}:{{"type":"list","item_type":"pst_pst","value":["First","Second","Third"],"size":32768}}"#
+        );
+        let steps = vec![
+            Step::new(command::dmove(PRESET_LIST_PATH, 0, 2).unwrap(), Vec::new()).dropped(),
+            Step::new(command::read(PRESET_LIST_PATH), reply(original.clone())),
+            Step::new(command::read(PRESET_LIST_PATH), reply(original)),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            PRESET_LIST_PATH,
+            preset_list_node(&["First", "Second", "Third"]),
+        );
+
+        let error = device.move_preset(0, 2).unwrap_err();
+        assert!(error.to_string().contains("did not move"), "{error}");
     }
 
     #[test]

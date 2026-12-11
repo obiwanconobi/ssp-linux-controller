@@ -46,8 +46,8 @@ empty models are simulator fixtures only, never hardware uploads.
 
    Never write capture-like data to `root\settings`, `root\sys\_upd`,
    `/home/app_run`, or an arbitrary node. `root\presets` is written only by the
-   preset-bundle importer below, using the validated `.pst` payload path; never
-   upload a raw capture into it.
+   preset-bundle importer below, using the validated `.pst` payload path, and by
+   the order-only `dmove` preset reorder; never upload a raw capture into it.
 
 2. **Never send `supd` or `upd` outside the official firmware updater.** Those
    write the application image and reboot the pedal.
@@ -181,6 +181,23 @@ dwrite <listPath>:{"index":N,"chunk":-1,"value":"00" * 128}
 - The UI requires confirmation and warns when the current preset or active
   capture is selected for deletion.
 - The firmware's exact zero-fill and ACK behavior is still hardware-unverified;
+  test on a scratch/backed-up list first.
+
+## Preset reorder
+
+Reorder is an order-only list mutation. It never uploads or rewrites a preset
+payload:
+
+```text
+dmove <listPath>:{"index":<from>,"index2":<to>}
+```
+
+- Only list nodes are accepted; the source slot must be non-empty and both
+  indices must be in range. A move to the same slot sends no command.
+- The firmware may not acknowledge `dmove`. A timeout after the write is treated
+  as no-acknowledgement, then the list is read back and the moved name must be
+  at the target index.
+- Insert-vs-swap semantics and acknowledgement behavior are hardware-unverified;
   test on a scratch/backed-up list first.
 
 ## Preset bundle import
