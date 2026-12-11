@@ -404,6 +404,44 @@ try {
     'blocked rename tooltip should explain that the capture is in use',
   );
 
+  // Drag the first capture onto an empty row five slots down. A swap would
+  // leave the source slot empty; insert semantics shift the rows between up.
+  const captureListRows = page.locator('.library-table tbody tr');
+  const captureHandle = captureListRows.nth(0).locator('.capture-row__handle');
+  const captureDropRow = captureListRows.nth(5);
+  const captureHandleBox = await captureHandle.boundingBox();
+  const captureDropBox = await captureDropRow.boundingBox();
+  assert(
+    Boolean(captureHandleBox && captureDropBox),
+    'capture drag handle or drop row did not render',
+  );
+  await page.mouse.move(
+    captureHandleBox.x + captureHandleBox.width / 2,
+    captureHandleBox.y + captureHandleBox.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    captureDropBox.x + captureDropBox.width / 2,
+    captureDropBox.y + captureDropBox.height / 2,
+    { steps: 12 },
+  );
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const rowName = async (index) =>
+    (await captureListRows.nth(index).locator('.library-name').innerText()).trim();
+  assert(
+    (await rowName(0)) === '64 Vibroverb D 2',
+    `capture drag did not shift the next row up (row 0: ${await rowName(0)})`,
+  );
+  assert(
+    (await rowName(5)) === 'Match Brave Hi D 3',
+    `capture drag did not insert into the empty row (row 5: ${await rowName(5)})`,
+  );
+  assert(
+    (await rowName(4)) === 'Empty slot',
+    `capture drag did not leave the old empty slot behind (row 4: ${await rowName(4)})`,
+  );
+
   // Changing capture sections should start at the top of the new list.
   await page.setViewportSize({ width: 1440, height: 420 });
   await page.waitForTimeout(100);

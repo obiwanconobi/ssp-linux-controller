@@ -1614,7 +1614,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   reorderCapture: (listId, from, to) => {
-    const { lists, connection } = get();
+    const { lists, connection, recentUpload: beforeRecentUpload } = get();
     const list = lists.find((item) => item.id === listId);
     if (
       !list ||
@@ -1657,6 +1657,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       .catch((error) => {
         set((state) => ({
           lists: state.lists.map((entry) => (entry.id === listId ? before : entry)),
+          recentUpload: beforeRecentUpload,
         }));
         get().notify(ipcErrorMessage(error), 'bad');
         get().addActivity('Capture reorder failed', detail, 'warn');

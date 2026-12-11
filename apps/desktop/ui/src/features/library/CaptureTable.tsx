@@ -54,8 +54,17 @@ export const captureReorderEnabled = (
  */
 const stayInPlace: SortingStrategy = () => null;
 
-const rowKey = (list: LibraryList, slot: LibrarySlot) =>
-  slot.name ? `${list.id}:${slot.name}` : `${list.id}:empty:${slot.index}`;
+/**
+ * Upload does not enforce unique capture names, so named rows carry an
+ * occurrence suffix to keep React keys distinct across duplicate names.
+ */
+export const captureRowKey = (list: LibraryList, slot: LibrarySlot): string => {
+  if (!slot.name) return `${list.id}:empty:${slot.index}`;
+  const occurrence = list.slots.filter(
+    (entry) => entry.index < slot.index && entry.name === slot.name,
+  ).length;
+  return `${list.id}:name:${slot.name}:${occurrence}`;
+};
 
 const SortableCaptureRow = ({
   list,
@@ -300,7 +309,7 @@ export const CaptureTable = ({
                 columnCount={6}
                 renderRow={(slot) => (
                   <SortableCaptureRow
-                    key={rowKey(list, slot)}
+                    key={captureRowKey(list, slot)}
                     list={list}
                     slot={slot}
                     presetNames={presetNames}

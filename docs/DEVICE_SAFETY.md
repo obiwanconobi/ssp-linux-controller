@@ -37,12 +37,12 @@ empty models are simulator fixtures only, never hardware uploads.
 ## Non-negotiable rules
 
 1. **Capture uploads may target only these six lists:**
-   - `root\nam_amp`
-   - `root\nam_drive`
-   - `root\pnam_list`
-   - `root\pnam_drive`
-   - `root\ir_list`
-   - `root\vxamp_list`
+   - `root\nam_amp` — NAM amp models
+   - `root\nam_drive` — NAM drive models
+   - `root\pnam_list` — Parametric NAM amp models
+   - `root\pnam_drive` — Parametric NAM drive models
+   - `root\ir_list` — IRs
+   - `root\vxamp_list` — VXAMP amp models
 
    Never write capture-like data to `root\settings`, `root\sys\_upd`,
    `/home/app_run`, or an arbitrary node. `root\presets` is written only by the

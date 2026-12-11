@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { CaptureTable, captureReorderEnabled } from './CaptureTable';
+import { CaptureTable, captureReorderEnabled, captureRowKey } from './CaptureTable';
 import type { LibraryList } from '../../types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,6 +44,22 @@ describe('captureReorderEnabled', () => {
     expect(captureReorderEnabled(makeList(60), 'capture', false)).toBe(false);
     expect(captureReorderEnabled(makeList(60), '', true)).toBe(false);
     expect(captureReorderEnabled(undefined, '', false)).toBe(false);
+  });
+});
+
+describe('captureRowKey', () => {
+  it('keeps duplicate capture names distinct', () => {
+    const list: LibraryList = {
+      ...makeList(0),
+      slots: [
+        { index: 0, name: 'Same', used: true, active: false, usedBy: [] },
+        { index: 1, name: 'Same', used: true, active: false, usedBy: [] },
+      ],
+    };
+
+    expect(captureRowKey(list, list.slots[0])).not.toBe(
+      captureRowKey(list, list.slots[1]),
+    );
   });
 });
 

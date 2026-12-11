@@ -1154,6 +1154,8 @@ describe('device connection integration', () => {
     const beforeNames = before.slots.map((slot) => slot.name);
     const beforeIndices = before.slots.map((slot) => slot.index);
     const beforeActive = before.activeSlot;
+    const beforeRecent = { target: 'nam_amp', slot: 1, name: '64 Vibroverb D 2' };
+    useAppStore.setState({ recentUpload: beforeRecent });
     // Stub the recovery refresh so a snapshot read cannot restore the old order
     // independently of the rollback block. This also shields the test from
     // refresh timers left over by earlier cases.
@@ -1173,6 +1175,7 @@ describe('device connection integration', () => {
     expect(after.slots.map((slot) => slot.name)).toEqual(beforeNames);
     expect(after.slots.map((slot) => slot.index)).toEqual(beforeIndices);
     expect(after.activeSlot).toBe(beforeActive);
+    expect(state.recentUpload).toEqual(beforeRecent);
     expect(state.save.edited).toBe(false);
     refreshSpy.mockRestore();
   });

@@ -36,7 +36,7 @@ import { uploadTargetPath } from '../../lib/uploads';
 import { ActivityList } from '../../components/kit/ActivityList';
 import { VirtualRows } from '../../components/kit/VirtualRows';
 import { useAppStore } from '../../stores/useAppStore';
-import type { LibraryList, LibrarySlot, UploadTask } from '../../types';
+import type { LibrarySlot, UploadTask } from '../../types';
 import { CaptureTable } from './CaptureTable';
 import { KIND_LABEL } from './captureMeta';
 import { PresetSlotList } from './PresetSlotList';
