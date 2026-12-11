@@ -117,6 +117,11 @@ pub enum ActorCommand {
         new_name: String,
         reply: Reply<DeviceSnapshot>,
     },
+    MovePreset {
+        from: usize,
+        to: usize,
+        reply: Reply<DeviceSnapshot>,
+    },
     EditChain {
         edit: ChainEdit,
         reply: Reply<DeviceSnapshot>,
@@ -271,6 +276,7 @@ impl ActorCommand {
                 | Self::SetPreset { .. }
                 | Self::SavePreset { .. }
                 | Self::RenamePreset { .. }
+                | Self::MovePreset { .. }
                 | Self::EditChain { .. }
                 | Self::SetMaster { .. }
                 | Self::SetInputGain { .. }
@@ -730,6 +736,11 @@ impl Actor {
             } => {
                 self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
                     device.rename_preset(&old_name, &new_name)
+                });
+            }
+            ActorCommand::MovePreset { from, to, reply } => {
+                self.write_snapshot(generation, reply, WRITE_COOLDOWN, |device| {
+                    device.move_preset(from, to)
                 });
             }
             ActorCommand::EditChain { edit, reply } => {

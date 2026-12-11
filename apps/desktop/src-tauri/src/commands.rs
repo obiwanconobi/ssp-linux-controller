@@ -359,6 +359,18 @@ pub async fn rename_preset(
 }
 
 #[tauri::command]
+pub async fn move_preset(
+    state: State<'_, AppState>,
+    from: usize,
+    to: usize,
+) -> IpcResult<DeviceSnapshot> {
+    state
+        .actor
+        .call(|reply| ActorCommand::MovePreset { from, to, reply })
+        .await
+}
+
+#[tauri::command]
 pub async fn edit_chain(state: State<'_, AppState>, edit: ChainEdit) -> IpcResult<DeviceSnapshot> {
     state
         .actor

@@ -614,6 +614,8 @@ export const tauriClient = {
   savePreset: (name?: string) => invoke<RustSnapshot>('save_preset', { name: name ?? null }),
   renamePreset: (oldName: string, newName: string) =>
     invoke<RustSnapshot>('rename_preset', { oldName, newName }),
+  movePreset: (from: number, to: number) =>
+    invoke<RustSnapshot>('move_preset', { from, to }),
   editChain: (edit: Record<string, unknown>) => invoke<RustSnapshot>('edit_chain', { edit }),
   setMaster: (control: string, value: number) =>
     invoke<RustSnapshot>('set_master', { control, value }),
