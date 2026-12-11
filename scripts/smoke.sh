@@ -523,6 +523,29 @@ assert amp["slots"][1]["name"] == "64 Vibroverb D 2", amp["slots"][1]
 print("delete list item assertion passed")
 PY
 
+echo "== reorder a capture into an empty slot =="
+"$CLI" dump "$ADDR" >"$TMP/capture-before.json" 2>"$TMP/capture-before.log"
+"$CLI" move-list-item "$ADDR" 'root\nam_amp' 1 0 >"$TMP/capture-after.json" 2>"$TMP/capture-after.log"
+python3 - "$TMP/capture-before.json" "$TMP/capture-after.json" <<'PY'
+import json, sys
+before = next(l for l in json.load(open(sys.argv[1]))["lists"] if l["path"] == r"root\nam_amp")
+after = next(l for l in json.load(open(sys.argv[2]))["lists"] if l["path"] == r"root\nam_amp")
+assert after["slots"][0]["name"] == before["slots"][1]["name"], (before["slots"][:3], after["slots"][:3])
+assert after["slots"][1]["name"] == "", (before["slots"][:3], after["slots"][:3])
+assert after["slots"][1]["used"] is False, after["slots"][:3]
+print("capture reorder assertion passed")
+PY
+
+"$CLI" download-list-item "$ADDR" 'root\nam_amp' 0 "$TMP/moved-capture.nam" >"$TMP/moved-capture.json" 2>"$TMP/moved-capture.log"
+python3 - "$TMP/moved-capture.json" "$TMP/moved-capture.nam" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+assert result["name"] == "64 Vibroverb D 2", result
+data = json.load(open(sys.argv[2]))
+assert data["metadata"]["name"] == "64 Vibroverb D 2", data.get("metadata")
+print("moved capture payload assertion passed")
+PY
+
 echo "== reorder presets with dmove =="
 "$CLI" dump "$ADDR" >"$TMP/reorder-before.json" 2>"$TMP/reorder-before.log"
 "$CLI" move-preset "$ADDR" 0 2 >"$TMP/reorder-after.json" 2>"$TMP/reorder-after.log"

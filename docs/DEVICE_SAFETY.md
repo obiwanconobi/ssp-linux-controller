@@ -183,10 +183,10 @@ dwrite <listPath>:{"index":N,"chunk":-1,"value":"00" * 128}
 - The firmware's exact zero-fill and ACK behavior is still hardware-unverified;
   test on a scratch/backed-up list first.
 
-## Preset reorder
+## List reorder
 
-Reorder is an order-only list mutation. It never uploads or rewrites a preset
-payload:
+Reorder is an order-only list mutation. It never uploads or rewrites a preset or
+capture payload:
 
 ```text
 dmove <listPath>:{"index":<from>,"index2":<to>}
@@ -200,9 +200,14 @@ dmove <listPath>:{"index":<from>,"index2":<to>}
   source entry, insert it at the target). A device that swaps the two entries
   puts the moved name at the target too, so it is reported as a failed move
   instead of silently showing an order the pedal never stored.
+- The same order-only `dmove` applies to the six capture lists (NAM, PNAM, IR,
+  and the other capture sub-menus), not just presets.
 - The stored `.pst` payload must move with the name. After the first hardware
   move, load the moved preset and confirm its contents (chain, block settings),
   not just the name order.
+- The stored capture payload must move with the name. After the first hardware
+  capture move, download the moved slot and load a preset that references it;
+  confirm the payload, not just the name order.
 - Insert-vs-swap semantics and acknowledgement behavior are hardware-unverified;
   test on a scratch/backed-up list first.
 
