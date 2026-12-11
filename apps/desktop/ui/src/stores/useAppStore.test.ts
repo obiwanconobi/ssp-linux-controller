@@ -1054,6 +1054,11 @@ describe('device connection integration', () => {
       expect(state.preset.names[2]).toBe(first);
       expect(state.preset.current).toBe(fixture.snapshot.preset.current);
     });
+    // The optimistic reorder already produced this name order, so only the
+    // device snapshot's revision proves applyDeviceSnapshot actually ran.
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().save.revision).toBe(moved.revision),
+    );
   });
 
   it('restores the preset order when the device rejects a move', async () => {
