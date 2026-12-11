@@ -1154,23 +1154,30 @@ describe('device connection integration', () => {
     const beforeNames = before.slots.map((slot) => slot.name);
     const beforeIndices = before.slots.map((slot) => slot.index);
     const beforeActive = before.activeSlot;
+    // Stub the recovery refresh so a snapshot read cannot restore the old order
+    // independently of the rollback block. This also shields the test from
+    // refresh timers left over by earlier cases.
+    const refreshSpy = vi
+      .spyOn(useAppStore.getState(), 'refreshDevice')
+      .mockResolvedValue(undefined);
     client.moveListItem.mockRejectedValueOnce(new Error('device rejected reorder'));
 
     useAppStore.getState().reorderCapture('nam_amp', 0, 1);
     await vi.waitFor(() =>
-      expect(useAppStore.getState().toast?.message).toContain('device rejected reorder'),
+      expect(useAppStore.getState().activity[0].title).toBe('Capture reorder failed'),
     );
+    expect(refreshSpy).toHaveBeenCalled();
 
     const state = useAppStore.getState();
     const after = state.lists.find((entry) => entry.id === 'nam_amp')!;
     expect(after.slots.map((slot) => slot.name)).toEqual(beforeNames);
     expect(after.slots.map((slot) => slot.index)).toEqual(beforeIndices);
     expect(after.activeSlot).toBe(beforeActive);
-    expect(state.activity[0].title).toBe('Capture reorder failed');
     expect(state.save.edited).toBe(false);
+    refreshSpy.mockRestore();
   });
 
-  it('ignores empty and no-op capture moves', () => {
+  it('ignores empty and no-op capture moves', async () => {
     const list: LibraryList = {
       id: 'nam_amp',
       label: 'Amp models',
@@ -1181,14 +1188,19 @@ describe('device connection integration', () => {
         { index: 1, name: '', used: false, active: false, usedBy: [] },
       ],
     };
-    useAppStore.setState({
-      connection: { ...useAppStore.getState().connection, mode: 'demo' },
-      lists: [list],
-    });
+    client.getSnapshot.mockResolvedValue(fixture.snapshot);
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    useAppStore.setState({ lists: [list] });
+    const beforeNames = list.slots.map((slot) => slot.name);
+    const beforeIndices = list.slots.map((slot) => slot.index);
     client.moveListItem.mockClear();
 
     useAppStore.getState().reorderCapture('nam_amp', 1, 0);
     useAppStore.getState().reorderCapture('nam_amp', 0, 0);
+
+    const after = useAppStore.getState().lists[0];
+    expect(after.slots.map((slot) => slot.name)).toEqual(beforeNames);
+    expect(after.slots.map((slot) => slot.index)).toEqual(beforeIndices);
     expect(client.moveListItem).not.toHaveBeenCalled();
   });
 
