@@ -279,6 +279,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             device.save_preset(values.get(1).map(String::as_str))?;
             println!("{}", serde_json::to_string_pretty(&device.state())?);
         }
+        "move-preset" => {
+            let values: Vec<String> = args.collect();
+            if values.len() != 3 {
+                usage_exit();
+            }
+            let mut device = open(&values[0])?;
+            device.connect()?;
+            device.move_preset(values[1].parse()?, values[2].parse()?)?;
+            println!("{}", serde_json::to_string_pretty(&device.state())?);
+        }
         "preset" => {
             let address = args.next().unwrap_or_else(usage_exit);
             let name = args.next().unwrap_or_else(usage_exit);
@@ -430,6 +440,7 @@ fn usage() {
   delete-list-item <addr> <list-path> <index>
   set-control <addr> <node-path> <json-value>
   save-preset <addr> [name]
+  move-preset <addr> <from> <to>
   preset <addr> <name>
   upload <addr> nam|pnam|ir|vxamp <file> <slot|-> <target-path>
   editor <addr> <block-path>               editor JSON for one block

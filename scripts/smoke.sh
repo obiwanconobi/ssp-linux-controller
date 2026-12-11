@@ -523,5 +523,20 @@ assert amp["slots"][1]["name"] == "64 Vibroverb D 2", amp["slots"][1]
 print("delete list item assertion passed")
 PY
 
+echo "== reorder presets with dmove =="
+"$CLI" dump "$ADDR" >"$TMP/reorder-before.json" 2>"$TMP/reorder-before.log"
+"$CLI" move-preset "$ADDR" 0 2 >"$TMP/reorder-after.json" 2>"$TMP/reorder-after.log"
+python3 - "$TMP/reorder-before.json" "$TMP/reorder-after.json" <<'PY'
+import json, sys
+before = json.load(open(sys.argv[1]))["preset"]
+after = json.load(open(sys.argv[2]))["preset"]
+assert after["names"][2] == before["names"][0], (before["names"][:4], after["names"][:4])
+assert after["names"][0] == before["names"][1], (before["names"][:4], after["names"][:4])
+assert after["names"][1] == before["names"][2], (before["names"][:4], after["names"][:4])
+assert after["current"] == before["current"], (before["current"], after["current"])
+assert after["index"] == after["names"].index(before["current"]), after
+print("preset reorder assertion passed")
+PY
+
 echo
 echo "SMOKE PASSED"

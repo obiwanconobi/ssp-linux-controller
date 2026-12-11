@@ -1019,6 +1019,82 @@ fn respond_body(command: &str, state: &mut SimState) -> Vec<String> {
             json!({"index": index, "chunk": chunk, "size": size, "value": value})
         )];
     }
+    if let Some(body) = command.strip_prefix("dmove ") {
+        let Some((path, payload)) = body.split_once(':') else {
+            return Vec::new();
+        };
+        let path = normalize_path(path);
+        let Ok(object) = serde_json::from_str::<Value>(payload) else {
+            return Vec::new();
+        };
+        let from = object.get("index").and_then(Value::as_i64).unwrap_or(-1);
+        let to = object.get("index2").and_then(Value::as_i64).unwrap_or(-1);
+        if from < 0 || to < 0 {
+            return Vec::new();
+        }
+        let (from, to) = (from as usize, to as usize);
+        let Some(node) = state.nodes.get(&path) else {
+            return Vec::new();
+        };
+        if node.node_type() != "list" {
+            return Vec::new();
+        }
+        let Some(items) = node.value().and_then(Value::as_array).cloned() else {
+            return Vec::new();
+        };
+        if from >= items.len() || to >= items.len() {
+            return Vec::new();
+        }
+
+        let mut items = items;
+        let moved = items.remove(from);
+        items.insert(to, moved);
+        state.nodes.set_value(&path, Value::Array(items));
+
+        if let Some(node) = state.nodes.get_mut(&path) {
+            if let Some(used) = node.0.get_mut("used").and_then(Value::as_object_mut) {
+                for value in used.values_mut() {
+                    let Some(array) = value.as_array_mut() else {
+                        continue;
+                    };
+                    if from < array.len() && to < array.len() {
+                        let moved = array.remove(from);
+                        array.insert(to, moved);
+                    }
+                }
+            }
+        }
+
+        // Keep stored payloads aligned with the moved names. Collect first,
+        // remove every entry for this list, then reinsert at the new index.
+        let payloads: Vec<(usize, Vec<u8>)> = state
+            .payloads
+            .iter()
+            .filter(|((payload_path, _), _)| payload_path == &path)
+            .map(|((_, index), value)| (*index, value.clone()))
+            .collect();
+        for (index, _) in &payloads {
+            state.payloads.remove(&(path.clone(), *index));
+        }
+        for (index, value) in payloads {
+            let next = if index == from {
+                to
+            } else if from < to && index > from && index <= to {
+                index - 1
+            } else if to < from && index >= to && index < from {
+                index + 1
+            } else {
+                index
+            };
+            state.payloads.insert((path.clone(), next), value);
+        }
+
+        return state
+            .nodes
+            .get(&path)
+            .map(|node| vec![format!("{path}:{}", Value::Object(node.raw().clone()))])
+            .unwrap_or_default();
+    }
     if let Some(body) = command.strip_prefix("write ") {
         let Some((path, payload)) = body.split_once(':') else {
             return Vec::new();
@@ -1299,6 +1375,75 @@ mod tests {
         // The live position node is reported for every controller.
         assert!(text.contains(r"root\app\output\pst\ctl1\_st"), "{text}");
         assert!(text.contains(r"root\settings\misc\ctl5\_st"), "{text}");
+    }
+
+    #[test]
+    fn dmove_reorders_names_used_and_payloads_together() {
+        let mut state = SimState::new();
+        let list = r"root\presets";
+        let before = state.nodes.value(list).cloned().expect("preset list");
+        let mut names = before.as_array().cloned().expect("names");
+        let first_three: Vec<Value> = names.iter().take(3).cloned().collect();
+        assert_eq!(first_three.len(), 3);
+
+        // Give each of the three captured slots a distinct used capture and payload.
+        if let Some(node) = state.nodes.get_mut(list) {
+            if let Some(used) = node.0.get_mut("used").and_then(Value::as_object_mut) {
+                for value in used.values_mut() {
+                    let array = value.as_array_mut().expect("used array");
+                    for index in 0..3 {
+                        array[index] = Value::String(format!("capture {index}"));
+                    }
+                }
+            }
+        }
+        for index in 0..4 {
+            state
+                .payloads
+                .insert((list.to_string(), index), vec![index as u8]);
+        }
+
+        let reply = respond(r#"dmove root\presets:{"index":0,"index2":2}"#, &mut state);
+        let text = String::from_utf8_lossy(&reply);
+        assert!(text.contains(r"root\presets:"), "{text}");
+
+        names.remove(0);
+        names.insert(2, first_three[0].clone());
+        assert_eq!(
+            state.nodes.value(list).and_then(Value::as_array),
+            Some(&names)
+        );
+        let used = state
+            .nodes
+            .get(list)
+            .and_then(|node| node.0.get("used"))
+            .and_then(Value::as_object)
+            .expect("used map");
+        for array in used.values() {
+            let slots = array.as_array().expect("used array");
+            assert_eq!(slots[0], Value::String("capture 1".into()));
+            assert_eq!(slots[1], Value::String("capture 2".into()));
+            assert_eq!(slots[2], Value::String("capture 0".into()));
+        }
+        for (index, expected) in [1u8, 2, 0, 3].into_iter().enumerate() {
+            assert_eq!(
+                state.payloads.get(&(list.to_string(), index)),
+                Some(&vec![expected]),
+                "payload slot {index}"
+            );
+        }
+
+        // Out-of-range moves are ignored and leave the order untouched.
+        let reply = respond(r#"dmove root\presets:{"index":0,"index2":99}"#, &mut state);
+        assert_eq!(
+            reply,
+            vec![0],
+            "an ignored dmove only sends the frame terminator"
+        );
+        assert_eq!(
+            state.nodes.value(list).and_then(Value::as_array),
+            Some(&names)
+        );
     }
 
     #[test]
