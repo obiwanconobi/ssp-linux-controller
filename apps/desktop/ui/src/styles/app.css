@@ -230,6 +230,10 @@
   gap: 5px;
 }
 
+.title-bar__save-as {
+  gap: 5px;
+}
+
 .title-bar__save .kbd {
   margin-left: 2px;
 }
@@ -6672,6 +6676,7 @@
 
   .title-bar__state .icon-btn,
   .title-bar__save,
+  .title-bar__save-as,
   .title-bar__presets {
     flex: 0 0 auto;
     width: 36px;
@@ -6682,6 +6687,7 @@
   }
 
   .title-bar__save-label,
+  .title-bar__save-as-label,
   .title-bar__presets-label {
     display: none;
   }

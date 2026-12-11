@@ -1,6 +1,8 @@
-import { Activity, ChevronLeft, ChevronRight, LibraryBig, Redo2, Save, Undo2 } from 'lucide-react';
+import { Activity, ChevronLeft, ChevronRight, CopyPlus, LibraryBig, Redo2, Save, Undo2 } from 'lucide-react';
+import { useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
 import { Brand } from '../Brand';
+import { SavePresetAsDialog } from '../kit/SavePresetAsDialog';
 
 const shortTransport = (transport: string): string =>
   transport
@@ -26,6 +28,7 @@ export const TitleBar = () => {
   const setConnectionOpen = useAppStore((state) => state.setConnectionOpen);
   const setShortcutsOpen = useAppStore((state) => state.setShortcutsOpen);
   const setActivityOpen = useAppStore((state) => state.setActivityOpen);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
   const localUndoDepth = useAppStore((state) => state.undoStack.length);
   const localRedoDepth = useAppStore((state) => state.redoStack.length);
   const deviceUndoDepth = useAppStore((state) => state.deviceUndoStack.length);
@@ -142,6 +145,17 @@ export const TitleBar = () => {
         </button>
         <button
           type="button"
+          className="btn btn--sm title-bar__save-as"
+          onClick={() => setSaveAsOpen(true)}
+          disabled={!preset.current || save.saving}
+          aria-label="Save As"
+          title="Save As"
+        >
+          <CopyPlus size={12} />
+          <span className="title-bar__save-as-label">Save As</span>
+        </button>
+        <button
+          type="button"
           className="btn btn--sm title-bar__presets"
           aria-label="Open patches drawer"
           onClick={() => setPresetDrawerOpen(true)}
@@ -208,6 +222,8 @@ export const TitleBar = () => {
           {blocks.length} blocks
         </span>
       </div>
+
+      <SavePresetAsDialog open={saveAsOpen} onOpenChange={setSaveAsOpen} />
     </header>
   );
 };

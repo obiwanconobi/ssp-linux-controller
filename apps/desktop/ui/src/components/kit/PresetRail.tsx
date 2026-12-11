@@ -18,6 +18,7 @@ import { choosePresetExportPath } from '../../lib/bundleFiles';
 import { ipcErrorMessage, isTauriRuntime } from '../../ipc/client';
 import { useAppStore } from '../../stores/useAppStore';
 import { PresetNameDialog } from './PresetNameDialog';
+import { SavePresetAsDialog } from './SavePresetAsDialog';
 
 type Filter = 'all' | 'star' | 'recent';
 
@@ -36,7 +37,6 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
   const setPreset = useAppStore((state) => state.setPreset);
   const toggleFavorite = useAppStore((state) => state.toggleFavorite);
   const renamePreset = useAppStore((state) => state.renamePreset);
-  const savePresetAs = useAppStore((state) => state.savePresetAs);
   const save = useAppStore((state) => state.save);
   const deletePreset = useAppStore((state) => state.deletePreset);
   const exportPreset = useAppStore((state) => state.exportPreset);
@@ -46,7 +46,7 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [rename, setRename] = useState<string | null>(null);
-  const [saveAs, setSaveAs] = useState<string | null>(null);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Row | null>(null);
   const [exporting, setExporting] = useState(false);
   const patchActions = useRef<HTMLButtonElement>(null);
@@ -137,7 +137,7 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
                 <DropdownMenu.Item
                   className="menu__item"
                   disabled={!preset.current || save.saving}
-                  onSelect={() => setSaveAs('')}
+                  onSelect={() => setSaveAsOpen(true)}
                 >
                   <span>
                     <strong>Save as…</strong>
@@ -303,21 +303,12 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
         }}
       />
 
-      <PresetNameDialog
-        open={saveAs !== null}
-        title="Save patch as"
-        description="Save the current edit buffer under a new name. Existing patch names cannot be reused."
-        initialName={saveAs ?? ''}
-        submitLabel="Save as"
-        names={preset.names}
-        disabled={save.saving}
+      <SavePresetAsDialog
+        open={saveAsOpen}
         onOpenChange={(open) => {
-          if (!open) {
-            setSaveAs(null);
-            returnToActions();
-          }
+          setSaveAsOpen(open);
+          if (!open) returnToActions();
         }}
-        onSubmit={(name) => savePresetAs(name)}
       />
 
       <Dialog.Root
