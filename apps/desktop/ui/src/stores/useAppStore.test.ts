@@ -13,6 +13,7 @@ import type {
   RustSnapshot,
   RustUploadCompletion,
 } from '../ipc/client';
+import type { LibraryList } from '../types';
 
 const loadFixture = (name: string) =>
   JSON.parse(
@@ -99,6 +100,7 @@ const client = {
     snapshot: fixture.snapshot,
   })),
   renameListItem: vi.fn(async () => fixture.snapshot),
+  moveListItem: vi.fn(async () => fixture.snapshot),
   deleteListItem: vi.fn(async () => fixture.snapshot),
   setMidiChannel: vi.fn(async () => fixture.snapshot),
   setControllerSource: vi.fn(async () => fixture.snapshot),
@@ -1080,6 +1082,114 @@ describe('device connection integration', () => {
     expect(state.preset.index).toBe(index);
     expect(state.activity[0].title).toBe('Preset reorder failed');
     expect(state.activity[0].tone).toBe('warn');
+  });
+
+  it('reorders a capture list locally and keeps active and used-by status', () => {
+    const list: LibraryList = {
+      id: 'nam_amp',
+      label: 'Amp models',
+      kind: 'nam',
+      slotSize: 65536,
+      activeSlot: 1,
+      slots: [
+        { index: 0, name: 'First', used: true, active: false, usedBy: [] },
+        { index: 1, name: 'Active', used: true, active: true, usedBy: [3] },
+        { index: 2, name: 'Third', used: true, active: false, usedBy: [] },
+        { index: 3, name: '', used: false, active: false, usedBy: [] },
+      ],
+    };
+    useAppStore.setState({
+      connection: { ...useAppStore.getState().connection, mode: 'demo' },
+      lists: [list],
+      recentUpload: { target: 'nam_amp', slot: 2, name: 'Third' },
+      save: { ...useAppStore.getState().save, edited: false },
+      activity: [],
+    });
+
+    useAppStore.getState().reorderCapture('nam_amp', 1, 3);
+
+    const state = useAppStore.getState();
+    const reordered = state.lists[0];
+    expect(reordered.slots.map((slot) => slot.name)).toEqual(['First', 'Third', '', 'Active']);
+    expect(reordered.slots.map((slot) => slot.index)).toEqual([0, 1, 2, 3]);
+    expect(reordered.activeSlot).toBe(3);
+    expect(reordered.slots[3].usedBy).toEqual([3]);
+    expect(state.recentUpload).toBeNull();
+    expect(state.save.edited).toBe(false);
+    expect(state.activity[0].title).toBe('Capture reordered');
+  });
+
+  it('moves a capture on the device and applies the returned list', async () => {
+    const moved = structuredClone(fixture.snapshot);
+    moved.revision += 1;
+    const list = moved.lists.find((entry) => entry.path === 'root\\nam_amp')!;
+    const [first] = list.slots.splice(0, 1);
+    list.slots.splice(1, 0, first);
+    list.slots.forEach((slot, index) => {
+      slot.index = index;
+    });
+    list.active_slot = list.slots.findIndex((slot) => slot.active);
+    client.getSnapshot.mockResolvedValue(fixture.snapshot);
+    client.moveListItem.mockResolvedValue(moved);
+
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    useAppStore.getState().reorderCapture('nam_amp', 0, 1);
+
+    await vi.waitFor(() =>
+      expect(client.moveListItem).toHaveBeenCalledWith('root\\nam_amp', 0, 1),
+    );
+    await vi.waitFor(() => {
+      const state = useAppStore.getState();
+      const reordered = state.lists.find((entry) => entry.id === 'nam_amp')!;
+      expect(reordered.slots[1].name).toBe('Match Brave Hi D 3');
+      expect(reordered.activeSlot).toBe(1);
+      expect(state.save.revision).toBe(moved.revision);
+    });
+  });
+
+  it('restores a capture list when the device rejects the move', async () => {
+    client.getSnapshot.mockResolvedValue(fixture.snapshot);
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const before = useAppStore.getState().lists.find((entry) => entry.id === 'nam_amp')!;
+    const beforeNames = before.slots.map((slot) => slot.name);
+    const beforeIndices = before.slots.map((slot) => slot.index);
+    const beforeActive = before.activeSlot;
+    client.moveListItem.mockRejectedValueOnce(new Error('device rejected reorder'));
+
+    useAppStore.getState().reorderCapture('nam_amp', 0, 1);
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().toast?.message).toContain('device rejected reorder'),
+    );
+
+    const state = useAppStore.getState();
+    const after = state.lists.find((entry) => entry.id === 'nam_amp')!;
+    expect(after.slots.map((slot) => slot.name)).toEqual(beforeNames);
+    expect(after.slots.map((slot) => slot.index)).toEqual(beforeIndices);
+    expect(after.activeSlot).toBe(beforeActive);
+    expect(state.activity[0].title).toBe('Capture reorder failed');
+    expect(state.save.edited).toBe(false);
+  });
+
+  it('ignores empty and no-op capture moves', () => {
+    const list: LibraryList = {
+      id: 'nam_amp',
+      label: 'Amp models',
+      kind: 'nam',
+      slotSize: 65536,
+      slots: [
+        { index: 0, name: 'First', used: true, active: false, usedBy: [] },
+        { index: 1, name: '', used: false, active: false, usedBy: [] },
+      ],
+    };
+    useAppStore.setState({
+      connection: { ...useAppStore.getState().connection, mode: 'demo' },
+      lists: [list],
+    });
+    client.moveListItem.mockClear();
+
+    useAppStore.getState().reorderCapture('nam_amp', 1, 0);
+    useAppStore.getState().reorderCapture('nam_amp', 0, 0);
+    expect(client.moveListItem).not.toHaveBeenCalled();
   });
 
   it('shows an unavailable tuner without polling when firmware has no tuner', async () => {

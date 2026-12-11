@@ -181,6 +181,7 @@ interface AppStore {
     overwriteDependencies: boolean,
   ) => Promise<RustImportReport | null>;
   renameCapture: (listId: string, index: number, newName: string) => void;
+  reorderCapture: (listId: string, from: number, to: number) => void;
   deletePreset: (index: number) => void;
   deletePresets: (indices: number[]) => Promise<void>;
   deleteCapture: (listId: string, index: number) => void;
@@ -1610,6 +1611,57 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }));
     get().addActivity('Capture renamed', detail, 'good');
     get().notify(`${slot.name} renamed to ${trimmed}`, 'good');
+  },
+
+  reorderCapture: (listId, from, to) => {
+    const { lists, connection } = get();
+    const list = lists.find((item) => item.id === listId);
+    if (
+      !list ||
+      from === to ||
+      from < 0 ||
+      to < 0 ||
+      from >= list.slots.length ||
+      to >= list.slots.length ||
+      !list.slots[from]?.used
+    ) {
+      return;
+    }
+
+    const before = list;
+    const slots = [...list.slots];
+    const [moved] = slots.splice(from, 1);
+    slots.splice(to, 0, moved);
+    const reordered = slots.map((slot, index) => ({ ...slot, index }));
+    const activeSlot = reordered.find((slot) => slot.active)?.index;
+    const detail = `${moved.name} · ${list.label} slot ${from + 1} → ${to + 1}`;
+    const next = { ...list, slots: reordered, activeSlot };
+
+    set((state) => ({
+      lists: state.lists.map((entry) => (entry.id === listId ? next : entry)),
+      recentUpload:
+        state.recentUpload?.target === listId ? null : state.recentUpload,
+    }));
+
+    if (connection.mode !== 'device') {
+      get().addActivity('Capture reordered', detail, 'neutral');
+      return;
+    }
+
+    tauriClient
+      .moveListItem(uploadTargetPath(listId), from, to)
+      .then((snapshot) => {
+        get().applyDeviceSnapshot(snapshot);
+        get().addActivity('Capture reordered', detail, 'neutral');
+      })
+      .catch((error) => {
+        set((state) => ({
+          lists: state.lists.map((entry) => (entry.id === listId ? before : entry)),
+        }));
+        get().notify(ipcErrorMessage(error), 'bad');
+        get().addActivity('Capture reorder failed', detail, 'warn');
+        void get().refreshDevice();
+      });
   },
 
   deletePreset: (index) => {
