@@ -4,7 +4,7 @@ See [`V0.6.0_PLAN.md`](V0.6.0_PLAN.md) for the next release scope: input
 settings, Preset Level, Add-block scrolling, the Parametric EQ graph, preset
 export/import, Library file downloads, and Library file renaming.
 
-Last updated: 2026-11-28
+Last updated: 2026-12-11
 
 ## UI feedback — this pass
 

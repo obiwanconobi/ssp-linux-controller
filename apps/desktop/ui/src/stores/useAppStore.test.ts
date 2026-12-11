@@ -1066,6 +1066,7 @@ describe('device connection integration', () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     const before = [...useAppStore.getState().preset.names];
     const current = useAppStore.getState().preset.current;
+    const index = useAppStore.getState().preset.index;
     client.movePreset.mockRejectedValueOnce(new Error('device rejected move'));
 
     useAppStore.getState().reorderPreset(0, 2);
@@ -1076,6 +1077,9 @@ describe('device connection integration', () => {
     const state = useAppStore.getState();
     expect(state.preset.names).toEqual(before);
     expect(state.preset.current).toBe(current);
+    expect(state.preset.index).toBe(index);
+    expect(state.activity[0].title).toBe('Preset reorder failed');
+    expect(state.activity[0].tone).toBe('warn');
   });
 
   it('shows an unavailable tuner without polling when firmware has no tuner', async () => {

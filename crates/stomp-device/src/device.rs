@@ -241,6 +241,22 @@ pub struct Device {
     auth_nonce: Option<String>,
 }
 
+/// Read a list node's entries as owned strings. Used to compare a readback
+/// against a locally computed expected order.
+fn list_names(nodes: &NodeStore, path: &str) -> Option<Vec<String>> {
+    nodes
+        .get(path)
+        .filter(|node| node.node_type() == "list")
+        .and_then(|node| node.value())
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+}
+
 /// Preserve a connection-loss failure over a plain timeout so callers can
 /// disconnect immediately instead of waiting out the poll strike counter.
 fn keep_worst_failure(slot: &mut Option<ProtocolError>, error: ProtocolError) {
@@ -1017,6 +1033,11 @@ impl Device {
     /// firmware may not reply to the command, so a timeout after the write is
     /// treated as "no acknowledgement" and the reordered list is read back and
     /// verified instead.
+    ///
+    /// Verification compares the whole list against the insert-style order the
+    /// UI showed, not just the moved name's slot. A device that swaps the two
+    /// entries also lands the name at `to`, and accepting that would silently
+    /// show an order the pedal never stored.
     pub fn move_list_item(
         &mut self,
         list_path: &str,
@@ -1024,12 +1045,9 @@ impl Device {
         to: usize,
     ) -> Result<(), ProtocolError> {
         let path = normalize_path(list_path);
-        let names = self
-            .nodes
-            .get(&path)
-            .filter(|node| node.node_type() == "list")
-            .and_then(|node| node.value())
-            .and_then(Value::as_array)
+        // Capture the pre-move order as owned strings before the write: a
+        // response line can replace the cached list in place.
+        let names = list_names(&self.nodes, &path)
             .ok_or_else(|| ProtocolError::InvalidRequest(format!("{list_path} is not a list")))?;
         if from >= names.len() || to >= names.len() {
             return Err(ProtocolError::InvalidRequest(format!(
@@ -1037,16 +1055,18 @@ impl Device {
                 names.len()
             )));
         }
-        let moved = names
-            .get(from)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| ProtocolError::InvalidRequest("the selected slot is empty".into()))?
-            .to_string();
+        if names[from].trim().is_empty() {
+            return Err(ProtocolError::InvalidRequest(
+                "the selected slot is empty".into(),
+            ));
+        }
         if from == to {
             return Ok(());
         }
+
+        let mut expected = names.clone();
+        let moved = expected.remove(from);
+        expected.insert(to, moved);
 
         let command_text = command_text(command::dmove(&path, from as i64, to as i64)?)?;
         let sent = self.request_protected(
@@ -1060,24 +1080,32 @@ impl Device {
             Err(error) => return Err(error),
         }
 
-        for _ in 0..2 {
-            let _ = self.read_path(&path, DEFAULT_TIMEOUT);
-            let moved_into_place = self
-                .nodes
-                .get(&path)
-                .and_then(|node| node.value())
-                .and_then(Value::as_array)
-                .and_then(|items| items.get(to))
-                .and_then(Value::as_str)
-                .is_some_and(|name| name == moved);
-            if moved_into_place {
+        let mut first_read_error: Option<ProtocolError> = None;
+        let mut observed = names;
+        for _ in 0..3 {
+            if let Err(error) = self.read_path(&path, DEFAULT_TIMEOUT) {
+                if first_read_error.is_none() {
+                    first_read_error = Some(error);
+                }
+            }
+            if let Some(current) = list_names(&self.nodes, &path) {
+                observed = current;
+            }
+            if observed == expected {
                 self.revision += 1;
                 return Ok(());
             }
         }
-        Err(ProtocolError::Protocol(
-            "the device did not move the selected item into the requested slot".into(),
-        ))
+
+        let mut message = format!(
+            "the device did not apply insert-style reorder; observed [{}], expected [{}]",
+            observed.join(", "),
+            expected.join(", ")
+        );
+        if let Some(error) = first_read_error {
+            message.push_str(&format!(" (the list could not be read back: {error})"));
+        }
+        Err(ProtocolError::Protocol(message))
     }
 
     pub fn move_preset(&mut self, from: usize, to: usize) -> Result<(), ProtocolError> {
@@ -4617,6 +4645,7 @@ mod tests {
         let steps = vec![
             Step::new(command::dmove(PRESET_LIST_PATH, 0, 2).unwrap(), Vec::new()).dropped(),
             Step::new(command::read(PRESET_LIST_PATH), reply(original.clone())),
+            Step::new(command::read(PRESET_LIST_PATH), reply(original.clone())),
             Step::new(command::read(PRESET_LIST_PATH), reply(original)),
         ];
         let mut device = Device::new(ScriptedTransport::new(steps));
@@ -4627,7 +4656,45 @@ mod tests {
         );
 
         let error = device.move_preset(0, 2).unwrap_err();
-        assert!(error.to_string().contains("did not move"), "{error}");
+        assert!(error.to_string().contains("insert-style"), "{error}");
+    }
+
+    /// A device that swaps the two slots puts the moved name at the target just
+    /// like an insertion does, so only the whole list proves the semantics.
+    #[test]
+    fn move_preset_rejects_swap_semantics() {
+        let swapped = format!(
+            r#"{PRESET_LIST_PATH}:{{"type":"list","item_type":"pst_pst","value":["Third","Second","First"],"size":32768}}"#
+        );
+        let steps = vec![
+            Step::new(command::dmove(PRESET_LIST_PATH, 0, 2).unwrap(), Vec::new()).dropped(),
+            Step::new(command::read(PRESET_LIST_PATH), reply(swapped.clone())),
+            Step::new(command::read(PRESET_LIST_PATH), reply(swapped.clone())),
+            Step::new(command::read(PRESET_LIST_PATH), reply(swapped)),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            PRESET_LIST_PATH,
+            preset_list_node(&["First", "Second", "Third"]),
+        );
+
+        let error = device.move_preset(0, 2).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("insert-style"), "{error}");
+        assert!(error.contains("Third, Second, First"), "{error}");
+        assert!(error.contains("Second, Third, First"), "{error}");
+        // The cache still holds whatever the device reported; the move failed.
+        let cached: Vec<String> = device
+            .nodes
+            .get(PRESET_LIST_PATH)
+            .and_then(|node| node.value())
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(cached, vec!["Third", "Second", "First"]);
     }
 
     #[test]

@@ -169,7 +169,7 @@ export const PresetSlotList = ({
         <ul className="preset-slot-list">
           {names.map((name, index) => (
             <SortablePresetRow
-              key={`${name}-${index}`}
+              key={name ? name : `empty-${index}`}
               index={index}
               name={name}
               current={current}

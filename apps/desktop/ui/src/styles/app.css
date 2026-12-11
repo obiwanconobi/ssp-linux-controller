@@ -4901,6 +4901,9 @@
   background: transparent;
   color: var(--muted-2);
   cursor: grab;
+  /* Keep the row scrollable, but never let the browser claim a drag that
+     starts on the handle as a scroll gesture before dnd-kit activates. */
+  touch-action: none;
 }
 
 .preset-slot__handle:hover {

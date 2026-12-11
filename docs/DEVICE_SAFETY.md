@@ -195,8 +195,14 @@ dmove <listPath>:{"index":<from>,"index2":<to>}
 - Only list nodes are accepted; the source slot must be non-empty and both
   indices must be in range. A move to the same slot sends no command.
 - The firmware may not acknowledge `dmove`. A timeout after the write is treated
-  as no-acknowledgement, then the list is read back and the moved name must be
-  at the target index.
+  as no-acknowledgement, then the whole list is read back (up to three times)
+  and must exactly match the locally computed insert-style order (remove the
+  source entry, insert it at the target). A device that swaps the two entries
+  puts the moved name at the target too, so it is reported as a failed move
+  instead of silently showing an order the pedal never stored.
+- The stored `.pst` payload must move with the name. After the first hardware
+  move, load the moved preset and confirm its contents (chain, block settings),
+  not just the name order.
 - Insert-vs-swap semantics and acknowledgement behavior are hardware-unverified;
   test on a scratch/backed-up list first.
 

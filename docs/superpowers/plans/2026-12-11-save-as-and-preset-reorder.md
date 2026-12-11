@@ -1101,7 +1101,8 @@ On the pedal, open Library → Presets, drag one preset from slot 1 to slot 3, a
 
 1. The title bar still shows the same current preset and its slot number follows the move.
 2. A `browse root` or app refresh shows the new name order.
-3. A second move in the opposite direction restores the original order.
-4. The device did not lose or alter the preset payloads.
+3. Load the moved preset and confirm its contents (chain, block settings), not just its name.
+4. Drag the preset back to slot 1 in the same run and confirm the original order is restored.
+5. The device did not lose or alter the preset payloads.
 
 If the order becomes a swap instead of an insertion, stop and update `move_list_item` plus the store mapping before shipping.

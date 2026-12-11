@@ -1433,22 +1433,26 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     set((state) => ({
       preset: { ...state.preset, names: reordered, index },
     }));
-    get().addActivity(
-      'Preset reordered',
-      `${moved} · slot ${from + 1} → ${to + 1}`,
-      'neutral',
-    );
 
-    if (connection.mode !== 'device') return;
+    const detail = `${moved} · slot ${from + 1} → ${to + 1}`;
+
+    if (connection.mode !== 'device') {
+      get().addActivity('Preset reordered', detail, 'neutral');
+      return;
+    }
 
     tauriClient
       .movePreset(from, to)
-      .then((snapshot) => get().applyDeviceSnapshot(snapshot))
+      .then((snapshot) => {
+        get().applyDeviceSnapshot(snapshot);
+        get().addActivity('Preset reordered', detail, 'neutral');
+      })
       .catch((error) => {
         set((state) => ({
           preset: { ...state.preset, names: before.names, index: before.index },
         }));
         get().notify(ipcErrorMessage(error), 'bad');
+        get().addActivity('Preset reorder failed', detail, 'warn');
         void get().refreshDevice();
       });
   },
