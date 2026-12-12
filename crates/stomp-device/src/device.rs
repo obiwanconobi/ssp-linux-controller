@@ -257,6 +257,32 @@ fn list_names(nodes: &NodeStore, path: &str) -> Option<Vec<String>> {
         })
 }
 
+/// Paths probed when neither `browse root` nor `read root` delivered node data.
+const FALLBACK_PROBE_PATHS: [&str; 9] = [
+    r"root\app\preset",
+    r"root\presets",
+    r"root\app\router",
+    r"root\app\output",
+    r"root\sys\_name",
+    r"root\sys\_ver",
+    r"root\sys\_id",
+    r"root\usb\_status",
+    IR_PATH,
+];
+
+/// True when a `read root` reply carried a node object for a path other than
+/// the bare `root` marker. `read root` accepts an empty reply, so a root-only
+/// ack proves the link is alive but delivers no tree data; the fallback probes
+/// are still needed in that case.
+fn read_root_delivered_nodes(lines: &[ParsedLine]) -> bool {
+    lines.iter().any(|line| {
+        line.command.is_none()
+            && !line.path.is_empty()
+            && line.path != "root"
+            && line.object().is_some()
+    })
+}
+
 /// Preserve a connection-loss failure over a plain timeout so callers can
 /// disconnect immediately instead of waiting out the poll strike counter.
 fn keep_worst_failure(slot: &mut Option<ProtocolError>, error: ProtocolError) {
@@ -616,7 +642,11 @@ impl Device {
             }
         };
         match self.read_root() {
-            Ok(_) => received = true,
+            Ok(lines) => {
+                if read_root_delivered_nodes(&lines) {
+                    received = true;
+                }
+            }
             Err(error) => {
                 keep_worst_failure(&mut first_error, error);
                 if browsed == 0 {
@@ -630,17 +660,7 @@ impl Device {
             }
         }
         if !received {
-            for path in [
-                r"root\app\preset",
-                r"root\presets",
-                r"root\app\router",
-                r"root\app\output",
-                r"root\sys\_name",
-                r"root\sys\_ver",
-                r"root\sys\_id",
-                r"root\usb\_status",
-                IR_PATH,
-            ] {
+            for path in FALLBACK_PROBE_PATHS {
                 match self.read_path(path, Duration::from_millis(800)) {
                     Ok(_) => received = true,
                     Err(error) => keep_worst_failure(&mut first_error, error),
@@ -3479,37 +3499,69 @@ mod tests {
         }
     }
 
-    #[test]
-    fn refresh_full_state_skips_probes_after_read_root() {
-        // `browse root` never answers, but `read root` does. The fallback path
-        // probes exist for firmware without a usable browse; once a read
-        // answered there is data to build a snapshot from, so probing nine
-        // more paths only adds timeouts.
-        let steps = vec![
-            Step::new(command::browse_root(), Vec::new()).dropped(),
-            Step::new(
-                command::read("root"),
-                reply(r#"root:{"type":"folder"}"#.to_string()),
-            ),
-        ];
+    fn recording_device(steps: Vec<Step>) -> (Device, Arc<Mutex<Vec<Vec<u8>>>>) {
         let writes = Arc::new(Mutex::new(Vec::new()));
         let mut device = Device::new(RecordingScripted {
             inner: ScriptedTransport::new(steps),
             writes: Arc::clone(&writes),
         });
         device.transport.open().unwrap();
+        (device, writes)
+    }
+
+    fn write_texts(writes: &Arc<Mutex<Vec<Vec<u8>>>>) -> Vec<String> {
+        writes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect()
+    }
+
+    /// A browse step whose expected bytes do not match, so the write fails
+    /// immediately instead of making the test wait out `BROWSE_TIMEOUT`.
+    fn failing_browse_step() -> Step {
+        Step::new(b"browse not root\r\n\0".to_vec(), Vec::new())
+    }
+
+    #[test]
+    fn read_root_delivered_nodes_requires_a_non_root_object() {
+        assert!(!read_root_delivered_nodes(&parse_message("").unwrap()));
+        assert!(!read_root_delivered_nodes(
+            &parse_message(r#"root:{"type":"folder"}"#).unwrap()
+        ));
+        assert!(!read_root_delivered_nodes(
+            &parse_message(r#"root\sys\_name:acme"#).unwrap()
+        ));
+        // A token announcement is an object but not node data.
+        assert!(!read_root_delivered_nodes(
+            &parse_message("token abc123 y").unwrap()
+        ));
+        assert!(read_root_delivered_nodes(
+            &parse_message(r#"root\app\amp\gain:{"value":6.0}"#).unwrap()
+        ));
+    }
+
+    #[test]
+    fn refresh_full_state_skips_probes_when_read_root_delivers_nodes() {
+        // `browse root` fails, but `read root` returns actual tree data, so
+        // the fallback probes would only add timeouts.
+        let steps = vec![
+            failing_browse_step(),
+            Step::new(
+                command::read("root"),
+                reply(r#"root\app\amp\gain:{"value":6.0}"#.to_string()),
+            ),
+        ];
+        let (mut device, writes) = recording_device(steps);
 
         device
             .refresh_full_state()
-            .expect("read root answered even though browse root did not");
+            .expect("read root delivered a node");
 
-        let writes = writes.lock().unwrap();
-        let text: Vec<String> = writes
-            .iter()
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-            .collect();
+        let text = write_texts(&writes);
         assert_eq!(
-            writes.len(),
+            text.len(),
             2,
             "expected only the browse and read-root writes, got {text:?}"
         );
@@ -3521,6 +3573,46 @@ mod tests {
             !text.iter().any(|write| write.contains(r"root\presets")),
             "the presets fallback probe was written: {text:?}"
         );
+    }
+
+    #[test]
+    fn refresh_full_state_probes_when_read_root_only_acks() {
+        // The link answers `read root`, but only with the bare root marker.
+        // That is still the firmware case the fallback probes exist for, so
+        // every probe must be written and a probe reply must refresh the
+        // state instead of erroring.
+        let mut steps = vec![
+            failing_browse_step(),
+            Step::new(
+                command::read("root"),
+                reply(r#"root:{"type":"folder"}"#.to_string()),
+            ),
+        ];
+        for path in FALLBACK_PROBE_PATHS {
+            steps.push(Step::new(
+                command::read(path),
+                reply(format!(r#"{path}:{{"type":"item"}}"#)),
+            ));
+        }
+        let (mut device, writes) = recording_device(steps);
+
+        device
+            .refresh_full_state()
+            .expect("a fallback probe answered");
+
+        let text = write_texts(&writes);
+        assert_eq!(
+            text.len(),
+            11,
+            "expected browse, read root, and nine probes, got {text:?}"
+        );
+        for path in FALLBACK_PROBE_PATHS {
+            let expected = format!("read {path}\r\n\0");
+            assert!(
+                text.iter().any(|write| write == &expected),
+                "the {path} probe was not written: {text:?}"
+            );
+        }
     }
 
     fn dwrite_steps(prepared: &PreparedUpload) -> Vec<Step> {
