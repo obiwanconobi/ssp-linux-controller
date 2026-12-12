@@ -636,8 +636,12 @@ Implemented and test-covered:
   IR decode stops after 2048 samples, and upload progress is coalesced to
   ~10 Hz. The padded upload buffer is dropped before chunking.
 
+TONE3000 catalog requests are also deduped in flight, and the chaos proxy has a
+self-test plus `scripts/perf/run-chaos.sh` for pass/latency/loss/blackhole/
+half-open modes against the simulator.
+
 Still open: full upload-file preparation off the actor, a prepared-upload cache,
-preset-bundle streaming, complete TONE3000 catalog in-flight dedupe, the chaos
-runner end-to-end, and physical Android/phone validation. Hardware remains
-read-only. The nightly workflow (`.github/workflows/perf.yml`) records UI replay
-and desktop simulator artifacts; it is trend data, not a hard absolute gate.
+preset-bundle streaming, an end-to-end chaos measurement run, and physical
+Android/phone validation. Hardware remains read-only. The nightly workflow
+(`.github/workflows/perf.yml`) records UI replay and desktop simulator artifacts;
+it is trend data, not a hard absolute gate.
