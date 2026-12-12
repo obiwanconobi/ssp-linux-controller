@@ -6,8 +6,6 @@
 //! before a disconnect or reconnect is rejected instead of being applied to a
 //! fresh connection.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -34,6 +32,13 @@ use crate::commands::{
 use crate::error::{IpcError, IpcResult};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Meter-only updates ride this event so the 500 ms poll never has to ship a
+/// whole snapshot just to move the bars.
+const METERS_EVENT: &str = "device://meters";
+/// Sentinel `last_store_revision` that forces the next stamped snapshot to
+/// bump. Used on (re)connect, where the new store may coincidentally carry the
+/// same revision as the one it replaced.
+const FORCE_REVISION: u64 = u64::MAX;
 const NETWORK_BROWSE_INTERVAL: Duration = Duration::from_secs(2);
 const WRITE_COOLDOWN: Duration = Duration::from_millis(250);
 const DESTRUCTIVE_COOLDOWN: Duration = Duration::from_millis(750);
@@ -359,7 +364,9 @@ impl ActorHandle {
             last_info: None,
             last_snapshot: None,
             revision: 0,
-            state_signature: None,
+            last_store_revision: FORCE_REVISION,
+            last_connected: false,
+            last_auth: AuthStatus::default(),
             last_poll: Instant::now(),
             last_browse: Instant::now(),
             poll_resume_at: Instant::now(),
@@ -540,18 +547,36 @@ fn is_connection_loss(error: &ProtocolError) -> bool {
     )
 }
 
-/// State signature used to bump revisions only when the board changes.
-/// Meters are intentionally excluded so a live meter update does not count as
-/// a device change; the snapshot is still emitted with the same revision.
-fn snapshot_signature(snapshot: &DeviceSnapshot) -> u64 {
-    let mut copy = snapshot.clone();
-    copy.revision = 0;
-    copy.meters.input = [0.0, 0.0];
-    copy.meters.output = [0.0, 0.0];
-    let bytes = serde_json::to_vec(&copy).unwrap_or_default();
-    let mut hasher = DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
+/// True for paths whose value only feeds the meters view. A poll that touched
+/// nothing else needs the `device://meters` event, not a full snapshot.
+fn is_meter_path(path: &str) -> bool {
+    path.starts_with(r"root\sys\_meters\")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PollEmission {
+    /// A non-meter value changed: emit the full snapshot.
+    Full,
+    /// Only meter values changed: emit the meters event.
+    MetersOnly,
+    /// Nothing changed: still emit meters so the bars never freeze.
+    NoChange,
+}
+
+/// Decide what a successful poll must emit. The store revision is the change
+/// oracle; meter paths are excluded from the full-snapshot decision.
+fn poll_emission(
+    changed: &[String],
+    store_revision: u64,
+    last_store_revision: u64,
+) -> PollEmission {
+    if changed.iter().any(|path| !is_meter_path(path)) {
+        return PollEmission::Full;
+    }
+    if !changed.is_empty() || store_revision != last_store_revision {
+        return PollEmission::MetersOnly;
+    }
+    PollEmission::NoChange
 }
 
 struct Actor {
@@ -570,7 +595,11 @@ struct Actor {
     last_info: Option<ConnectionInfo>,
     last_snapshot: Option<DeviceSnapshot>,
     revision: u64,
-    state_signature: Option<u64>,
+    /// Store revision acknowledged by the last poll or stamped snapshot.
+    /// `FORCE_REVISION` makes the next stamp bump regardless.
+    last_store_revision: u64,
+    last_connected: bool,
+    last_auth: AuthStatus,
     last_poll: Instant,
     last_browse: Instant,
     poll_resume_at: Instant,
@@ -666,8 +695,41 @@ impl Actor {
         match result {
             Ok(()) => {
                 self.consecutive_errors = 0;
-                if let Some(device) = self.device.as_ref() {
-                    self.emit_snapshot(device.state());
+                // One short borrow collects what the poll changed; building a
+                // full snapshot only happens when a non-meter value moved.
+                let polled = {
+                    let Some(device) = self.device.as_mut() else {
+                        return;
+                    };
+                    let changed = device.take_changed();
+                    let store_revision = device.store_revision();
+                    let meters = stomp_device::snapshot::meters(device.nodes());
+                    let auth_changed = device.auth_status() != self.last_auth;
+                    (changed, store_revision, meters, auth_changed)
+                };
+                let (changed, store_revision, meters, auth_changed) = polled;
+                let emission = if auth_changed {
+                    PollEmission::Full
+                } else {
+                    poll_emission(&changed, store_revision, self.last_store_revision)
+                };
+                match emission {
+                    PollEmission::Full => {
+                        let snapshot = self.device.as_ref().map(Device::state);
+                        if let Some(snapshot) = snapshot {
+                            self.emit_snapshot(snapshot, store_revision);
+                        }
+                    }
+                    PollEmission::MetersOnly | PollEmission::NoChange => {
+                        // Acknowledge meter-only movement so it can never
+                        // trigger a later spurious revision bump when a
+                        // refresh or get_snapshot stamps without board change.
+                        self.last_store_revision = store_revision;
+                        if let Some(last) = self.last_snapshot.as_mut() {
+                            last.meters = meters.clone();
+                        }
+                        self.emit(METERS_EVENT, meters);
+                    }
                 }
             }
             Err(error) => {
@@ -1246,7 +1308,11 @@ impl Actor {
         self.last_browse = Instant::now();
         self.poll_resume_at = Instant::now();
         if let Some(device) = self.device.as_ref() {
-            self.emit_snapshot(device.state());
+            // A (re)connect always starts a new full snapshot, even when the
+            // new store happens to share the old revision.
+            self.last_store_revision = FORCE_REVISION;
+            let store_revision = device.store_revision();
+            self.emit_snapshot(device.state(), store_revision);
         }
         if !self.perf_first_snapshot_logged {
             crate::perf_log("first-snapshot");
@@ -1263,7 +1329,10 @@ impl Actor {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.upload_active.store(false, Ordering::SeqCst);
         self.download_active.store(false, Ordering::SeqCst);
-        self.state_signature = None;
+        // The next connection must emit a full snapshot and a fresh revision
+        // even if it rebuilds an identical store.
+        self.last_store_revision = FORCE_REVISION;
+        self.last_connected = false;
     }
 
     fn disconnect(&mut self) {
@@ -1925,20 +1994,53 @@ impl Actor {
             .is_some_and(|device| device.transport_description().starts_with("network"))
     }
 
-    fn stamp(&mut self, mut snapshot: DeviceSnapshot) -> DeviceSnapshot {
-        let signature = snapshot_signature(&snapshot);
-        if self.state_signature != Some(signature) {
+    /// Stamp a snapshot using the live device's store revision and connection
+    /// state. Used by every reply/refresh/write path.
+    fn stamp(&mut self, snapshot: DeviceSnapshot) -> DeviceSnapshot {
+        let (store_revision, connected) = match self.device.as_ref() {
+            Some(device) => (device.store_revision(), true),
+            // No live device: nothing this actor can observe has a store, so
+            // fall back to the snapshot's own revision (0 in tests).
+            None => (snapshot.revision, false),
+        };
+        let auth_changed = snapshot.auth != self.last_auth;
+        self.stamp_with(snapshot, store_revision, connected, auth_changed)
+    }
+
+    /// Bump the snapshot revision only when the store revision, the connection
+    /// state, or authentication actually changed. The revision never moves for
+    /// a meter-only poll.
+    fn stamp_with(
+        &mut self,
+        mut snapshot: DeviceSnapshot,
+        store_revision: u64,
+        connected: bool,
+        auth_changed: bool,
+    ) -> DeviceSnapshot {
+        let forced = self.last_store_revision == FORCE_REVISION;
+        let changed = forced
+            || store_revision != self.last_store_revision
+            || connected != self.last_connected
+            || auth_changed;
+        if changed {
             self.revision = self.revision.saturating_add(1).max(1);
-            self.state_signature = Some(signature);
         }
+        self.last_store_revision = store_revision;
+        self.last_connected = connected;
+        self.last_auth = snapshot.auth.clone();
         snapshot.revision = self.revision;
         snapshot
     }
 
-    fn emit_snapshot(&mut self, snapshot: DeviceSnapshot) {
-        let snapshot = self.stamp(snapshot);
+    fn emit_snapshot(&mut self, snapshot: DeviceSnapshot, store_revision: u64) {
+        let connected = self.device.is_some();
+        let auth_changed = snapshot.auth != self.last_auth;
+        let snapshot = self.stamp_with(snapshot, store_revision, connected, auth_changed);
         self.last_snapshot = Some(snapshot.clone());
-        self.emit("device://snapshot", snapshot);
+        self.emit("device://snapshot", snapshot.clone());
+        // Mirror the meters once so a bar that changes between now and the
+        // next poll is never stale until the following snapshot.
+        self.emit(METERS_EVENT, snapshot.meters);
     }
 
     fn emit_status(&self) {
@@ -2397,6 +2499,40 @@ mod tests {
     }
 
     #[test]
+    fn meter_paths_are_meters_only() {
+        let changed = vec![
+            r"root\sys\_meters\_in0".to_string(),
+            r"root\sys\_meters\_out1".to_string(),
+        ];
+        assert_eq!(poll_emission(&changed, 5, 5), PollEmission::MetersOnly);
+    }
+
+    #[test]
+    fn a_board_path_forces_a_full_snapshot() {
+        let changed = vec![r"root\app\amp\gain".to_string()];
+        assert_eq!(poll_emission(&changed, 6, 5), PollEmission::Full);
+    }
+
+    #[test]
+    fn unchanged_store_revision_emits_nothing_but_meters() {
+        assert_eq!(poll_emission(&[], 5, 5), PollEmission::NoChange);
+    }
+
+    #[test]
+    fn stamp_bumps_revision_only_on_a_real_change() {
+        let mut actor = test_actor();
+        actor.revision = 4;
+        actor.last_store_revision = 10;
+        actor.last_connected = true;
+        let mut snapshot = test_snapshot();
+        snapshot.revision = 0;
+        let same = actor.stamp_with(snapshot.clone(), 10, true, false);
+        assert_eq!(same.revision, 4);
+        let changed = actor.stamp_with(snapshot, 11, true, false);
+        assert_eq!(changed.revision, 5);
+    }
+
+    #[test]
     fn revisions_are_monotonic_across_a_reconnect() {
         let mut actor = test_actor();
         let first = actor.stamp(DeviceSnapshot::default());
@@ -2412,18 +2548,21 @@ mod tests {
 
     #[test]
     fn meters_do_not_bump_the_revision_but_state_changes_do() {
+        // Revised for change-only snapshots: the node-store revision, not the
+        // snapshot body, is the change oracle. Meter values differ but the
+        // store revision is unchanged, so the revision holds; a store-revision
+        // bump (a non-meter value changed) moves it.
         let mut actor = test_actor();
-        let first = actor.stamp(DeviceSnapshot::default());
+        let first = actor.stamp_with(DeviceSnapshot::default(), 7, true, false);
         assert_eq!(first.revision, 1);
 
         let mut meters_only = DeviceSnapshot::default();
         meters_only.meters.input = [-20.0, -21.0];
         meters_only.meters.output = [-10.0, -11.0];
-        assert_eq!(actor.stamp(meters_only).revision, 1);
+        assert_eq!(actor.stamp_with(meters_only, 7, true, false).revision, 1);
 
-        let mut changed = DeviceSnapshot::default();
-        changed.preset.current = "Another patch".to_string();
-        assert_eq!(actor.stamp(changed).revision, 2);
+        let changed = actor.stamp_with(DeviceSnapshot::default(), 8, true, false);
+        assert_eq!(changed.revision, 2);
     }
 
     #[test]
@@ -2777,6 +2916,10 @@ mod tests {
         });
     }
 
+    fn test_snapshot() -> DeviceSnapshot {
+        DeviceSnapshot::default()
+    }
+
     fn test_actor() -> Actor {
         let (_tx, rx) = mpsc::channel();
         Actor {
@@ -2798,7 +2941,9 @@ mod tests {
             last_info: None,
             last_snapshot: None,
             revision: 0,
-            state_signature: None,
+            last_store_revision: FORCE_REVISION,
+            last_connected: false,
+            last_auth: AuthStatus::default(),
             last_poll: Instant::now(),
             last_browse: Instant::now(),
             poll_resume_at: Instant::now(),
