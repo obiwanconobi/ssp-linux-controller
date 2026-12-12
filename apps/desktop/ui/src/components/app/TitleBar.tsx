@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { Activity, ChevronLeft, ChevronRight, CopyPlus, LibraryBig, Redo2, Save, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import { useAppStore } from '../../stores/useAppStore';
@@ -13,15 +14,27 @@ const shortTransport = (transport: string): string =>
 
 export const TitleBar = () => {
   const preset = useAppStore((state) => state.preset);
-  const blocks = useAppStore((state) => state.blocks);
+  const blockCount = useAppStore((state) => state.blocks.length);
   const setPreset = useAppStore((state) => state.setPreset);
-  const save = useAppStore((state) => state.save);
+  const { saving, edited } = useAppStore(
+    useShallow((state) => ({ saving: state.save.saving, edited: state.save.edited })),
+  );
   const savePreset = useAppStore((state) => state.savePreset);
   const undo = useAppStore((state) => state.undo);
   const redo = useAppStore((state) => state.redo);
-  const connection = useAppStore((state) => state.connection);
-  const autoSearching = connection.autoSearch === 'searching';
-  const autoFailed = connection.autoSearch === 'failed';
+  const { autoSearch, connected, mode, requiresPassword, authenticated, transport } =
+    useAppStore(
+      useShallow((state) => ({
+        autoSearch: state.connection.autoSearch,
+        connected: state.connection.connected,
+        mode: state.connection.mode,
+        requiresPassword: state.connection.requiresPassword,
+        authenticated: state.connection.authenticated,
+        transport: state.connection.transport,
+      })),
+    );
+  const autoSearching = autoSearch === 'searching';
+  const autoFailed = autoSearch === 'failed';
   const setTunerOpen = useAppStore((state) => state.setTunerOpen);
   const tunerOpen = useAppStore((state) => state.tunerOpen);
   const setPresetDrawerOpen = useAppStore((state) => state.setPresetDrawerOpen);
@@ -33,21 +46,21 @@ export const TitleBar = () => {
   const localRedoDepth = useAppStore((state) => state.redoStack.length);
   const deviceUndoDepth = useAppStore((state) => state.deviceUndoStack.length);
   const deviceRedoDepth = useAppStore((state) => state.deviceRedoStack.length);
-  const undoDepth = connection.mode === 'device' ? deviceUndoDepth : localUndoDepth;
-  const redoDepth = connection.mode === 'device' ? deviceRedoDepth : localRedoDepth;
+  const undoDepth = mode === 'device' ? deviceUndoDepth : localUndoDepth;
+  const redoDepth = mode === 'device' ? deviceRedoDepth : localRedoDepth;
   // Phones show a condensed label; the full transport string is still shown
   // in the status bar, and the connection sheet carries the detail.
   const connectionLocked =
-    connection.connected && connection.requiresPassword && !connection.authenticated;
+    connected && requiresPassword && !authenticated;
   const connectionLed = autoSearching || connectionLocked
     ? 'led--amber'
-    : connection.connected
+    : connected
       ? 'led--on'
       : 'led--off';
   const shortConnectionLabel = autoSearching
     ? 'Searching'
-    : connection.connected
-      ? connection.mode === 'demo'
+    : connected
+      ? mode === 'demo'
         ? 'Demo'
         : connectionLocked
           ? 'Locked'
@@ -103,11 +116,11 @@ export const TitleBar = () => {
       </div>
 
       <div className="title-bar__state">
-        {save.saving ? (
+        {saving ? (
           <span className="chip chip--warn">
             <Save size={10} /> Saving
           </span>
-        ) : save.edited ? (
+        ) : edited ? (
           <span className="chip chip--warn">Edited</span>
         ) : (
           <span className="chip chip--good">Saved</span>
@@ -118,7 +131,7 @@ export const TitleBar = () => {
           aria-label={`Undo (${undoDepth} available)`}
           title="Undo (Ctrl+Z)"
           onClick={undo}
-          disabled={!connection.connected || undoDepth === 0}
+          disabled={!connected || undoDepth === 0}
         >
           <Undo2 size={15} />
         </button>
@@ -128,7 +141,7 @@ export const TitleBar = () => {
           aria-label={`Redo (${redoDepth} available)`}
           title="Redo (Ctrl+Shift+Z)"
           onClick={redo}
-          disabled={!connection.connected || redoDepth === 0}
+          disabled={!connected || redoDepth === 0}
         >
           <Redo2 size={15} />
         </button>
@@ -136,7 +149,7 @@ export const TitleBar = () => {
           type="button"
           className="btn btn--sm title-bar__save"
           onClick={() => savePreset()}
-          disabled={!save.edited || save.saving}
+          disabled={!edited || saving}
           aria-label="Save ⌘S"
         >
           <Save size={12} />
@@ -147,7 +160,7 @@ export const TitleBar = () => {
           type="button"
           className="btn btn--sm title-bar__save-as"
           onClick={() => setSaveAsOpen(true)}
-          disabled={!preset.current || save.saving}
+          disabled={!preset.current || saving}
           aria-label="Save As"
           title="Save As"
         >
@@ -173,7 +186,7 @@ export const TitleBar = () => {
         </button>
         <button
           type="button"
-          className={`connection-pill${connection.connected ? ' connection-pill--on' : ''}`}
+          className={`connection-pill${connected ? ' connection-pill--on' : ''}`}
           onClick={() => setConnectionOpen(true)}
           title="Connection settings"
         >
@@ -181,8 +194,8 @@ export const TitleBar = () => {
           <span className="connection-pill__label">
             {autoSearching
               ? 'Searching…'
-              : connection.connected
-                ? shortTransport(connection.transport)
+              : connected
+                ? shortTransport(transport)
                 : autoFailed
                   ? 'No device'
                   : 'Offline'}
@@ -191,7 +204,7 @@ export const TitleBar = () => {
           <span className="connection-pill__detail">
             {autoSearching
               ? 'Wi-Fi → USB'
-              : connection.connected
+              : connected
                 ? connectionLocked
                   ? 'Password needed'
                   : 'Connected'
@@ -218,8 +231,8 @@ export const TitleBar = () => {
         >
           <span className="title-bar__help">?</span>
         </button>
-        <span className="title-bar__count mono" title={`${blocks.length} blocks in chain`}>
-          {blocks.length} blocks
+        <span className="title-bar__count mono" title={`${blockCount} blocks in chain`}>
+          {blockCount} blocks
         </span>
       </div>
 

@@ -84,14 +84,15 @@ const stepBlock = (direction: 1 | -1) => {
 
 export const App = () => {
   const view = useAppStore((state) => state.view);
-  const connection = useAppStore((state) => state.connection);
+  const connected = useAppStore((state) => state.connection.connected);
+  const autoSearch = useAppStore((state) => state.connection.autoSearch);
   const tunerOpen = useAppStore((state) => state.tunerOpen);
-  const preset = useAppStore((state) => state.preset);
-  const blocks = useAppStore((state) => state.blocks);
+  const presetCurrent = useAppStore((state) => state.preset.current);
+  const blockCount = useAppStore((state) => state.blocks.length);
 
   useEffect(() => {
-    document.title = `${preset.current || 'StompStation'} — StompStation`;
-  }, [preset.current]);
+    document.title = `${presetCurrent || 'StompStation'} — StompStation`;
+  }, [presetCurrent]);
 
   const bootStarted = useRef(false);
   useEffect(() => {
@@ -386,10 +387,10 @@ export const App = () => {
       </a>
       {view !== 'stage' && <TitleBar />}
       {view !== 'stage' && <NavTabs />}
-      {!connection.connected && connection.autoSearch !== 'searching' && view !== 'stage' && (
+      {!connected && autoSearch !== 'searching' && view !== 'stage' && (
         <div className="offline-banner" role="status">
           <span className="led led--amber" aria-hidden="true" />
-          {blocks.length === 0
+          {blockCount === 0
             ? 'No device connected — use Reconnect to load the board.'
             : 'Offline — showing the last known board. Controls are read-only until you reconnect.'}
           <button

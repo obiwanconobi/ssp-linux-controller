@@ -14,8 +14,10 @@ import { MobileBoard } from './MobileBoard';
 let boardPainted = false;
 
 export const BoardView = () => {
-  const blocks = useAppStore((state) => state.blocks);
-  const connection = useAppStore((state) => state.connection);
+  const blockCount = useAppStore((state) => state.blocks.length);
+  const fixedCount = useAppStore((state) => state.blocks.filter((block) => block.fixed).length);
+  const connected = useAppStore((state) => state.connection.connected);
+  const autoSearch = useAppStore((state) => state.connection.autoSearch);
   const clearChain = useAppStore((state) => state.clearChain);
   const phone = useMediaQuery('(max-width: 620px)');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -36,8 +38,8 @@ export const BoardView = () => {
 
   const returnToChainActions = () =>
     requestAnimationFrame(() => chainActions.current?.focus());
-  const fixed = blocks.filter((block) => block.fixed).length;
-  const movable = blocks.length - fixed;
+  const fixed = fixedCount;
+  const movable = blockCount - fixed;
 
   if (phone) {
     return <MobileBoard />;
@@ -51,10 +53,10 @@ export const BoardView = () => {
             <span className="eyebrow">Board / signal path</span>
             <h1>Signal chain</h1>
             <span className="view-head__meta mono">
-              {blocks.length} blocks · {fixed} fixed ·{' '}
-              {connection.connected
+              {blockCount} blocks · {fixed} fixed ·{' '}
+              {connected
                 ? 'live'
-                : connection.autoSearch === 'searching'
+                : autoSearch === 'searching'
                   ? 'reconnecting'
                   : 'offline'}
             </span>
@@ -63,7 +65,7 @@ export const BoardView = () => {
             <div className="view-head__hint">
               <span>drag to reorder</span>
               <span>right-click to bypass</span>
-              {blocks.length > 10 && <span>scroll for more</span>}
+              {blockCount > 10 && <span>scroll for more</span>}
             </div>
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>

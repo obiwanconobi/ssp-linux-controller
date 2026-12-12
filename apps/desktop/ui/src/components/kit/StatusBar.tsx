@@ -2,44 +2,51 @@ import { Activity, CircleDot, Copy, Radio, RotateCw } from 'lucide-react';
 import { useAppStore } from '../../stores/useAppStore';
 
 export const StatusBar = () => {
-  const connection = useAppStore((state) => state.connection);
-  const save = useAppStore((state) => state.save);
+  const connected = useAppStore((state) => state.connection.connected);
+  const autoSearch = useAppStore((state) => state.connection.autoSearch);
+  const transport = useAppStore((state) => state.connection.transport);
+  const firmware = useAppStore((state) => state.connection.firmware);
+  const pollMs = useAppStore((state) => state.connection.pollMs);
+  const saveRevision = useAppStore((state) => state.save.revision);
+  const saveSaving = useAppStore((state) => state.save.saving);
+  const saveEdited = useAppStore((state) => state.save.edited);
+  const saveLastSaved = useAppStore((state) => state.save.lastSaved);
   const setActivityOpen = useAppStore((state) => state.setActivityOpen);
   const setConnectionOpen = useAppStore((state) => state.setConnectionOpen);
   const copyDiagnostics = useAppStore((state) => state.copyDiagnostics);
   const refreshSnapshot = useAppStore((state) => state.refreshSnapshot);
-  const activity = useAppStore((state) => state.activity);
-  const searching = connection.autoSearch === 'searching';
+  const activityCount = useAppStore((state) => state.activity.length);
+  const searching = autoSearch === 'searching';
 
   return (
     <footer className="status-bar" aria-label="Status">
       <div className="status-bar__left">
         <span
-          className={`status-dot${connection.connected ? ' status-dot--on' : searching ? ' status-dot--searching' : ''}`}
+          className={`status-dot${connected ? ' status-dot--on' : searching ? ' status-dot--searching' : ''}`}
           aria-hidden="true"
         />
-        <span>{connection.connected ? 'Synced' : searching ? 'Reconnecting' : 'Offline'}</span>
+        <span>{connected ? 'Synced' : searching ? 'Reconnecting' : 'Offline'}</span>
         <span className="status-bar__sep" />
         <button type="button" className="status-link" onClick={() => setConnectionOpen(true)}>
           <Radio size={11} />
-          {connection.transport}
+          {transport}
         </button>
         <span className="status-bar__sep" />
-        <span className="mono">firmware {connection.firmware}</span>
+        <span className="mono">firmware {firmware}</span>
         <span className="status-bar__sep" />
-        <span className="mono">poll {connection.pollMs} ms</span>
+        <span className="mono">poll {pollMs} ms</span>
         <span className="status-bar__sep" />
-        <span className="mono">rev {save.revision}</span>
+        <span className="mono">rev {saveRevision}</span>
       </div>
       <div className="status-bar__right">
         <span aria-live="polite" className="status-bar__save">
-          {save.saving ? 'Saving…' : save.edited ? 'Edited' : `Saved ${save.lastSaved}`}
+          {saveSaving ? 'Saving…' : saveEdited ? 'Edited' : `Saved ${saveLastSaved}`}
         </span>
         <button
           type="button"
           className="status-link"
           onClick={() => setActivityOpen(true)}
-          aria-label={`Activity log, ${activity.length} entries`}
+          aria-label={`Activity log, ${activityCount} entries`}
         >
           <Activity size={11} />
           Activity

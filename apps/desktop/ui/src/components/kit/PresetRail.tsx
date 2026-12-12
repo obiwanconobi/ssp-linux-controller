@@ -37,7 +37,7 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
   const setPreset = useAppStore((state) => state.setPreset);
   const toggleFavorite = useAppStore((state) => state.toggleFavorite);
   const renamePreset = useAppStore((state) => state.renamePreset);
-  const save = useAppStore((state) => state.save);
+  const saveSaving = useAppStore((state) => state.save.saving);
   const deletePreset = useAppStore((state) => state.deletePreset);
   const exportPreset = useAppStore((state) => state.exportPreset);
   const addPreset = useAppStore((state) => state.addPreset);
@@ -136,7 +136,7 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
                   className="menu__item"
-                  disabled={!preset.current || save.saving}
+                  disabled={!preset.current || saveSaving}
                   onSelect={() => setSaveAsOpen(true)}
                 >
                   <span>
