@@ -55,12 +55,35 @@ impl UploadKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum UploadChunkData {
+    /// The model name, hex-encoded only when it is sent.
+    Name(String),
+    /// Compressed/raw payload bytes, hex-encoded only when they are sent.
+    Data(Vec<u8>),
+    /// Marker-only final chunk.
+    Marker,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UploadChunk {
     /// 0 is the name chunk, data starts at 1.
     pub number: i64,
-    pub value: String,
+    pub data: UploadChunkData,
     pub bytes: usize,
     pub final_chunk: bool,
+}
+
+impl UploadChunk {
+    /// The exact wire value. Hex encoding is transient so the prepared upload
+    /// holds the payload once instead of a second hex copy.
+    pub fn wire_value(&self) -> String {
+        match &self.data {
+            UploadChunkData::Name(name) => name_chunk_hex(name),
+            UploadChunkData::Data(bytes) if self.final_chunk => final_model_value(bytes),
+            UploadChunkData::Data(bytes) => hex_encode(bytes),
+            UploadChunkData::Marker => marker_value(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,9 +98,16 @@ pub struct PreparedUpload {
 }
 
 impl PreparedUpload {
-    /// Bytes held by the prepared hex/name payloads before transfer.
+    /// Bytes held by the prepared payloads before transfer (no hex copy).
     pub fn buffered_bytes(&self) -> usize {
-        self.chunks.iter().map(|chunk| chunk.value.len()).sum()
+        self.chunks
+            .iter()
+            .map(|chunk| match &chunk.data {
+                UploadChunkData::Name(name) => name.len(),
+                UploadChunkData::Data(bytes) => bytes.len(),
+                UploadChunkData::Marker => 0,
+            })
+            .sum()
     }
 
     pub fn total_chunks(&self) -> usize {
@@ -526,7 +556,7 @@ fn prepare_model_upload_unchecked(
     let mut chunks = Vec::new();
     chunks.push(UploadChunk {
         number: 0,
-        value: name_chunk_hex(name),
+        data: UploadChunkData::Name(name.to_string()),
         bytes: NAME_SIZE,
         final_chunk: false,
     });
@@ -537,15 +567,10 @@ fn prepare_model_upload_unchecked(
     for (index, chunk) in data_chunks.iter().enumerate() {
         let number = index as i64 + 1;
         let is_last = index + 1 == count;
-        let value = if is_last && chunk.len() < CHUNK_SIZE {
-            final_model_value(chunk)
-        } else {
-            hex_encode(chunk)
-        };
         let final_chunk = is_last && chunk.len() < CHUNK_SIZE;
         chunks.push(UploadChunk {
             number,
-            value,
+            data: UploadChunkData::Data(chunk.to_vec()),
             bytes: chunk.len(),
             final_chunk,
         });
@@ -555,7 +580,7 @@ fn prepare_model_upload_unchecked(
             marker_chunk = true;
             chunks.push(UploadChunk {
                 number: count as i64 + 1,
-                value: marker_value(),
+                data: UploadChunkData::Marker,
                 bytes: 0,
                 final_chunk: true,
             });
@@ -580,14 +605,14 @@ pub fn prepare_ir_upload(wav: &[u8], name: &str) -> Result<PreparedUpload, Proto
     }
     let mut chunks = vec![UploadChunk {
         number: 0,
-        value: name_chunk_hex(name),
+        data: UploadChunkData::Name(name.to_string()),
         bytes: NAME_SIZE,
         final_chunk: false,
     }];
     for (index, chunk) in payload.chunks(CHUNK_SIZE).enumerate() {
         chunks.push(UploadChunk {
             number: index as i64 + 1,
-            value: hex_encode(chunk),
+            data: UploadChunkData::Data(chunk.to_vec()),
             bytes: chunk.len(),
             final_chunk: false,
         });
@@ -624,14 +649,14 @@ pub fn prepare_vxamp_upload(
 
     let mut chunks = vec![UploadChunk {
         number: 0,
-        value: name_chunk_hex(name),
+        data: UploadChunkData::Name(name.to_string()),
         bytes: NAME_SIZE,
         final_chunk: false,
     }];
     for (index, chunk) in payload.chunks(CHUNK_SIZE).enumerate() {
         chunks.push(UploadChunk {
             number: index as i64 + 1,
-            value: hex_encode(chunk),
+            data: UploadChunkData::Data(chunk.to_vec()),
             bytes: chunk.len(),
             final_chunk: false,
         });
@@ -846,14 +871,14 @@ mod tests {
         let prepared =
             prepare_model_upload(UploadKind::Nam, &raw, "Match Brave Hi D 3", None).unwrap();
         assert_eq!(prepared.chunks[0].number, 0);
-        assert_eq!(prepared.chunks[0].value.len(), NAME_SIZE * 2);
+        assert_eq!(prepared.chunks[0].wire_value().len(), NAME_SIZE * 2);
         assert!(prepared.chunks.iter().any(|chunk| chunk.final_chunk));
         assert!(
-            prepared.chunks.last().unwrap().value.ends_with("gz")
-                || prepared.chunks.last().unwrap().value.len() == 2048
+            prepared.chunks.last().unwrap().wire_value().ends_with("gz")
+                || prepared.chunks.last().unwrap().wire_value().len() == 2048
         );
         for chunk in &prepared.chunks[1..] {
-            assert!(chunk.value.len() >= 2);
+            assert!(chunk.wire_value().len() >= 2);
         }
     }
 
@@ -870,11 +895,15 @@ mod tests {
             Some(2 * 1024 * 1024),
         )
         .unwrap();
-        let budget = prepared.payload_bytes * 2 + prepared.chunks.len() * 64 + 4096;
+        let budget = prepared.payload_bytes + prepared.chunks.len() * 64 + 4096;
         assert!(
             prepared.buffered_bytes() <= budget,
             "prepared upload buffers used {} bytes, budget {budget}",
             prepared.buffered_bytes()
+        );
+        assert!(
+            prepared.buffered_bytes() < prepared.payload_bytes * 2,
+            "prepared upload must not retain a hex copy"
         );
     }
 
@@ -891,7 +920,7 @@ mod tests {
                     .unwrap();
             if prepared.marker_chunk {
                 assert_eq!(prepared.chunks.last().unwrap().bytes, 0);
-                assert_eq!(prepared.chunks.last().unwrap().value, marker_value());
+                assert_eq!(prepared.chunks.last().unwrap().wire_value(), marker_value());
                 found = true;
                 break;
             }
@@ -1072,7 +1101,7 @@ mod tests {
         assert_eq!(prepared.payload_bytes, VXAMP_SLOT_SIZE);
         assert!(!prepared.marker_chunk);
         assert_eq!(prepared.chunks[0].number, 0);
-        assert_eq!(prepared.chunks[0].value.len(), NAME_SIZE * 2);
+        assert_eq!(prepared.chunks[0].wire_value().len(), NAME_SIZE * 2);
         assert_eq!(
             prepared
                 .chunks
@@ -1170,7 +1199,8 @@ mod tests {
         let prepared = prepare_ir_upload(cursor.get_ref(), "Cab").unwrap();
         assert_eq!(prepared.payload_bytes, IR_LENGTH * 4);
         assert_eq!(prepared.chunks.len(), 1 + 8);
-        let hex = &prepared.chunks[1].value[..8];
+        let wire = prepared.chunks[1].wire_value();
+        let hex = &wire[..8];
         let bytes: Vec<u8> = (0..4)
             .map(|index| u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).unwrap())
             .collect();

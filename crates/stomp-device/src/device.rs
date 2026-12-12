@@ -1931,7 +1931,8 @@ impl Device {
         }
 
         for chunk in &prepared.chunks {
-            let (index, next) = self.dwrite_ack(target, slot as i64, chunk.number, &chunk.value)?;
+            let wire = chunk.wire_value();
+            let (index, next) = self.dwrite_ack(target, slot as i64, chunk.number, &wire)?;
             let outcome = state.on_ack(index, next)?;
             progress.ack = chunk.number as usize + 1;
             progress.bytes_sent += chunk.bytes;
@@ -3795,7 +3796,7 @@ mod tests {
             .map(|(index, chunk)| {
                 let reply_chunk = if index == last { -1 } else { chunk.number + 1 };
                 Step::new(
-                    command::dwrite(target, 0, chunk.number, &chunk.value).unwrap(),
+                    command::dwrite(target, 0, chunk.number, &chunk.wire_value()).unwrap(),
                     reply(format!(
                         r#"dwrite {target}:{{"index":0,"chunk":{reply_chunk}}}"#
                     )),
@@ -4817,7 +4818,7 @@ mod tests {
         let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
         let first = prepared.chunks.first().unwrap();
         let mut steps = vec![Step::new(
-            command::dwrite(TARGET, 0, first.number, &first.value).unwrap(),
+            command::dwrite(TARGET, 0, first.number, &first.wire_value()).unwrap(),
             reply(format!(r#"dwrite {TARGET}:{{"index":0,"chunk":1}}"#)),
         )];
         steps.push(read_step());
