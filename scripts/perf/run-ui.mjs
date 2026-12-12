@@ -124,8 +124,11 @@ const run = async () => {
     };
 
     let scrollMoved = false;
-    const before = await readStats();
-    const started = Date.now();
+    let dragCheck = null;
+    // Scenarios that switch views or warm up an idle loop re-baseline here so
+    // the reported commits/duration only cover the work under test.
+    let measuredFrom = await readStats();
+    let measuredStarted = Date.now();
 
     if (scenario === 'idle') {
       await page.evaluate(() => window.__stompPerf.startIdle(500));
@@ -133,12 +136,18 @@ const run = async () => {
       await page.evaluate(() => window.__stompPerf.stop());
     } else if (scenario === 'knob-drag') {
       await page.evaluate(() => window.__stompPerf.startIdle(500));
+      // Idle-only baseline: the drag gate below must beat this, so idle replay
+      // alone cannot satisfy it.
+      await sleep(1000);
+      const idleBaseline = await readStats();
       const dial = page.locator('.knob__dial').first();
       await dial.waitFor({ state: 'visible' });
       const box = await dial.boundingBox();
       assert(box, 'the first .knob__dial has no bounding box');
+      const valueBefore = await dial.getAttribute('aria-valuenow');
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 2;
+      const dragStarted = Date.now();
       await page.mouse.move(x, y);
       await page.mouse.down();
       const steps = Math.max(8, Math.round(durationMs / 50));
@@ -147,11 +156,25 @@ const run = async () => {
         await sleep(durationMs / steps);
       }
       await page.mouse.up();
+      const dragElapsed = Date.now() - dragStarted;
+      const dragAfter = await readStats();
+      const valueAfter = await dial.getAttribute('aria-valuenow');
       await page.evaluate(() => window.__stompPerf.stop());
+      dragCheck = {
+        valueChanged:
+          valueBefore !== null && valueAfter !== null && valueBefore !== valueAfter,
+        dragCommits: dragAfter.commits - idleBaseline.commits,
+        idleCommitBudget: Math.ceil(dragElapsed / 500) + 2,
+      };
     } else if (scenario === 'eq-drag') {
       await setView('eq');
       const handle = page.locator('.eq-graph__handle').first();
       await handle.waitFor({ state: 'visible' });
+      // Re-baseline after the view switch: EqView's own mount must not count
+      // towards the drag gate.
+      measuredFrom = await readStats();
+      measuredStarted = Date.now();
+      const valueBefore = await handle.getAttribute('aria-valuenow');
       const box = await handle.boundingBox();
       assert(box, 'the first .eq-graph__handle has no bounding box');
       const x = box.x + box.width / 2;
@@ -167,6 +190,11 @@ const run = async () => {
         await sleep(durationMs / steps);
       }
       await page.mouse.up();
+      const valueAfter = await handle.getAttribute('aria-valuenow');
+      dragCheck = {
+        valueChanged:
+          valueBefore !== null && valueAfter !== null && valueBefore !== valueAfter,
+      };
     } else if (scenario === 'views') {
       const sequence = ['eq', 'library', 'board'];
       const switches = Math.max(4, Math.round(durationMs / 500));
@@ -229,29 +257,31 @@ const run = async () => {
         longTasks: afterScroll.longTasks - seeded.longTasks,
         maxLongTaskMs:
           afterScroll.longTasks - seeded.longTasks > 0
-            ? round(afterScroll.lastLongTaskMs)
+            ? round(afterScroll.maxLongTaskMs)
             : 0,
         heap: afterScroll.heap,
         nodes: afterScroll.nodes,
         durationMs: Date.now() - scrollStarted,
       };
-      report(metricsOut, pageErrors, consoleErrors, scrollMoved, scenario);
+      report(metricsOut, pageErrors, consoleErrors, scrollMoved, scenario, dragCheck);
       return;
     }
 
     const after = await readStats();
     const metricsOut = {
       scenario,
-      commits: after.commits - before.commits,
-      commitMs: round(after.commitMs - before.commitMs),
-      longTasks: after.longTasks - before.longTasks,
+      commits: after.commits - measuredFrom.commits,
+      commitMs: round(after.commitMs - measuredFrom.commitMs),
+      longTasks: after.longTasks - measuredFrom.longTasks,
       maxLongTaskMs:
-        after.longTasks - before.longTasks > 0 ? round(after.lastLongTaskMs) : 0,
+        after.longTasks - measuredFrom.longTasks > 0
+          ? round(after.maxLongTaskMs)
+          : 0,
       heap: after.heap,
       nodes: after.nodes,
-      durationMs: Date.now() - started,
+      durationMs: Date.now() - measuredStarted,
     };
-    report(metricsOut, pageErrors, consoleErrors, scrollMoved, scenario);
+    report(metricsOut, pageErrors, consoleErrors, scrollMoved, scenario, dragCheck);
   } finally {
     if (browser) await browser.close().catch(() => undefined);
     server.kill('SIGTERM');
@@ -259,7 +289,7 @@ const run = async () => {
   }
 };
 
-const report = (metrics, pageErrors, consoleErrors, scrollMoved, scenario) => {
+const report = (metrics, pageErrors, consoleErrors, scrollMoved, scenario, dragCheck) => {
   console.log(JSON.stringify(metrics));
   if (consoleErrors.length > 0) {
     process.stderr.write(`console errors:\n${consoleErrors.join('\n')}\n`);
@@ -279,8 +309,17 @@ const report = (metrics, pageErrors, consoleErrors, scrollMoved, scenario) => {
       `longTasks is not numeric: ${metrics.longTasks}`,
     );
   } else if (scenario === 'knob-drag') {
+    assert(dragCheck?.valueChanged, 'knob-drag did not change the control value');
+    assert(
+      dragCheck.dragCommits > dragCheck.idleCommitBudget,
+      `knob-drag added ${dragCheck.dragCommits} commits, which does not exceed ` +
+        `the idle-only commit budget ${dragCheck.idleCommitBudget}`,
+    );
     assert(metrics.commits > 4, `knob-drag commits ${metrics.commits} <= 4`);
-  } else if (scenario === 'eq-drag' || scenario === 'views') {
+  } else if (scenario === 'eq-drag') {
+    assert(dragCheck?.valueChanged, 'eq-drag did not change the band value');
+    assert(metrics.commits > 0, `${scenario} produced zero React commits`);
+  } else if (scenario === 'views') {
     assert(metrics.commits > 0, `${scenario} produced zero React commits`);
   } else if (scenario === 'library-large') {
     assert(scrollMoved, 'local library did not scroll');

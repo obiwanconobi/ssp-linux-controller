@@ -35,6 +35,7 @@ interface PerfStats {
   commitMs: number;
   longTasks: number;
   lastLongTaskMs: number;
+  maxLongTaskMs: number;
   heap: number | null;
   nodes: number;
 }
@@ -150,12 +151,14 @@ let commits = 0;
 let commitMs = 0;
 let longTasks = 0;
 let lastLongTaskMs = 0;
+let maxLongTaskMs = 0;
 
 try {
   const observer = new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
       longTasks += 1;
       lastLongTaskMs = entry.duration;
+      maxLongTaskMs = Math.max(maxLongTaskMs, entry.duration);
     }
   });
   observer.observe({ type: 'longtask', buffered: true });
@@ -225,6 +228,7 @@ const stats = (): PerfStats => {
     commitMs,
     longTasks,
     lastLongTaskMs,
+    maxLongTaskMs,
     heap: memory?.usedJSHeapSize ?? null,
     nodes: document.querySelectorAll('*').length,
   };
