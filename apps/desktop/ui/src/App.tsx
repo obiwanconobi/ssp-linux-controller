@@ -290,12 +290,14 @@ export const App = () => {
       // Stop device polling while the activity is backgrounded; the actor
       // refreshes immediately on resume.
       void tauriClient.setForeground(false).catch(() => undefined);
+      void tauriClient.setPaused(true).catch(() => undefined);
       return true;
     };
     target.__stompOnResume = () => {
       // Complete a callback the browser delivered while the app was paused.
       void tauriClient.tone3000SetForeground(true).catch(() => undefined);
       void tauriClient.setForeground(true).catch(() => undefined);
+      void tauriClient.setPaused(false).catch(() => undefined);
       const state = useAppStore.getState();
       state.beginResume();
       window.dispatchEvent(new Event('stomp:app-resume'));

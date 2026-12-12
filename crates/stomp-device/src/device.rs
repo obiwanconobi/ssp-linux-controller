@@ -648,14 +648,14 @@ impl Device {
         }
 
         let name_command = command_text(command::read(r"root\sys\_name"))?;
-        let _ = self.request(
+        self.request(
             &name_command,
             |lines| lines.iter().any(|line| line.path == r"root\sys\_name"),
             Duration::from_millis(1_500),
             Duration::from_millis(250),
             false,
             LineMerge::Apply,
-        );
+        )?;
 
         if self.auth_required && self.password.is_some() {
             let _ = self.validate_password();
@@ -753,6 +753,7 @@ impl Device {
             if count > 0 {
                 self.rx.push(&buffer[..count]);
                 if self.rx.overflowed() {
+                    self.rx.clear();
                     return Err(ProtocolError::Protocol(
                         "device response exceeds the maximum frame size".into(),
                     ));

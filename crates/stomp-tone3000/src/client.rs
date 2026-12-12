@@ -247,9 +247,9 @@ impl Tone3000Client {
             if send_auth {
                 request = request.bearer_auth(token);
             }
-            let response = request
-                .send()
+            let response = tokio::time::timeout(std::time::Duration::from_secs(30), request.send())
                 .await
+                .map_err(|_| Tone3000Error::Http("model download timed out".to_string()))?
                 .map_err(|error| Tone3000Error::Http(error.to_string()))?;
             let status = response.status();
 
@@ -352,6 +352,11 @@ impl Tone3000Client {
             return Err(Tone3000Error::Api(
                 "this tone is not available to your TONE3000 account".into(),
             ));
+        }
+        if status.is_server_error() {
+            return Err(Tone3000Error::Server(format!(
+                "TONE3000 returned HTTP {status}"
+            )));
         }
         if !status.is_success() {
             return Err(Tone3000Error::Api(format!(
@@ -819,6 +824,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn server_errors_are_retryable_but_forbidden_is_not() {
+        let (base, _server) = mock_server(vec![(503, "application/json", b"{}".to_vec())]).await;
+        let client = Tone3000Client::with_bases(&base, &base).unwrap();
+        let error = client.get_tone("token", "42").await.unwrap_err();
+        assert!(matches!(error, Tone3000Error::Server(_)), "{error}");
+        assert!(error.retryable());
+
+        let (base, _server) = mock_server(vec![(403, "application/json", b"{}".to_vec())]).await;
+        let client = Tone3000Client::with_bases(&base, &base).unwrap();
+        let error = client.get_tone("token", "42").await.unwrap_err();
+        assert!(!error.retryable(), "{error}");
+    }
+
+    #[tokio::test]
     async fn does_not_fall_back_to_a1_when_a2_errors() {
         let (base, server) = mock_server(vec![
             (
@@ -832,7 +851,10 @@ mod tests {
         .await;
         let client = Tone3000Client::with_bases(&base, &base).unwrap();
         let error = client.get_tone("token", "42").await.unwrap_err();
-        assert!(matches!(error, Tone3000Error::Api(_)), "{error}");
+        assert!(
+            matches!(error, Tone3000Error::Api(_) | Tone3000Error::Server(_)),
+            "{error}"
+        );
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 2);
         assert!(!requests[1].contains("architecture=1"));

@@ -156,6 +156,12 @@ async fn token_request(
             .and_then(Value::as_str)
             .or_else(|| value.get("message").and_then(Value::as_str))
             .unwrap_or(error);
+        // 401/403 means this refresh token can never succeed; the session must
+        // ask the user to reconnect. Only 5xx (and other unexpected statuses)
+        // stay transient so a still-valid refresh token is kept.
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(Tone3000Error::Unauthorized);
+        }
         return Err(Tone3000Error::Api(description.to_string()));
     }
 
@@ -191,6 +197,44 @@ async fn token_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn token_server(status: u16, body: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer).await;
+            let reason = match status {
+                401 => "Unauthorized",
+                403 => "Forbidden",
+                _ => "Service Unavailable",
+            };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn refresh_401_is_permanent_but_503_is_transient() {
+        let http = reqwest::Client::new();
+        let base = token_server(401, r#"{"error":"invalid_token"}"#).await;
+        let error = refresh_token(&http, &base, "client", "refresh")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Tone3000Error::Unauthorized), "{error}");
+
+        let base = token_server(503, r#"{"error":"temporarily unavailable"}"#).await;
+        let error = refresh_token(&http, &base, "client", "refresh")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Tone3000Error::Api(_)), "{error}");
+    }
 
     #[test]
     fn pkce_verifier_and_challenge_are_url_safe() {

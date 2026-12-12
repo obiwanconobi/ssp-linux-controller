@@ -16,7 +16,8 @@ pub mod tcp;
 use std::time::Duration;
 
 pub use discovery::{
-    discover_mdns, is_usb_serial_device, list_serial_ports, DiscoveredDevice, PortInfo,
+    discover_mdns, is_usb_serial_device, list_serial_ports, shutdown_discovery, DiscoveredDevice,
+    PortInfo,
 };
 pub use scripted::{ScriptedTransport, Step};
 #[cfg(feature = "serial")]

@@ -92,9 +92,14 @@ pub fn discover_mdns(timeout: std::time::Duration) -> Vec<DiscoveredDevice> {
     use std::time::Instant;
 
     let cell = MDNS_DAEMON.get_or_init(|| Mutex::new(ServiceDaemon::new().ok()));
-    let Ok(guard) = cell.lock() else {
+    let Ok(mut guard) = cell.lock() else {
         return Vec::new();
     };
+    // A cold start before networking is up can fail once; retry on the next
+    // scan instead of disabling mDNS for the whole process lifetime.
+    if guard.is_none() {
+        *guard = mdns_sd::ServiceDaemon::new().ok();
+    }
     let Some(daemon) = guard.as_ref() else {
         return Vec::new();
     };
@@ -164,6 +169,9 @@ pub fn shutdown_discovery() {
         }
     }
 }
+
+#[cfg(not(feature = "mdns"))]
+pub fn shutdown_discovery() {}
 
 #[cfg(not(feature = "mdns"))]
 pub fn discover_mdns(_timeout: std::time::Duration) -> Vec<DiscoveredDevice> {

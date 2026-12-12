@@ -631,6 +631,7 @@ export const tauriClient = {
   refresh: () => invoke<RustSnapshot>('refresh'),
   setForeground: (foreground: boolean) =>
     invoke<void>('set_foreground', { foreground }),
+  setPaused: (paused: boolean) => invoke<void>('set_paused', { paused }),
   selectBlock: (blockPath: string) => invoke<RustBlockEditor>('select_block', { blockPath }),
   setBlock: (blockPath: string, on: boolean) => invoke<RustSnapshot>('set_block', { blockPath, on }),
   setControl: (path: string, value: unknown) => invoke<RustSnapshot>('set_control', { path, value }),

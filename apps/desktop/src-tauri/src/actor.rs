@@ -122,6 +122,11 @@ pub enum ActorCommand {
     SetForeground {
         foreground: bool,
     },
+    /// Android activity paused/resumed. Unlike a hidden desktop window, a
+    /// paused activity performs no polling, browsing, or reconnects at all.
+    SetPaused {
+        paused: bool,
+    },
     BlockEditor {
         path: String,
         reply: Reply<BlockEditor>,
@@ -322,6 +327,7 @@ impl ActorCommand {
                 | Self::Diagnostics { .. }
                 | Self::Refresh { .. }
                 | Self::SetForeground { .. }
+                | Self::SetPaused { .. }
                 | Self::BlockEditor { .. }
                 | Self::WifiStatus { .. }
                 | Self::PreflightUpload { .. }
@@ -405,6 +411,7 @@ impl ActorHandle {
             tuner_close_attempts: 0,
             last_error: None,
             foreground: true,
+            paused: false,
             force_browse: false,
             force_full: false,
             perf_first_snapshot_logged: !crate::perf_log_enabled(),
@@ -445,6 +452,16 @@ impl ActorHandle {
         let request = ActorRequest {
             generation: self.generation.load(Ordering::SeqCst),
             command: ActorCommand::SetForeground { foreground },
+        };
+        let _ = self.tx.send(request);
+    }
+
+    /// Full suspend for a backgrounded Android activity. Read-only, like
+    /// `set_foreground`, but it stops polling and reconnects entirely.
+    pub fn set_paused(&self, paused: bool) {
+        let request = ActorRequest {
+            generation: self.generation.load(Ordering::SeqCst),
+            command: ActorCommand::SetPaused { paused },
         };
         let _ = self.tx.send(request);
     }
@@ -584,7 +601,16 @@ fn open_probe_target(
     if let Some(password) = password {
         device.set_password(Some(password.to_string()));
     }
-    let info = device.connect_probe().map_err(IpcError::from)?;
+    let mut info = device.connect_probe().map_err(IpcError::from)?;
+    // The probe path must keep the remembered-password convenience of
+    // `open_target`; otherwise boot auto-connect leaves a protected pedal
+    // locked until the user types the password again.
+    if info.auth.required && !info.auth.authenticated && password.is_none() {
+        if let Some(saved) = crate::credentials::load(&target.label()) {
+            device.set_password(Some(saved));
+            info = device.connection_info();
+        }
+    }
     Ok((device, info))
 }
 
@@ -748,6 +774,9 @@ struct Actor {
     /// Whether the window is visible enough to feed events. Hidden windows
     /// keep polling for link loss and remote changes but emit nothing.
     foreground: bool,
+    /// Android activity paused. No poll, browse, or reconnect runs until the
+    /// activity resumes; the first resume tick refreshes the full state.
+    paused: bool,
     /// Showing the window buys one full browse attempt. Consumed when the
     /// attempt is made, so a failing link cannot browse on every tick.
     force_browse: bool,
@@ -804,7 +833,36 @@ impl Actor {
         }
     }
 
+    /// Apply an Android activity pause/resume.
+    ///
+    /// Pausing stops every timer-driven wakeup, including reconnect attempts.
+    /// Resuming schedules the same immediate full refresh a hidden desktop
+    /// window gets on show, and kicks a pending reconnect so the first resume
+    /// tick goes straight at the remembered target.
+    fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
+        self.paused = paused;
+        crate::perf_log(if paused { "paused" } else { "resumed" });
+        if !paused {
+            let now = Instant::now();
+            self.last_poll = now.checked_sub(poll_interval(true)).unwrap_or(now);
+            self.last_browse = now.checked_sub(browse_interval(true)).unwrap_or(now);
+            self.force_browse = true;
+            self.force_full = true;
+            if self.device.is_none() && self.last_target.is_some() {
+                self.reconnect_at = Some(now);
+            }
+        }
+    }
+
     fn wait_duration(&self) -> Duration {
+        if self.paused {
+            // Nothing schedule-driven may wake the actor while Android has the
+            // activity paused; an explicit SetPaused(false) ends this wait.
+            return Duration::from_secs(3_600);
+        }
         let now = Instant::now();
         let interval = poll_interval(self.foreground);
         let mut next = now + interval;
@@ -838,6 +896,9 @@ impl Actor {
     }
 
     fn tick(&mut self) {
+        if self.paused {
+            return;
+        }
         if self.device.is_none() {
             self.tuner_close_due = None;
             self.tuner_close_attempts = 0;
@@ -1006,6 +1067,9 @@ impl Actor {
             }
             ActorCommand::SetForeground { foreground } => {
                 self.set_foreground(foreground);
+            }
+            ActorCommand::SetPaused { paused } => {
+                self.set_paused(paused);
             }
             ActorCommand::BlockEditor { path, reply } => {
                 let result = self.with_device(|device| Ok(device.block_editor(&path)));
@@ -1365,11 +1429,14 @@ impl Actor {
                 port: found.port,
             };
             match open_probe_target(&target, password.as_deref()) {
-                Ok((mut device, info)) => {
+                Ok((mut device, _)) => {
                     if let Err(error) = device.refresh_full_state() {
                         last_error = Some(format!("{}:{} ({})", found.host, found.port, error));
                         continue;
                     }
+                    // The probe only read the device name; report the fully
+                    // refreshed info so node counts and firmware are correct.
+                    let info = device.connection_info();
                     self.last_password = if info.auth.authenticated {
                         password.clone()
                     } else {
@@ -1402,13 +1469,14 @@ impl Actor {
                 baud: 115_200,
             };
             match open_probe_target(&target, password.as_deref()) {
-                Ok((mut device, info)) => {
+                Ok((mut device, _)) => {
                     if let Err(error) = device.refresh_full_state() {
                         last_error = Some(format!("{} ({})", port.device, error));
                         continue;
                     }
+                    let info = device.connection_info();
                     self.last_password = if info.auth.authenticated {
-                        password
+                        password.clone()
                     } else {
                         None
                     };
@@ -1438,13 +1506,14 @@ impl Actor {
                             address: found.address.clone(),
                         };
                         match open_probe_target(&target, password.as_deref()) {
-                            Ok((mut device, info)) => {
+                            Ok((mut device, _)) => {
                                 if let Err(error) = device.refresh_full_state() {
                                     last_error = Some(format!("BLE {} ({})", found.name, error));
                                     continue;
                                 }
+                                let info = device.connection_info();
                                 self.last_password = if info.auth.authenticated {
-                                    password
+                                    password.clone()
                                 } else {
                                     None
                                 };
@@ -1634,6 +1703,29 @@ impl Actor {
     }
 
     fn try_reconnect(&mut self) {
+        // A pedal may have moved (DHCP lease change, new access point). After
+        // three failed attempts at the remembered address, rediscover with the
+        // same bounded candidate loop as boot auto-connect. Restore the old
+        // target if rediscovery fails so the next retry still has an address.
+        if self.should_rediscover() {
+            let previous_target = self.last_target.clone();
+            let previous_password = self.last_password.clone();
+            let password = self.last_password.clone();
+            match self.auto_connect(password) {
+                Ok(info) => {
+                    self.emit("device://reconnected", info.address);
+                    return;
+                }
+                Err(error) => {
+                    self.last_target = previous_target;
+                    self.last_password = previous_password;
+                    self.last_error = Some(error.message);
+                    self.schedule_reconnect();
+                    self.emit_status();
+                    return;
+                }
+            }
+        }
         let Some(target) = self.last_target.clone() else {
             self.reconnect_at = None;
             return;
@@ -1656,6 +1748,10 @@ impl Actor {
                 self.emit_status();
             }
         }
+    }
+
+    fn should_rediscover(&self) -> bool {
+        self.reconnect_attempts >= 3
     }
 
     fn snapshot(&mut self) -> IpcResult<DeviceSnapshot> {
@@ -2724,6 +2820,26 @@ mod tests {
             Target::Ble { ref address } if address == "AA:BB:CC:DD:EE:FF"
         ));
         assert_eq!(ble.label(), "ble:AA:BB:CC:DD:EE:FF");
+    }
+
+    #[test]
+    fn should_rediscover_after_three_failed_attempts() {
+        let mut actor = test_actor();
+        actor.reconnect_attempts = 2;
+        assert!(!actor.should_rediscover());
+        actor.reconnect_attempts = 3;
+        assert!(actor.should_rediscover());
+    }
+
+    #[test]
+    fn paused_actor_has_no_poll_deadline_until_resumed() {
+        let mut actor = test_actor();
+        actor.set_paused(true);
+        assert!(actor.wait_duration() >= Duration::from_secs(3_000));
+        actor.set_paused(false);
+        assert!(actor.wait_duration() <= POLL_INTERVAL);
+        assert!(actor.force_browse);
+        assert!(actor.force_full);
     }
 
     #[test]
@@ -4200,6 +4316,7 @@ mod tests {
             tuner_close_attempts: 0,
             last_error: None,
             foreground: true,
+            paused: false,
             force_browse: false,
             force_full: false,
             perf_first_snapshot_logged: true,

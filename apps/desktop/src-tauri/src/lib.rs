@@ -234,6 +234,7 @@ pub fn run() {
             commands::get_snapshot,
             commands::refresh,
             commands::set_foreground,
+            commands::set_paused,
             commands::select_block,
             commands::set_control,
             commands::set_block,
@@ -297,8 +298,13 @@ pub fn run() {
             commands::delete_block_preset,
             commands::open_block_presets_folder,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running StompStation");
+        .build(tauri::generate_context!())
+        .expect("error while building StompStation")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                stomp_transport::shutdown_discovery();
+            }
+        });
 }
 
 #[cfg(test)]

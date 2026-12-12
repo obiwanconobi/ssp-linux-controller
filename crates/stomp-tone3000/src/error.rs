@@ -10,6 +10,8 @@ pub enum Tone3000Error {
     InvalidGrant,
     #[error("TONE3000 is rate-limiting requests; wait and retry")]
     RateLimited,
+    #[error("TONE3000 server error: {0}")]
+    Server(String),
     #[error("TONE3000 item was not found")]
     NotFound,
     #[error("TONE3000 sign-in was cancelled")]
@@ -44,15 +46,20 @@ impl Tone3000Error {
             Self::TooLarge => "tone3000_model_too_large",
             Self::InvalidCapture(_) => "tone3000_capture_invalid",
             Self::NotFound => "tone3000_not_found",
-            Self::Api(_) | Self::Http(_) | Self::InvalidResponse(_) | Self::Url(_) => {
-                "tone3000_request_failed"
-            }
+            Self::Api(_)
+            | Self::Server(_)
+            | Self::Http(_)
+            | Self::InvalidResponse(_)
+            | Self::Url(_) => "tone3000_request_failed",
             Self::Io(_) | Self::Json(_) => "tone3000_io",
         }
     }
 
     pub fn retryable(&self) -> bool {
-        matches!(self, Self::RateLimited | Self::Http(_) | Self::Io(_))
+        matches!(
+            self,
+            Self::RateLimited | Self::Server(_) | Self::Http(_) | Self::Io(_)
+        )
     }
 }
 

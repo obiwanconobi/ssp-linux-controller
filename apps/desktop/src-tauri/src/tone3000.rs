@@ -466,7 +466,7 @@ impl Tone3000Service {
         {
             Ok(tones) => Ok(tones),
             Err(Tone3000Error::Unauthorized) => {
-                self.force_refresh().await?;
+                self.force_refresh(&token).await?;
                 let token = self.access_token().await?;
                 client
                     .list_tones(&token, kind, gear.as_deref(), page, page_size)
@@ -483,7 +483,7 @@ impl Tone3000Service {
         match client.get_tone(&token, &tone_id).await {
             Ok(tone) => Ok(tone),
             Err(Tone3000Error::Unauthorized) => {
-                self.force_refresh().await?;
+                self.force_refresh(&token).await?;
                 let token = self.access_token().await?;
                 client.get_tone(&token, &tone_id).await.map_err(ipc_error)
             }
@@ -509,7 +509,7 @@ impl Tone3000Service {
         let model = match client.find_model(&token, &tone_id, &model_id).await {
             Ok(model) => model,
             Err(Tone3000Error::Unauthorized) => {
-                self.force_refresh().await?;
+                self.force_refresh(&token).await?;
                 token = self.access_token().await?;
                 client
                     .find_model(&token, &tone_id, &model_id)
@@ -527,7 +527,7 @@ impl Tone3000Service {
         let bytes = match client.download_model(&token, &model, max_bytes).await {
             Ok(bytes) => bytes,
             Err(Tone3000Error::Unauthorized) => {
-                self.force_refresh().await?;
+                self.force_refresh(&token).await?;
                 token = self.access_token().await?;
                 client
                     .download_model(&token, &model, max_bytes)
@@ -639,10 +639,15 @@ impl Tone3000Service {
 
     async fn access_token(&self) -> Result<String, IpcError> {
         self.ensure_session_loaded().await;
-        let client_id = self.client_id()?;
-        let client = self.client()?;
         // Single-flight refresh: at most one token exchange runs at a time.
         let _refresh_guard = self.refresh_lock.lock().await;
+        self.access_token_locked().await
+    }
+
+    /// Body of `access_token` with the refresh lock already held.
+    async fn access_token_locked(&self) -> Result<String, IpcError> {
+        let client_id = self.client_id()?;
+        let client = self.client()?;
         let session = self.session.lock().await;
         let now = Instant::now();
         if let (Some(access), Some(expires_at)) = (&session.access_token, session.expires_at) {
@@ -694,13 +699,22 @@ impl Tone3000Service {
         Ok(token.access_token)
     }
 
-    async fn force_refresh(&self) -> Result<(), IpcError> {
+    /// Refresh after a 401. Only clear the token that actually failed: a
+    /// concurrent request may already have exchanged it, and a second
+    /// exchange with the same (possibly rotated) refresh token can sign the
+    /// user out.
+    async fn force_refresh(&self, failed_token: &str) -> Result<(), IpcError> {
+        self.ensure_session_loaded().await;
+        let _refresh_guard = self.refresh_lock.lock().await;
         {
             let mut session = self.session.lock().await;
+            if session.access_token.as_deref() != Some(failed_token) {
+                return Ok(());
+            }
             session.access_token = None;
             session.expires_at = None;
         }
-        self.access_token().await.map(|_| ())
+        self.access_token_locked().await.map(|_| ())
     }
 
     async fn fetch_account(&self, token: &str) -> Option<String> {

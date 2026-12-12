@@ -163,6 +163,9 @@ impl FrameBuffer {
 
     pub fn push(&mut self, data: &[u8]) {
         if self.bytes.len().saturating_add(data.len()) > MAX_FRAME_BYTES {
+            // Drop the partial frame so the next good frame can resync; the
+            // reader reports the overflow once and clears the flag.
+            self.bytes.clear();
             self.overflowed = true;
             return;
         }
@@ -191,11 +194,15 @@ impl FrameBuffer {
         let end = self.bytes.iter().position(|byte| *byte == 0)?;
         let mut frame: Vec<u8> = self.bytes.drain(..=end).collect();
         frame.pop();
+        if self.bytes.is_empty() {
+            self.overflowed = false;
+        }
         Some(frame)
     }
 
     /// Return everything buffered (idle-timeout fallback for non-terminated replies).
     pub fn take_pending(&mut self) -> Option<Vec<u8>> {
+        self.overflowed = false;
         if self.bytes.is_empty() {
             None
         } else {
