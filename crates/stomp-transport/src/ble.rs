@@ -17,9 +17,13 @@ pub const NUS_SERVICE: Uuid = uuid!("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
 pub const NUS_WRITE: Uuid = uuid!("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
 pub const NUS_NOTIFY: Uuid = uuid!("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
 
-/// ATT writes carry a 3-byte header; the BLE minimum payload is 20 bytes.
+/// ATT writes carry a 3-byte header. A zero MTU means "not negotiated yet", so
+/// keep the conservative 20-byte default; otherwise never exceed the payload.
 pub fn write_chunk_size(mtu: u16) -> usize {
-    usize::from(mtu.saturating_sub(3)).max(20)
+    if mtu == 0 {
+        return 20;
+    }
+    usize::from(mtu.saturating_sub(3)).max(1)
 }
 
 const BLUETOOTH_STARTING_MESSAGE: &str = "Bluetooth is still starting; retry in a moment";
@@ -573,10 +577,12 @@ mod tests {
     }
 
     #[test]
-    fn chunk_size_keeps_att_overhead_and_a_20_byte_floor() {
+    fn chunk_size_keeps_att_overhead_and_a_20_byte_default() {
+        assert_eq!(write_chunk_size(0), 20);
+        assert_eq!(write_chunk_size(21), 18);
+        assert_eq!(write_chunk_size(22), 19);
         assert_eq!(write_chunk_size(23), 20);
         assert_eq!(write_chunk_size(247), 244);
-        assert_eq!(write_chunk_size(0), 20);
     }
 
     #[test]
