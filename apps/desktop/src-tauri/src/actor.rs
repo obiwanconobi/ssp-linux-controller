@@ -44,6 +44,16 @@ const WRITE_COOLDOWN: Duration = Duration::from_millis(250);
 const DESTRUCTIVE_COOLDOWN: Duration = Duration::from_millis(750);
 const UPLOAD_COOLDOWN: Duration = Duration::from_millis(900);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// How long to wait before retrying a tuner-off write the pedal ignored.
+const TUNER_CLOSE_RETRY_DELAY: Duration = Duration::from_millis(80);
+/// Tuner-off writes before the close is reported as stuck: the immediate write
+/// plus one scheduled retry, the same pair the old in-line loop performed.
+const TUNER_CLOSE_MAX_ATTEMPTS: u8 = 2;
+/// Read-back timeout for the tuner enable flag while closing.
+const TUNER_CLOSE_READ_TIMEOUT: Duration = Duration::from_millis(300);
+/// Shown when the pedal keeps reporting the tuner on after every close write.
+const TUNER_CLOSE_STUCK: &str =
+    "the device still reports the tuner as ON; press a footswitch on the pedal to close it";
 
 pub type Reply<T> = oneshot::Sender<IpcResult<T>>;
 
@@ -373,6 +383,8 @@ impl ActorHandle {
             reconnect_at: None,
             reconnect_attempts: 0,
             consecutive_errors: 0,
+            tuner_close_due: None,
+            tuner_close_attempts: 0,
             last_error: None,
             perf_first_snapshot_logged: !crate::perf_log_enabled(),
         };
@@ -553,6 +565,21 @@ fn is_meter_path(path: &str) -> bool {
     path.starts_with(r"root\sys\_meters\")
 }
 
+/// Write the tuner OFF and read the flag back once.
+///
+/// Returns `true` when the pedal reports the tuner off. A read-back that fails
+/// leaves the cached write in place, matching the old close path, which only
+/// treated an explicit ON as a failure.
+fn write_tuner_off(device: &mut Device) -> Result<bool, ProtocolError> {
+    device.set_value(TUNER_ON_PATH, serde_json::json!("OFF"))?;
+    let still_on = device
+        .read_path(TUNER_ON_PATH, TUNER_CLOSE_READ_TIMEOUT)
+        .ok()
+        .and_then(|_| device.nodes().value_str(TUNER_ON_PATH))
+        .is_some_and(|value| value.eq_ignore_ascii_case("ON"));
+    Ok(!still_on)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PollEmission {
     /// A non-meter value changed: emit the full snapshot.
@@ -606,6 +633,11 @@ struct Actor {
     reconnect_at: Option<Instant>,
     reconnect_attempts: u32,
     consecutive_errors: u8,
+    /// When a tuner-off write the pedal ignored should be retried. The retry
+    /// runs from the scheduler so a slow pedal never parks the actor thread.
+    tuner_close_due: Option<Instant>,
+    /// Scheduled tuner-off retries already made for the current close.
+    tuner_close_attempts: u8,
     last_error: Option<String>,
     /// Set once the perf startup marker has been emitted. Starts as `true`
     /// when `STOMPSTATION_PERF_LOG` is unset, so the hook is inert.
@@ -647,21 +679,29 @@ impl Actor {
                     next = browse_at;
                 }
             }
+            if let Some(at) = self.tuner_close_due {
+                if at < next {
+                    next = at;
+                }
+            }
         }
         next.saturating_duration_since(now)
             .max(Duration::from_millis(10))
     }
 
     fn tick(&mut self) {
-        let now = Instant::now();
         if self.device.is_none() {
+            self.tuner_close_due = None;
+            self.tuner_close_attempts = 0;
             if let Some(at) = self.reconnect_at {
-                if now >= at {
+                if Instant::now() >= at {
                     self.try_reconnect();
                 }
             }
             return;
         }
+        self.retry_tuner_close();
+        let now = Instant::now();
         if now < self.poll_resume_at {
             return;
         }
@@ -691,9 +731,13 @@ impl Actor {
             }
         };
 
-        self.last_poll = now;
+        // Stamp after the blocking read returns. Recording the pre-call
+        // instant made a slow browse immediately due again, so the actor
+        // polled back-to-back and never recovered.
+        let finished = Instant::now();
+        self.last_poll = finished;
         if browse {
-            self.last_browse = now;
+            self.last_browse = finished;
         }
         match result {
             Ok(refreshed) => {
@@ -1071,7 +1115,7 @@ impl Actor {
                 let _ = reply.send(self.tuner_open(generation));
             }
             ActorCommand::TunerPoll { reply } => {
-                let result = self.with_device(|device| Ok(read_tuner(device)));
+                let result = self.with_device(|device| Ok(read_tuner(device, false)));
                 let _ = reply.send(result);
             }
             ActorCommand::TunerClose { reply } => {
@@ -1307,6 +1351,8 @@ impl Actor {
         self.reconnect_at = None;
         self.reconnect_attempts = 0;
         self.consecutive_errors = 0;
+        self.tuner_close_due = None;
+        self.tuner_close_attempts = 0;
         self.last_error = None;
         self.last_poll = Instant::now();
         self.last_browse = Instant::now();
@@ -1333,6 +1379,10 @@ impl Actor {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.upload_active.store(false, Ordering::SeqCst);
         self.download_active.store(false, Ordering::SeqCst);
+        // A pending tuner-off retry belongs to the connection that was just
+        // closed; never write it to a fresh session.
+        self.tuner_close_due = None;
+        self.tuner_close_attempts = 0;
         // The next connection must emit a full snapshot and a fresh revision
         // even if it rebuilds an identical store.
         self.last_store_revision = FORCE_REVISION;
@@ -1396,8 +1446,10 @@ impl Actor {
     }
 
     fn snapshot(&mut self) -> IpcResult<DeviceSnapshot> {
+        // A cached-snapshot read touches no device I/O, so it must not clear
+        // the connection-loss strike counter: that is what postponed the
+        // reconnect when every poll was failing.
         let snapshot = self.with_device(|device| Ok(device.state()))?;
-        self.consecutive_errors = 0;
         let snapshot = self.stamp(snapshot);
         self.last_snapshot = Some(snapshot.clone());
         Ok(snapshot)
@@ -1773,6 +1825,10 @@ impl Actor {
         if generation != self.generation.load(Ordering::SeqCst) {
             return Err(stale_error());
         }
+        // A pending tuner-off retry belongs to the previous close. Opening the
+        // deck again must not be undone by it a tick later.
+        self.tuner_close_due = None;
+        self.tuner_close_attempts = 0;
         let result = self.with_device(|device| {
             let on_path = TUNER_ON_PATH;
             if !device.nodes().contains(on_path) {
@@ -1787,7 +1843,7 @@ impl Actor {
             if !is_on {
                 device.set_value(on_path, serde_json::json!("ON"))?;
             }
-            Ok((true, read_tuner(device)))
+            Ok((true, read_tuner(device, true)))
         });
         match result {
             Ok((available, view)) => {
@@ -1807,39 +1863,76 @@ impl Actor {
         if generation != self.generation.load(Ordering::SeqCst) {
             return Err(stale_error());
         }
+        // Each explicit close gets its own retry budget.
+        self.tuner_close_attempts = 0;
         // Closing the deck is an explicit user action: always write OFF so the
         // pedal tuner cannot stay on because it was already on before opening.
-        // Read back once and retry so a silently ignored write is surfaced
-        // instead of leaving the pedal stuck in tuner mode.
-        let result = self.with_device(|device| {
+        let outcome = self.with_device(|device| {
             if !device.nodes().contains(TUNER_ON_PATH) {
-                return Ok(());
+                return Ok(None);
             }
-            let mut still_on = false;
-            for attempt in 0..2 {
-                device.set_value(TUNER_ON_PATH, serde_json::json!("OFF"))?;
-                still_on = device
-                    .read_path(TUNER_ON_PATH, Duration::from_millis(300))
-                    .ok()
-                    .and_then(|_| device.nodes().value_str(TUNER_ON_PATH))
-                    .is_some_and(|value| value.eq_ignore_ascii_case("ON"));
-                if !still_on {
-                    break;
-                }
-                if attempt == 0 {
-                    thread::sleep(Duration::from_millis(80));
-                }
-            }
-            if still_on {
-                return Err(ProtocolError::InvalidRequest(
-                    "the device still reports the tuner as ON; press a footswitch on the pedal to close it"
-                        .into(),
-                ));
-            }
-            Ok(())
+            write_tuner_off(device).map(Some)
         });
         self.after_write(WRITE_COOLDOWN);
-        result
+        match outcome {
+            // The write landed (or there is no tuner to close). Clear any
+            // retry left by a previous close.
+            Ok(Some(true)) | Ok(None) => {
+                self.tuner_close_due = None;
+                self.tuner_close_attempts = 0;
+                Ok(())
+            }
+            // The pedal still reports ON. Answer the caller and retry from the
+            // scheduler: sleeping here parked every queued command behind a
+            // pedal that may take a while to honour the write.
+            Ok(Some(false)) => {
+                self.schedule_tuner_close_retry();
+                Ok(())
+            }
+            Err(error) => {
+                self.tuner_close_due = None;
+                self.tuner_close_attempts = 0;
+                Err(error)
+            }
+        }
+    }
+
+    /// Retry a tuner-off write the pedal ignored the first time. Called from
+    /// the scheduler before polling so the actor is never parked.
+    fn retry_tuner_close(&mut self) {
+        let Some(due) = self.tuner_close_due else {
+            return;
+        };
+        if Instant::now() < due {
+            return;
+        }
+        self.tuner_close_due = None;
+        let outcome = match self.device.as_mut() {
+            Some(device) if device.nodes().contains(TUNER_ON_PATH) => write_tuner_off(device),
+            _ => Ok(true),
+        };
+        match outcome {
+            Ok(true) => self.tuner_close_attempts = 0,
+            Ok(false) => self.schedule_tuner_close_retry(),
+            Err(error) => {
+                self.tuner_close_attempts = 0;
+                if is_connection_loss(&error) {
+                    self.connection_lost(&error.to_string());
+                } else {
+                    self.emit("device://error", error.to_string());
+                }
+            }
+        }
+    }
+
+    fn schedule_tuner_close_retry(&mut self) {
+        if self.tuner_close_attempts + 1 >= TUNER_CLOSE_MAX_ATTEMPTS {
+            self.tuner_close_attempts = 0;
+            self.emit("device://error", TUNER_CLOSE_STUCK.to_string());
+            return;
+        }
+        self.tuner_close_attempts += 1;
+        self.tuner_close_due = Some(Instant::now() + TUNER_CLOSE_RETRY_DELAY);
     }
 
     fn write_snapshot<F>(
@@ -2357,7 +2450,9 @@ mod write_classification_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::test_transport::{device as linked_device, TestTransport};
     use stomp_protocol::command;
+    use stomp_protocol::{TUNER_FREQ_PATH, TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH};
     use stomp_transport::{ScriptedTransport, Step, TcpTransport, Transport};
 
     #[test]
@@ -2773,6 +2868,329 @@ mod tests {
         assert!(!actor.connected.load(Ordering::SeqCst));
     }
 
+    fn tuner_reply(path: &str, value: serde_json::Value) -> Vec<u8> {
+        let mut text = format!(
+            "{path}:{}\n",
+            serde_json::json!({ "type": "item", "value": value })
+        );
+        text.push('\0');
+        text.into_bytes()
+    }
+
+    fn read_command(path: &str) -> String {
+        String::from_utf8_lossy(&command::read(path)).into_owned()
+    }
+
+    fn seed_tuner_on(device: &mut Device, transport: &TestTransport) {
+        device
+            .read_path(TUNER_ON_PATH, Duration::from_millis(150))
+            .unwrap();
+        transport.clear_writes();
+    }
+
+    #[test]
+    fn poll_timestamps_are_recorded_after_io() {
+        let transport = TestTransport::with_read_delay(
+            vec![Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\app\amp\gain", 5.0)]),
+            )],
+            Duration::from_millis(50),
+        );
+        let mut actor = test_actor();
+        actor.device = Some(linked_device(transport));
+        let stale = Instant::now() - Duration::from_secs(10);
+        actor.last_poll = stale;
+        actor.last_browse = stale;
+
+        let started = Instant::now();
+        actor.tick();
+
+        assert!(
+            actor.last_poll >= started + Duration::from_millis(50),
+            "the poll timestamp must be stamped after the blocking read, not before it"
+        );
+    }
+
+    #[test]
+    fn snapshot_reads_do_not_reset_the_error_strikes() {
+        let mut actor = test_actor();
+        actor.device = Some(Device::scripted(Vec::new()));
+        actor.consecutive_errors = 2;
+
+        let _ = actor.snapshot();
+
+        assert_eq!(
+            actor.consecutive_errors, 2,
+            "only device I/O may clear the connection-loss strikes"
+        );
+    }
+
+    #[test]
+    fn tuner_close_does_not_sleep_on_the_actor_thread() {
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            // The pedal ignores the first OFF write; the scheduled retry (or,
+            // before this fix, the 80 ms in-line sleep) handles the second.
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+        ]);
+        let mut actor = test_actor();
+        actor.device = Some(linked_device(transport.clone()));
+        seed_tuner_on(actor.device.as_mut().unwrap(), &transport);
+
+        let started = Instant::now();
+        actor.tuner_close(0).unwrap();
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(50),
+            "tuner_close parked the actor for {elapsed:?}; the retry belongs on the scheduler"
+        );
+    }
+
+    #[test]
+    fn tuner_close_retries_off_on_the_next_tick() {
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+        ]);
+        let mut actor = test_actor();
+        actor.device = Some(linked_device(transport.clone()));
+        seed_tuner_on(actor.device.as_mut().unwrap(), &transport);
+
+        actor.tuner_close(0).unwrap();
+
+        assert_eq!(
+            actor
+                .device
+                .as_ref()
+                .unwrap()
+                .nodes()
+                .value_str(TUNER_ON_PATH),
+            Some("ON")
+        );
+        assert!(
+            actor.tuner_close_due.is_some(),
+            "a close the pedal ignored must leave a retry scheduled"
+        );
+
+        // The scheduler would wake at the due instant; run that tick now so the
+        // test does not wait out the real retry delay.
+        actor.tuner_close_due = Some(Instant::now());
+        actor.tick();
+
+        assert_eq!(
+            actor
+                .device
+                .as_ref()
+                .unwrap()
+                .nodes()
+                .value_str(TUNER_ON_PATH),
+            Some("OFF"),
+            "the scheduled retry must still turn the tuner off"
+        );
+        assert!(actor.tuner_close_due.is_none());
+        assert_eq!(actor.tuner_close_attempts, 0);
+    }
+
+    #[test]
+    fn tuner_open_cancels_a_pending_close_retry() {
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_FREQ_PATH),
+                tuner_reply(TUNER_FREQ_PATH, serde_json::json!(110.0)),
+            ),
+            Step::new(
+                command::read(TUNER_LEVEL_PATH),
+                tuner_reply(TUNER_LEVEL_PATH, serde_json::json!(-18.0)),
+            ),
+            Step::new(
+                command::read(TUNER_REF_PATH),
+                tuner_reply(TUNER_REF_PATH, serde_json::json!("440")),
+            ),
+        ]);
+        let mut actor = test_actor();
+        actor.device = Some(linked_device(transport.clone()));
+        seed_tuner_on(actor.device.as_mut().unwrap(), &transport);
+
+        actor.tuner_close(0).unwrap();
+        assert!(actor.tuner_close_due.is_some());
+        transport.clear_writes();
+
+        let view = actor.tuner_open(0).unwrap();
+
+        assert!(view.enabled);
+        assert!(
+            actor.tuner_close_due.is_none(),
+            "re-opening the deck must cancel the pending OFF retry"
+        );
+        assert!(
+            !transport
+                .writes()
+                .iter()
+                .any(|write| write.starts_with("write ")),
+            "an already-on tuner must not be rewritten, and the retry must not fire"
+        );
+    }
+
+    #[test]
+    fn tuner_reads_only_the_enabled_paths() {
+        // OFF: the frequency, level, and reference leaves are not worth a
+        // round trip while the tuner is closed.
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+        ]);
+        let mut device = linked_device(transport.clone());
+        seed_tuner_on(&mut device, &transport);
+
+        let view = read_tuner(&mut device, false);
+
+        assert!(!view.enabled);
+        assert_eq!(transport.writes(), vec![read_command(TUNER_ON_PATH)]);
+
+        // ON: the live leaves are read, but the reference is not re-read.
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_FREQ_PATH),
+                tuner_reply(TUNER_FREQ_PATH, serde_json::json!(110.0)),
+            ),
+            Step::new(
+                command::read(TUNER_LEVEL_PATH),
+                tuner_reply(TUNER_LEVEL_PATH, serde_json::json!(-18.0)),
+            ),
+            Step::new(
+                command::read(TUNER_REF_PATH),
+                tuner_reply(TUNER_REF_PATH, serde_json::json!("432")),
+            ),
+        ]);
+        let mut device = linked_device(transport.clone());
+        seed_tuner_on(&mut device, &transport);
+
+        let view = read_tuner(&mut device, false);
+
+        assert!(view.enabled);
+        assert_eq!(view.note, "A2");
+        assert!((view.level + 18.0).abs() < f64::EPSILON);
+        assert_eq!(
+            transport.writes(),
+            vec![
+                read_command(TUNER_ON_PATH),
+                read_command(TUNER_FREQ_PATH),
+                read_command(TUNER_LEVEL_PATH),
+            ]
+        );
+        assert_eq!(
+            transport.remaining_steps(),
+            1,
+            "a poll must not re-read the reference pitch"
+        );
+    }
+
+    #[test]
+    fn tuner_open_reads_the_reference_pitch() {
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_FREQ_PATH),
+                tuner_reply(TUNER_FREQ_PATH, serde_json::json!(432.0)),
+            ),
+            Step::new(
+                command::read(TUNER_LEVEL_PATH),
+                tuner_reply(TUNER_LEVEL_PATH, serde_json::json!(-20.0)),
+            ),
+            Step::new(
+                command::read(TUNER_REF_PATH),
+                tuner_reply(TUNER_REF_PATH, serde_json::json!("432")),
+            ),
+        ]);
+        let mut device = linked_device(transport.clone());
+        seed_tuner_on(&mut device, &transport);
+
+        let view = read_tuner(&mut device, true);
+
+        assert!((view.reference - 432.0).abs() < f64::EPSILON);
+        assert_eq!(
+            transport.writes().last(),
+            Some(&read_command(TUNER_REF_PATH)),
+            "opening the deck reads the reference once"
+        );
+        assert_eq!(transport.remaining_steps(), 0);
+    }
+
     #[test]
     fn rejects_a_write_queued_before_a_reconnect() {
         let mut actor = test_actor();
@@ -3077,6 +3495,8 @@ mod tests {
             reconnect_at: None,
             reconnect_attempts: 0,
             consecutive_errors: 0,
+            tuner_close_due: None,
+            tuner_close_attempts: 0,
             last_error: None,
             perf_first_snapshot_logged: true,
         }

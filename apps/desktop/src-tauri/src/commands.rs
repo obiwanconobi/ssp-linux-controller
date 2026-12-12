@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -875,22 +876,55 @@ pub(crate) fn unavailable_tuner() -> TunerView {
     }
 }
 
-pub(crate) fn read_tuner(device: &mut Device) -> TunerView {
+/// Timeout for one tuner read. The live leaves answer immediately when the
+/// tuner is open; the shorter ceiling keeps a closed or absent tuner from
+/// stalling the actor for most of a poll.
+const TUNER_IO_TIMEOUT: Duration = Duration::from_millis(150);
+
+/// Read the tuner view.
+///
+/// `include_reference` also reads the reference pitch; only the open path
+/// passes `true`. The reference is a setup value that does not move with the
+/// live reading, so polling it on every use only added a round trip.
+pub(crate) fn read_tuner(device: &mut Device, include_reference: bool) -> TunerView {
     if !device.nodes().contains(TUNER_ON_PATH) {
         return unavailable_tuner();
     }
-    // Firmware exposes the live values under ...\tuner\tuner. Reading the
-    // old guessed paths timed out and queued up polls faster than they could
-    // finish, which delayed the OFF write until long after the deck closed.
-    for path in [
-        TUNER_ON_PATH,
-        TUNER_FREQ_PATH,
-        TUNER_LEVEL_PATH,
-        TUNER_REF_PATH,
-    ] {
-        let _ = device.read_path(path, std::time::Duration::from_millis(300));
+    // The ON flag is the only live value while the tuner is closed, and it is
+    // the only one that can change what the deck shows.
+    let _ = device.read_path(TUNER_ON_PATH, TUNER_IO_TIMEOUT);
+    if !tuner_enabled(device.nodes()) {
+        return idle_tuner_view(device.nodes());
+    }
+    for path in [TUNER_FREQ_PATH, TUNER_LEVEL_PATH] {
+        let _ = device.read_path(path, TUNER_IO_TIMEOUT);
+    }
+    if include_reference {
+        let _ = device.read_path(TUNER_REF_PATH, TUNER_IO_TIMEOUT);
     }
     tuner_view(device.nodes())
+}
+
+fn tuner_enabled(nodes: &stomp_protocol::node::NodeStore) -> bool {
+    nodes
+        .value_str(TUNER_ON_PATH)
+        .is_some_and(|value| value.eq_ignore_ascii_case("ON"))
+}
+
+/// View for a tuner that is present but closed. The pitch fields stay at their
+/// idle values instead of echoing the last reading cached while it was open;
+/// firmware reports no pitch when the tuner is off, and the frequency/level
+/// paths are no longer read on every poll to prove it.
+fn idle_tuner_view(nodes: &stomp_protocol::node::NodeStore) -> TunerView {
+    TunerView {
+        enabled: false,
+        note: "—".to_string(),
+        cents: 0.0,
+        frequency: 0.0,
+        level: -90.0,
+        in_tune: false,
+        ..tuner_view(nodes)
+    }
 }
 
 pub(crate) fn tuner_view(nodes: &stomp_protocol::node::NodeStore) -> TunerView {
@@ -903,9 +937,7 @@ pub(crate) fn tuner_view(nodes: &stomp_protocol::node::NodeStore) -> TunerView {
         .filter(|value| *value > 0.0)
         .unwrap_or(440.0);
     let (note, cents) = tuner_note(frequency, reference);
-    let enabled = nodes
-        .value_str(TUNER_ON_PATH)
-        .is_some_and(|value| value.eq_ignore_ascii_case("ON"));
+    let enabled = tuner_enabled(nodes);
     TunerView {
         available: true,
         message: None,
@@ -1595,18 +1627,112 @@ pub fn open_block_presets_folder(app: AppHandle, block_key: String) -> IpcResult
         })
 }
 
+/// Test-only transport shared by the command and actor tests. It records every
+/// command the device writes (so a test can assert which node paths were
+/// touched) and can delay each read (so a test can simulate slow I/O without
+/// sleeping in production code).
+#[cfg(test)]
+pub(crate) mod test_transport {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use stomp_device::Device;
+    use stomp_protocol::ProtocolError;
+    use stomp_transport::{ScriptedTransport, Step, Transport};
+
+    #[derive(Clone)]
+    pub(crate) struct TestTransport {
+        inner: Arc<Mutex<ScriptedTransport>>,
+        writes: Arc<Mutex<Vec<String>>>,
+        read_delay: Duration,
+    }
+
+    impl TestTransport {
+        pub(crate) fn new(steps: Vec<Step>) -> Self {
+            Self::with_read_delay(steps, Duration::ZERO)
+        }
+
+        pub(crate) fn with_read_delay(steps: Vec<Step>, read_delay: Duration) -> Self {
+            Self {
+                inner: Arc::new(Mutex::new(ScriptedTransport::new(steps))),
+                writes: Arc::new(Mutex::new(Vec::new())),
+                read_delay,
+            }
+        }
+
+        /// Commands written since the last [`TestTransport::clear_writes`].
+        pub(crate) fn writes(&self) -> Vec<String> {
+            self.writes.lock().unwrap().clone()
+        }
+
+        pub(crate) fn clear_writes(&self) {
+            self.writes.lock().unwrap().clear();
+        }
+
+        pub(crate) fn remaining_steps(&self) -> usize {
+            self.inner.lock().unwrap().remaining_steps()
+        }
+    }
+
+    impl Transport for TestTransport {
+        fn description(&self) -> String {
+            self.inner.lock().unwrap().description()
+        }
+
+        fn open(&mut self) -> Result<(), ProtocolError> {
+            self.inner.lock().unwrap().open()
+        }
+
+        fn close(&mut self) {
+            self.inner.lock().unwrap().close();
+        }
+
+        fn write_all(&mut self, bytes: &[u8]) -> Result<(), ProtocolError> {
+            self.writes
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(bytes).into_owned());
+            self.inner.lock().unwrap().write_all(bytes)
+        }
+
+        fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> Result<usize, ProtocolError> {
+            if !self.read_delay.is_zero() {
+                std::thread::sleep(self.read_delay);
+            }
+            self.inner.lock().unwrap().read(buffer, timeout)
+        }
+    }
+
+    /// Open the scripted link and hand it to a device. `Device::new` does not
+    /// open its transport, and the transport is private once boxed, so the
+    /// probe must be opened before it is moved into the device.
+    pub(crate) fn device(transport: TestTransport) -> Device {
+        let mut transport = transport;
+        transport.open().unwrap();
+        Device::new(transport)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         delete_preset_from, is_capture_list_path, project_page_allowed, read_presets_from,
-        sanitize_file_stem, save_preset_to, scan_captures_impl, tone3000_page_allowed, tuner_note,
-        tuner_view, validate_block_key, BlockPreset,
+        read_tuner, sanitize_file_stem, save_preset_to, scan_captures_impl, tone3000_page_allowed,
+        tuner_note, tuner_view, validate_block_key, BlockPreset,
     };
     use serde_json::{json, Value};
     use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use stomp_protocol::command;
     use stomp_protocol::node::{Node, NodeStore};
     use stomp_protocol::{TUNER_FREQ_PATH, TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH};
+    use stomp_transport::Step;
+
+    fn tuner_reply(path: &str, value: Value) -> Vec<u8> {
+        let mut text = format!("{path}:{}\n", json!({ "type": "item", "value": value }));
+        text.push('\0');
+        text.into_bytes()
+    }
 
     fn temporary_directory(label: &str) -> PathBuf {
         let stamp = SystemTime::now()
@@ -1724,6 +1850,40 @@ mod tests {
         assert!(!view.available);
         assert!(!view.enabled);
         assert_eq!(view.note, "—");
+    }
+
+    #[test]
+    fn a_closed_tuner_reads_only_the_enable_flag() {
+        use crate::commands::test_transport::{device, TestTransport};
+
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, json!("ON")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, json!("OFF")),
+            ),
+        ]);
+        let mut device = device(transport.clone());
+        // Seed the cached open state the way a browse or open would.
+        device
+            .read_path(TUNER_ON_PATH, Duration::from_millis(150))
+            .unwrap();
+        transport.clear_writes();
+
+        let view = read_tuner(&mut device, true);
+
+        assert!(!view.enabled);
+        assert_eq!(view.note, "—");
+        assert_eq!(view.frequency, 0.0);
+        assert_eq!(view.level, -90.0);
+        assert_eq!(
+            transport.writes(),
+            vec![String::from_utf8_lossy(&command::read(TUNER_ON_PATH)).into_owned()],
+            "a closed tuner must only read the enable flag"
+        );
     }
 
     #[test]
