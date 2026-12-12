@@ -508,6 +508,19 @@ impl Device {
         self.revision
     }
 
+    /// Paths whose cached value changed since the last call, sorted; the list
+    /// is cleared so each change is reported once.
+    pub fn take_changed(&mut self) -> Vec<String> {
+        self.nodes.take_changed()
+    }
+
+    /// Value-change revision of the node store. Unlike [`Device::revision`],
+    /// this does not move for connection or refresh events that left every
+    /// value untouched.
+    pub fn store_revision(&self) -> u64 {
+        self.nodes.revision()
+    }
+
     pub fn transport_description(&self) -> String {
         self.transport.description()
     }
@@ -616,7 +629,7 @@ impl Device {
                 }
             }
         }
-        if browsed == 0 {
+        if !received {
             for path in [
                 r"root\app\preset",
                 r"root\presets",
@@ -3383,6 +3396,7 @@ fn _map_marker(_: Map<String, Value>) {}
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
     use stomp_protocol::command;
     use stomp_transport::{ScriptedTransport, Step};
 
@@ -3433,6 +3447,80 @@ mod tests {
         device.transport.open().unwrap();
         let error = device.refresh_full_state().unwrap_err();
         assert!(matches!(error, ProtocolError::Io(_)), "{error}");
+    }
+
+    /// Wraps a [`ScriptedTransport`] so a test can inspect what was written
+    /// after the transport has been boxed inside [`Device`].
+    struct RecordingScripted {
+        inner: ScriptedTransport,
+        writes: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl Transport for RecordingScripted {
+        fn description(&self) -> String {
+            self.inner.description()
+        }
+
+        fn open(&mut self) -> Result<(), ProtocolError> {
+            self.inner.open()
+        }
+
+        fn close(&mut self) {
+            self.inner.close();
+        }
+
+        fn write_all(&mut self, bytes: &[u8]) -> Result<(), ProtocolError> {
+            self.writes.lock().unwrap().push(bytes.to_vec());
+            self.inner.write_all(bytes)
+        }
+
+        fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> Result<usize, ProtocolError> {
+            self.inner.read(buffer, timeout)
+        }
+    }
+
+    #[test]
+    fn refresh_full_state_skips_probes_after_read_root() {
+        // `browse root` never answers, but `read root` does. The fallback path
+        // probes exist for firmware without a usable browse; once a read
+        // answered there is data to build a snapshot from, so probing nine
+        // more paths only adds timeouts.
+        let steps = vec![
+            Step::new(command::browse_root(), Vec::new()).dropped(),
+            Step::new(
+                command::read("root"),
+                reply(r#"root:{"type":"folder"}"#.to_string()),
+            ),
+        ];
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let mut device = Device::new(RecordingScripted {
+            inner: ScriptedTransport::new(steps),
+            writes: Arc::clone(&writes),
+        });
+        device.transport.open().unwrap();
+
+        device
+            .refresh_full_state()
+            .expect("read root answered even though browse root did not");
+
+        let writes = writes.lock().unwrap();
+        let text: Vec<String> = writes
+            .iter()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect();
+        assert_eq!(
+            writes.len(),
+            2,
+            "expected only the browse and read-root writes, got {text:?}"
+        );
+        assert!(
+            !text.iter().any(|write| write.contains(r"root\app\preset")),
+            "the preset fallback probe was written: {text:?}"
+        );
+        assert!(
+            !text.iter().any(|write| write.contains(r"root\presets")),
+            "the presets fallback probe was written: {text:?}"
+        );
     }
 
     fn dwrite_steps(prepared: &PreparedUpload) -> Vec<Step> {
