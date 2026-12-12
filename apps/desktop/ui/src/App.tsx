@@ -287,11 +287,15 @@ export const App = () => {
       // Chrome/Custom Tabs pauses the activity. Do not exchange a TONE3000
       // callback while Android can freeze the process or cut its network.
       void tauriClient.tone3000SetForeground(false).catch(() => undefined);
+      // Stop device polling while the activity is backgrounded; the actor
+      // refreshes immediately on resume.
+      void tauriClient.setForeground(false).catch(() => undefined);
       return true;
     };
     target.__stompOnResume = () => {
       // Complete a callback the browser delivered while the app was paused.
       void tauriClient.tone3000SetForeground(true).catch(() => undefined);
+      void tauriClient.setForeground(true).catch(() => undefined);
       const state = useAppStore.getState();
       state.beginResume();
       window.dispatchEvent(new Event('stomp:app-resume'));

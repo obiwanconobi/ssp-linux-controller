@@ -46,14 +46,10 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    // mDNS replies are multicast. Android filters multicast unless the app
-    // holds a MulticastLock, so acquire one before Tauri starts the webview
-    // and its Wi-Fi discovery pass.
-    val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-    multicastLock = wifi?.createMulticastLock("stompstation-mdns")?.apply {
-      setReferenceCounted(false)
-      acquire()
-    }
+    // mDNS replies are multicast. Acquire the lock for the active activity;
+    // onPause releases it so a backgrounded app does not keep waking for
+    // multicast traffic.
+    acquireMulticastLock()
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
 
@@ -89,6 +85,7 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     activityResumed = true
+    acquireMulticastLock()
     // The WebView may be destroyed/recreated while the activity is backgrounded.
     // Re-dispatch permission state, then ask the React shell to refresh or
     // reconnect the device session.
@@ -98,6 +95,7 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     activityResumed = false
+    releaseMulticastLock()
     contentWebView?.evaluateJavascript(
       "(window.__stompOnPause && window.__stompOnPause()) === true",
       null,
@@ -132,12 +130,26 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  override fun onDestroy() {
-    contentWebView?.removeJavascriptInterface("StompAndroid")
-    contentWebView = null
+  private fun acquireMulticastLock() {
+    if (multicastLock?.isHeld == true) return
+    val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    multicastLock = (multicastLock ?: wifi?.createMulticastLock("stompstation-mdns")?.apply {
+      setReferenceCounted(false)
+    })?.apply {
+      if (!isHeld) acquire()
+    }
+  }
+
+  private fun releaseMulticastLock() {
     multicastLock?.let { lock ->
       if (lock.isHeld) lock.release()
     }
+  }
+
+  override fun onDestroy() {
+    contentWebView?.removeJavascriptInterface("StompAndroid")
+    contentWebView = null
+    releaseMulticastLock()
     multicastLock = null
     super.onDestroy()
   }
