@@ -641,7 +641,8 @@ Implemented and test-covered:
   and flow polling stops when no flow is pending.
 - Token refresh is single-flight: only the token that actually failed is
   cleared, a 401/403 from the token endpoint marks the session for reconnect,
-  and a transient 5xx keeps the refresh token and the session.
+  and a transient 5xx stays retryable while keeping the refresh token and the
+  session.
 - A failed manual connect leaves the current session running instead of
   tearing it down first.
 - The frame buffer is capped at 8 MiB and clears its overflow state so one bad
