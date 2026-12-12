@@ -16,6 +16,7 @@ import { BoardView } from './features/board/BoardView';
 import { TunerDeck } from './features/tuner/TunerDeck';
 import { isTauriRuntime, tauriClient } from './ipc/client';
 import { startDeviceEvents } from './ipc/events';
+import { startForegroundTracking } from './ipc/foreground';
 import { announceLaunchUpdate } from './lib/updates';
 import { useAppStore } from './stores/useAppStore';
 import type { ViewId } from './types';
@@ -158,6 +159,14 @@ export const App = () => {
         console.error('Could not subscribe to device events', error);
       });
     return () => unlisten?.();
+  }, []);
+
+  // Page Visibility is the platform-independent foreground signal. The
+  // lib.rs window-event path covers platforms where GTK reports minimize, and
+  // the actor ignores duplicate transitions from the two paths.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    return startForegroundTracking();
   }, []);
 
   useEffect(() => {

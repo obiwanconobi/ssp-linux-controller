@@ -404,7 +404,8 @@ impl ActorHandle {
             tuner_close_attempts: 0,
             last_error: None,
             foreground: true,
-            full_refresh_pending: false,
+            force_browse: false,
+            force_full: false,
             perf_first_snapshot_logged: !crate::perf_log_enabled(),
         };
 
@@ -734,10 +735,14 @@ struct Actor {
     /// Whether the window is visible enough to feed events. Hidden windows
     /// keep polling for link loss and remote changes but emit nothing.
     foreground: bool,
+    /// Showing the window buys one full browse attempt. Consumed when the
+    /// attempt is made, so a failing link cannot browse on every tick.
+    force_browse: bool,
     /// A hidden window may have advanced the store without sending an event,
-    /// so showing it asks the next tick for a full snapshot even when the
-    /// change-only path would say nothing happened.
-    full_refresh_pending: bool,
+    /// so showing it asks for a full snapshot even when the change-only path
+    /// would say nothing happened. Kept until a full snapshot is emitted, so a
+    /// failed attempt still refreshes once the link recovers.
+    force_full: bool,
     /// Set once the perf startup marker has been emitted. Starts as `true`
     /// when `STOMPSTATION_PERF_LOG` is unset, so the hook is inert.
     perf_first_snapshot_logged: bool,
@@ -759,8 +764,8 @@ impl Actor {
     /// Apply a window visibility change.
     ///
     /// Hiding only slows the cadence; the timestamps are left alone so hiding
-    /// never triggers an extra poll of its own. Showing the window marks the
-    /// next tick as a forced full refresh: hidden polls may have advanced the
+    /// never triggers an extra poll of its own. Showing the window asks for one
+    /// browse attempt and a full snapshot: hidden polls may have advanced the
     /// store while no event was emitted, so the change-only path cannot be
     /// trusted to catch the UI up.
     fn set_foreground(&mut self, foreground: bool) {
@@ -777,7 +782,12 @@ impl Actor {
             let now = Instant::now();
             self.last_poll = now.checked_sub(poll_interval(true)).unwrap_or(now);
             self.last_browse = now.checked_sub(browse_interval(true)).unwrap_or(now);
-            self.full_refresh_pending = true;
+            self.force_browse = true;
+            self.force_full = true;
+        } else {
+            // A show refresh that never ran is stale once the window hides
+            // again; the next show restarts it.
+            self.force_browse = false;
         }
     }
 
@@ -841,9 +851,13 @@ impl Actor {
         // whole budget inside browse timeouts. Showing the window is the
         // exception: one browse is the fastest way to resynchronise it.
         let browse = network
-            && (self.full_refresh_pending
+            && (self.force_browse
                 || (self.consecutive_errors == 0
                     && now.duration_since(self.last_browse) >= browse_interval(self.foreground)));
+        // The show intent buys exactly one attempt. Consume it before the I/O
+        // so a failing link falls back to the short poll on the next tick
+        // instead of browsing again and again.
+        self.force_browse = false;
 
         // A browse already builds the full snapshot; keep it so the emission
         // below can reuse it instead of calling `state()` a second time. A
@@ -879,28 +893,31 @@ impl Actor {
                     let changed = device.take_changed();
                     let store_revision = device.store_revision();
                     let meters = stomp_device::snapshot::meters(device.nodes());
-                    let auth_changed = device.auth_status() != self.last_auth;
-                    (changed, store_revision, meters, auth_changed)
+                    let auth = device.auth_status();
+                    let auth_changed = auth != self.last_auth;
+                    (changed, store_revision, meters, auth_changed, auth)
                 };
-                let (changed, store_revision, meters, auth_changed) = polled;
+                let (changed, store_revision, meters, auth_changed, auth) = polled;
                 if !self.foreground {
                     // Hidden windows keep polling so link loss and remote
                     // changes are noticed, but the UI cannot use an event. The
                     // forced refresh on show reads the state again.
                     self.last_store_revision = store_revision;
+                    self.last_auth = auth;
+                    self.last_connected = true;
                     if let Some(last) = self.last_snapshot.as_mut() {
                         last.meters = meters;
                     }
                     return;
                 }
-                let emission = if self.full_refresh_pending || auth_changed {
+                let emission = if self.force_full || auth_changed {
                     PollEmission::Full
                 } else {
                     poll_emission(&changed, store_revision, self.last_store_revision)
                 };
                 match emission {
                     PollEmission::Full => {
-                        let forced = self.full_refresh_pending;
+                        let forced = self.force_full;
                         let snapshot =
                             refreshed.or_else(|| self.device.as_ref().map(Device::state));
                         if let Some(snapshot) = snapshot {
@@ -908,7 +925,7 @@ impl Actor {
                             // the window was hidden. Stamp it as changed so its
                             // revision is one the UI has not applied yet; the
                             // unchanged-revision early-out would drop it.
-                            self.full_refresh_pending = false;
+                            self.force_full = false;
                             if forced {
                                 crate::perf_log("foreground-refresh");
                             }
@@ -1509,7 +1526,8 @@ impl Actor {
         self.poll_resume_at = Instant::now();
         // A (re)connect always emits a full snapshot below, so any pending
         // show refresh is satisfied.
-        self.full_refresh_pending = false;
+        self.force_browse = false;
+        self.force_full = false;
         if let Some(device) = self.device.as_ref() {
             // A (re)connect always starts a new full snapshot, even when the
             // new store happens to share the old revision.
@@ -1539,7 +1557,8 @@ impl Actor {
         // The next connection must emit a full snapshot and a fresh revision
         // even if it rebuilds an identical store.
         self.last_store_revision = FORCE_REVISION;
-        self.full_refresh_pending = false;
+        self.force_browse = false;
+        self.force_full = false;
         self.last_connected = false;
     }
 
@@ -2886,7 +2905,10 @@ mod tests {
             actor.last_browse <= Instant::now() - NETWORK_BROWSE_INTERVAL,
             "showing the window must make a full browse immediately due"
         );
-        assert!(actor.full_refresh_pending);
+        assert!(
+            actor.force_browse && actor.force_full,
+            "showing the window must force one browse and one full snapshot"
+        );
     }
 
     #[test]
@@ -2948,7 +2970,110 @@ mod tests {
             snapshot.revision, 1,
             "the forced snapshot must carry a revision the UI has not applied"
         );
-        assert!(!actor.full_refresh_pending);
+        assert!(!actor.force_full);
+        assert!(!actor.force_browse);
+    }
+
+    #[test]
+    fn a_show_against_a_failing_link_browses_once_and_refreshes_on_recovery() {
+        let failing = Arc::new(AtomicBool::new(true));
+        let transport = FlakyNetworkTransport::new(failing.clone());
+        let writes = transport.writes.clone();
+        let mut actor = test_actor();
+        actor.foreground = false;
+        actor.device = Some(Device::new(transport));
+        actor.last_poll = Instant::now() - HIDDEN_POLL_INTERVAL;
+        actor.last_browse = actor.last_poll;
+
+        actor.set_foreground(true);
+        actor.tick();
+
+        assert_eq!(browse_writes(&writes), 1, "the show must try one browse");
+        assert_eq!(actor.consecutive_errors, 1);
+        assert!(actor.force_full, "a failed show refresh stays pending");
+        assert!(
+            !actor.force_browse,
+            "the browse intent is consumed by the attempt"
+        );
+
+        // The link is still failing. The next tick must use the short poll,
+        // not browse again and again.
+        actor.last_poll = Instant::now() - POLL_INTERVAL;
+        actor.tick();
+        assert_eq!(
+            browse_writes(&writes),
+            1,
+            "a failing link must not browse on every tick"
+        );
+        assert!(actor.force_full);
+
+        // The link recovers: the pending full refresh is emitted exactly once.
+        failing.store(false, Ordering::SeqCst);
+        actor.last_poll = Instant::now() - POLL_INTERVAL;
+        actor.tick();
+
+        assert_eq!(browse_writes(&writes), 1);
+        let snapshot = actor
+            .last_snapshot
+            .as_ref()
+            .expect("the first successful poll must emit the pending snapshot");
+        assert_eq!(
+            snapshot.revision, 1,
+            "recovery emits one full snapshot with a fresh revision"
+        );
+        assert!(!actor.force_full);
+    }
+
+    #[test]
+    fn a_hidden_auth_change_is_acknowledged_before_the_show_refresh() {
+        let mut actor = test_actor();
+        actor.foreground = false;
+        actor.device = Some(scripted_device(vec![
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\app\amp\gain", 5.0)]),
+            ),
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\app\amp\gain", 5.0)]),
+            ),
+        ]));
+        // The scripted device reports required=false/authenticated=true;
+        // pretend the actor last saw a login prompt.
+        actor.last_auth = AuthStatus {
+            required: true,
+            authenticated: false,
+        };
+        actor.last_poll = Instant::now() - HIDDEN_POLL_INTERVAL;
+
+        actor.tick();
+
+        assert_eq!(
+            actor.last_auth,
+            actor.device.as_ref().unwrap().auth_status(),
+            "a hidden poll must acknowledge the auth it just read"
+        );
+        assert!(
+            actor.last_connected,
+            "a successful hidden poll proves the link is up"
+        );
+        assert!(actor.last_snapshot.is_none());
+        assert!(!actor.force_full);
+
+        // Showing forces exactly one full snapshot; the auth change is already
+        // acknowledged, so it does not add a second one.
+        actor.set_foreground(true);
+        actor.tick();
+
+        let snapshot = actor
+            .last_snapshot
+            .as_ref()
+            .expect("showing the window must emit the forced snapshot");
+        assert_eq!(
+            snapshot.revision, 1,
+            "only the single forced full is emitted"
+        );
+        assert!(!actor.force_full);
     }
 
     #[test]
@@ -3192,6 +3317,68 @@ mod tests {
 
         fn read(&mut self, _buffer: &mut [u8], _timeout: Duration) -> Result<usize, ProtocolError> {
             Ok(0)
+        }
+    }
+
+    /// A network link that can fail transiently and recover. The failure is a
+    /// protocol error, not a lost link, so the actor's strike counter decides
+    /// when to close the session instead of closing it on the first tick.
+    struct FlakyNetworkTransport {
+        failing: Arc<AtomicBool>,
+        writes: Arc<Mutex<Vec<String>>>,
+        pending: Vec<u8>,
+    }
+
+    impl FlakyNetworkTransport {
+        fn new(failing: Arc<AtomicBool>) -> Self {
+            Self {
+                failing,
+                writes: Arc::new(Mutex::new(Vec::new())),
+                pending: Vec::new(),
+            }
+        }
+    }
+
+    fn browse_writes(writes: &Arc<Mutex<Vec<String>>>) -> usize {
+        writes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|write| write.starts_with("browse root"))
+            .count()
+    }
+
+    impl Transport for FlakyNetworkTransport {
+        fn description(&self) -> String {
+            "network flaky test".to_string()
+        }
+
+        fn open(&mut self) -> Result<(), ProtocolError> {
+            Ok(())
+        }
+
+        fn close(&mut self) {}
+
+        fn write_all(&mut self, bytes: &[u8]) -> Result<(), ProtocolError> {
+            self.writes
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(bytes).into_owned());
+            if self.failing.load(Ordering::SeqCst) {
+                return Err(ProtocolError::Protocol("link busy".to_string()));
+            }
+            self.pending = root_reply(&[(r"root\app\amp\gain", 5.0)]);
+            Ok(())
+        }
+
+        fn read(&mut self, buffer: &mut [u8], _timeout: Duration) -> Result<usize, ProtocolError> {
+            if self.pending.is_empty() {
+                return Ok(0);
+            }
+            let count = buffer.len().min(self.pending.len());
+            buffer[..count].copy_from_slice(&self.pending[..count]);
+            self.pending.drain(..count);
+            Ok(count)
         }
     }
 
@@ -3957,7 +4144,8 @@ mod tests {
             tuner_close_attempts: 0,
             last_error: None,
             foreground: true,
-            full_refresh_pending: false,
+            force_browse: false,
+            force_full: false,
             perf_first_snapshot_logged: true,
         }
     }

@@ -233,6 +233,7 @@ pub fn run() {
             commands::disconnect,
             commands::get_snapshot,
             commands::refresh,
+            commands::set_foreground,
             commands::select_block,
             commands::set_control,
             commands::set_block,

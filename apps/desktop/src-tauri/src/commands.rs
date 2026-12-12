@@ -289,6 +289,15 @@ pub async fn refresh(state: State<'_, AppState>) -> IpcResult<DeviceSnapshot> {
         .await
 }
 
+/// Tell the actor whether the webview is visible. Window minimize/hide does
+/// not always reach GTK/tao (notably on Wayland), but the WebView still fires
+/// `visibilitychange`; this keeps the poll cadence in step without a device
+/// write. Plan 3 Task 6 will reuse it for the Android pause/resume bridge.
+#[tauri::command]
+pub fn set_foreground(state: State<'_, AppState>, foreground: bool) {
+    state.actor.set_foreground(foreground);
+}
+
 #[tauri::command]
 pub async fn select_block(
     state: State<'_, AppState>,
