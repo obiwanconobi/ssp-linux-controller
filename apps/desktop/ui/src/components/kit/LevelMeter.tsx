@@ -28,17 +28,18 @@ export const LevelMeter = ({ input, output, active = true, compact = false }: Le
   const peaks = useRef<Array<HTMLDivElement | null>>([]);
   const values = useRef<Array<HTMLSpanElement | null>>([]);
   const clipTimers = useRef<[number | undefined, number | undefined]>([undefined, undefined]);
+  const levelsRef = useRef<[number, number, number, number]>([...input, ...output]);
+  levelsRef.current = [...input, ...output];
   const [clipped, setClipped] = useState<[boolean, boolean]>([false, false]);
 
   useEffect(() => {
     let frame = 0;
     let peakValues = [0, 0, 0, 0];
     let last = 0;
-    const levels = [...input, ...output];
     const tick = (time: number) => {
       if (time - last > 55) {
         last = time;
-        levels.forEach((base, index) => {
+        levelsRef.current.forEach((base, index) => {
           const wobble = active ? (Math.random() - 0.5) * 2.2 : 0;
           const level = Math.max(-60, Math.min(0, base + wobble));
           const percent = toPercent(level);
@@ -52,7 +53,7 @@ export const LevelMeter = ({ input, output, active = true, compact = false }: Le
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [active, input, output]);
+  }, [active]);
 
   useEffect(() => {
     if (!active) {

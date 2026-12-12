@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   bandResponseDb,
   bandTypeLabel,
@@ -89,6 +89,15 @@ export const EqGraph = ({
       return `${point === 0 ? 'M' : 'L'}${xFor(frequency).toFixed(2)},${yFor(gain).toFixed(2)}`;
     }).join(' ');
   };
+
+  const bandPaths = useMemo(
+    () => bands.map((_, index) => curvePath(bands, index)),
+    [bands, minFrequency, maxFrequency, maxGain],
+  );
+  const combinedPath = useMemo(
+    () => curvePath(bands),
+    [bands, minFrequency, maxFrequency, maxGain],
+  );
 
   const pointFromEvent = (event: React.PointerEvent<SVGSVGElement>) => {
     const svg = event.currentTarget;
@@ -202,12 +211,12 @@ export const EqGraph = ({
         {bands.map((band, index) => (
           <path
             key={`band-${band.index}`}
-            d={curvePath(bands, index)}
+            d={bandPaths[index]}
             className={`eq-graph__band${selected === band.index ? ' eq-graph__band--selected' : ''}`}
             style={{ stroke: EQ_BAND_COLORS[index % EQ_BAND_COLORS.length] }}
           />
         ))}
-        <path d={curvePath(bands)} className="eq-graph__combined" />
+        <path d={combinedPath} className="eq-graph__combined" />
 
         {bands.map((band, index) => {
           const x = xFor(band.frequency);
