@@ -275,39 +275,25 @@ pub enum ActorCommand {
 
 impl ActorCommand {
     fn is_write(&self) -> bool {
-        matches!(
+        // Deny by default: only the explicitly read-only commands below are
+        // exempt from the hardware write guard. Anything not listed is a
+        // write, so a new `ActorCommand` variant is guarded before anyone
+        // classifies it. Keep this list exhaustive and intentionally small.
+        !matches!(
             self,
-            Self::SetValue { .. }
-                | Self::SetBlock { .. }
-                | Self::SetPreset { .. }
-                | Self::SavePreset { .. }
-                | Self::RenamePreset { .. }
-                | Self::MovePreset { .. }
-                | Self::MoveListItem { .. }
-                | Self::EditChain { .. }
-                | Self::SetMaster { .. }
-                | Self::SetInputGain { .. }
-                | Self::SetEqBand { .. }
-                | Self::SetEqType { .. }
-                | Self::SetEqEnabled { .. }
-                | Self::SetAlias { .. }
-                | Self::SetMidiChannel { .. }
-                | Self::SetControllerSource { .. }
-                | Self::SetControllerAddress { .. }
-                | Self::SetControllerLearn { .. }
-                | Self::SetControllerLink { .. }
-                | Self::SetControllerRange { .. }
-                | Self::SetMidiPcMap { .. }
-                | Self::SetWifiCredentials { .. }
-                | Self::FactoryReset { .. }
-                | Self::BeginUpload { .. }
-                | Self::DownloadListItem { .. }
-                | Self::ExportPreset { .. }
-                | Self::ImportPresetBundle { .. }
-                | Self::RenameListItem { .. }
-                | Self::DeleteListItem { .. }
-                | Self::TunerOpen { .. }
-                | Self::TunerClose { .. }
+            Self::Connect { .. }
+                | Self::AutoConnect { .. }
+                | Self::Reconnect { .. }
+                | Self::SetPassword { .. }
+                | Self::Disconnect { .. }
+                | Self::Snapshot { .. }
+                | Self::Diagnostics { .. }
+                | Self::Refresh { .. }
+                | Self::BlockEditor { .. }
+                | Self::WifiStatus { .. }
+                | Self::PreflightUpload { .. }
+                | Self::PreflightPresetImport { .. }
+                | Self::TunerPoll { .. }
         )
     }
 }
@@ -2015,7 +2001,9 @@ mod write_classification_tests {
     }
 
     /// Every non-mutating `ActorCommand`. The hardware read-only guard must
-    /// let these through.
+    /// let these through. This is the explicit allow-list inside `is_write`;
+    /// anything not listed there is treated as a write, so a new variant is
+    /// guarded without a second edit here.
     #[test]
     fn every_read_only_command_is_not_a_write() {
         let commands = [
@@ -2064,7 +2052,9 @@ mod write_classification_tests {
 
     /// Every mutating `ActorCommand`. `STOMPSTATION_READONLY` refuses exactly
     /// this set before it reaches the actor, so the hardware wrapper cannot
-    /// write to a pedal even if the UI sends a command.
+    /// write to a pedal even if the UI sends a command. `is_write` is a
+    /// read-only allow-list (deny by default), so an unclassified new variant
+    /// is a write at runtime; the count assertions keep these lists complete.
     #[test]
     fn every_mutating_command_is_a_write() {
         let commands = [

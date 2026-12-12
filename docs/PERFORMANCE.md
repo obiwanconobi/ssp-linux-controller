@@ -14,12 +14,10 @@ cargo bench -p stomp-protocol --bench nodes -- --sample-size 10
 ```
 
 - Fixtures: `fixtures/nodes/simulator-2.4.4.json` (294 nodes) and
-  `fixtures/snapshots/simulator-2.4.4.json` (one full 2.4.4 snapshot, 9 blocks,
-  52 presets). Both come from the deterministic simulator; no live device was
-  used. Bench-local note: the committed snapshot predates the `input` view, so
-  the bench fills it from the node fixture via `input_view` — the payload
-  measured is the one the app emits today, and the fixture file itself is
-  untouched.
+  `fixtures/snapshots/simulator-2.4.4.json` (one full 2.4.4 snapshot with
+  `input`, `midi` and `auth`, 9 blocks, 52 presets). Both come from the
+  deterministic simulator; no live device was used. The bench serialises the
+  committed snapshot directly; there is no bench-local fill.
 - Bench profile: criterion 0.5, bench profile inherits
   `[profile.release]` (`opt-level = "s"`, `lto = true`, `codegen-units = 1`).
 - Sample size 10 (10 measurements per benchmark), criterion default warm-up.
@@ -103,11 +101,12 @@ have been measured; the table above is the evidence to decide with, and
 ## Harness baseline (2026-12-12)
 
 The microbench numbers above measure library code. The sections below measure
-the packaged release app plus the browser-side UI harness. Every value comes
-from a committed result file, and the consolidated machine-readable baseline is
-[`scripts/perf/baseline/cachyos-x8664/2026-12-12.json`](../scripts/perf/baseline/cachyos-x8664/2026-12-12.json).
-A number without that file's host, commit and firmware context is not a
-baseline.
+the packaged release app plus the browser-side UI harness. The record is the
+committed baseline JSON
+[`scripts/perf/baseline/cachyos-x8664/2026-12-12.json`](../scripts/perf/baseline/cachyos-x8664/2026-12-12.json);
+the raw result files that produced it are git-ignored and are not part of the
+repository. A number without that baseline's host, commit and firmware context
+is not a baseline.
 
 ### Method
 
@@ -126,9 +125,12 @@ baseline.
   desktop at `DISPLAY=:0`, so every desktop result is tagged
   `display.shared_desktop: true` and `display.noisy: true`. Treat desktop
   numbers as directional, not isolated baselines.
-- Warm-up: s2/s3 sample only after `perf:first-snapshot`; s1 after
-  `perf:bootstrap-complete`. UI scenarios re-baseline after view switches and
-  fixture seeding. Android samples after `am start -W` returns.
+- Warm-up: s2/s3 begin sampling after `perf:first-snapshot` (emitted by the
+  actor when it installs the session, before the UI necessarily paints it); s1
+  after `perf:bootstrap-complete` (returned by `get_bootstrap`, before the UI
+  opens the connection sheet). These are not first-paint markers. UI scenarios
+  re-baseline after view switches and fixture seeding. Android samples after
+  `am start -W` returns.
 - Statistics: medians throughout, never means. Process samples are 1 s apart
   (n=60 for a 60 s run). Startup spans, UI scenario aggregates and external
   request counts are one observation each (n=1) and are printed by
@@ -198,13 +200,23 @@ from `am start -W` (Android):
 | `android:cold` | — | — | `am start -W`: total 317, wait 319 |
 | `s11:usb` (hardware) | 143 | 589 | 915 |
 
-The desktop's `window-ready` span is the time to a usable window; the extra
-~350 ms to `bootstrap-complete` on s1 is the connection sheet, not device
-discovery (`STOMPSTATION_NO_DEVICE=1`). On s2/s3 the first snapshot arrives
-~355 ms after the window and bootstrap completes another ~330 ms later.
-Android's `TotalTime` is the platform's cold-start accounting for the activity;
-`ThisTime` is absent on API 37. These are single observations: a ±30% move is
-within run-to-run noise for a cold start and is not gated by `compare.mjs`.
+The desktop markers measure setup milestones, not a usable window. `window-ready`
+fires during Tauri setup after the main window is created but before the webview
+has loaded content. `first-snapshot` fires in the actor's `install` when it emits
+the first snapshot, before the UI has applied or painted it. `bootstrap-complete`
+fires inside `get_bootstrap` after synchronous serial-port enumeration returns,
+before that response reaches the UI. The extra ~350 ms from `window-ready` to
+`bootstrap-complete` on s1 is therefore setup plus bootstrap work (including
+the synchronous serial-port enumeration), not a discovered device and not a
+rendered connection sheet (`STOMPSTATION_NO_DEVICE=1`; the sheet opens only
+after the UI receives the response). On s2/s3 the actor's first snapshot is emitted
+~355 ms after the window marker and bootstrap completes another ~330 ms later;
+the board paint is not one of these markers. The UI now emits an inert
+`performance.mark('stomp:board-painted')` after `BoardView` first paint for
+Plan 3; this baseline does not consume it. Android's `TotalTime` is the
+platform's cold-start accounting for the activity; `ThisTime` is absent on API
+37. These are single observations: a ±30% move is within run-to-run noise for a
+cold start and is not gated by `compare.mjs`.
 
 ### Idle CPU/memory/network
 
@@ -295,6 +307,13 @@ would include the launch check and are not isolated.
 
 ### Stability
 
+Stability is **not yet measurable in this plan**. The harness does not record
+reconnect time, dead-link detection time, poll/browse rate, or snapshot/`device://meters`
+event bytes; injecting latency/loss/blackhole/half-open sockets is scoped to the
+chaos proxy in Plan 3 Task 7. The observations below are continuity evidence
+from the sampled window (the process stayed alive, FDs/threads were stable, and
+memory settled), not a stability measurement.
+
 - Desktop `s2` and `s3` each completed 60 samples over the requested window and
   exited on a clean `SIGTERM` (`SIGTERM/wait=143`). No crash, no sampler gap,
   no early stop.
@@ -360,6 +379,12 @@ should fail the comparison; treat everything else as directional.
   tunnel bytes are recorded. A WebView that bypasses the proxy would produce a
   false zero.
 - **No upload/download baseline.** Those scenario families are not implemented.
+- **Stability is not measured.** Reconnect/detection timing, poll/browse rates
+  and snapshot/meters event bytes are absent until the Plan 3 Task 7 chaos
+  proxy. The Stability section reports process continuity only.
+- **Startup markers are not first paint.** `window-ready`, `first-snapshot` and
+  `bootstrap-complete` fire during setup/actor install/`get_bootstrap`; the UI's
+  `stomp:board-painted` mark exists for Plan 3 and is not in this baseline.
 - **Dirty capture tree.** The measured commit is `6695ae5` but the working tree
   carried an unrelated generated-schema modification and the uncommitted
   harness files. Re-capture the baseline after this commit if a clean tree is

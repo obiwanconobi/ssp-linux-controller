@@ -827,10 +827,11 @@ if samples and REQUESTED_DURATION_MS and duration_ms < REQUESTED_DURATION_MS * 0
     )
 if SCENARIO == "cold" and not (cold and cold.get("ok")):
     errors.append("cold start was not measured successfully")
-if SCENARIO == "cold" and cold and cold.get("launch_state") in ("WARM", "HOT"):
+if SCENARIO == "cold" and cold and cold.get("launch_state") != "COLD":
+    state = cold.get("launch_state") or "UNKNOWN"
     errors.append(
-        f"cold scenario reported LaunchState {cold.get('launch_state')}; "
-        "the app was not restarted"
+        f"cold scenario reported LaunchState {state}; "
+        "only COLD is accepted because the app must be restarted"
     )
 if SCENARIO == "resume":
     if not (cold and cold.get("ok")):
@@ -851,6 +852,7 @@ limitations = [
     "The idle scenario does not force-stop an already-running app; startup.observed records whether the observed launch was cold or warm.",
     "Emulator runs do not characterise physical-phone Wi-Fi/BLE behaviour.",
     "am start -W timing depends on the activity manager and the launch state; startup.cold/startup.warm record the observed LaunchState.",
+    "The installed APK version may not match the source checkout; app.version_name, app.apk_sha256 and build.source_git_sha record both so a run is never silently attributed to the checkout.",
 ]
 if app["uid"] is None:
     limitations.append("The package UID could not be read; netstats bytes are unavailable.")

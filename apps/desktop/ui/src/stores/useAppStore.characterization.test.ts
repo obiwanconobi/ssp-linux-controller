@@ -5,14 +5,32 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RustBlockEditor, RustSnapshot } from '../ipc/client';
 
-const fixture = JSON.parse(
-  readFileSync(resolve(process.cwd(), '../../../fixtures/snapshots/hardware-2.4.4.json'), 'utf8'),
-) as { snapshot: RustSnapshot; editors: Record<string, RustBlockEditor> };
+const readFixture = <T>(name: string): T =>
+  JSON.parse(
+    readFileSync(resolve(process.cwd(), `../../../fixtures/snapshots/${name}`), 'utf8'),
+  ) as T;
+
+const hardware = readFixture<{
+  snapshot: RustSnapshot;
+  editors: Record<string, RustBlockEditor>;
+}>('hardware-2.4.4.json');
+const simulator = readFixture<{ snapshot: RustSnapshot }>('simulator-2.4.4.json');
+
+// The hardware capture predates the `input`, `midi`, and `auth` snapshot
+// sections, so merge those from the committed simulator capture. This keeps
+// the Plan 2 slices represented without changing the hardware fixture or any
+// production behaviour.
+const snapshot: RustSnapshot = {
+  ...hardware.snapshot,
+  input: simulator.snapshot.input,
+  midi: simulator.snapshot.midi,
+  auth: simulator.snapshot.auth,
+};
 
 const client = {
-  getSnapshot: vi.fn(async () => fixture.snapshot),
-  refresh: vi.fn(async () => fixture.snapshot),
-  selectBlock: vi.fn(async (path: string) => fixture.editors[path]),
+  getSnapshot: vi.fn(async () => snapshot),
+  refresh: vi.fn(async () => snapshot),
+  selectBlock: vi.fn(async (path: string) => hardware.editors[path]),
 };
 
 vi.mock('../ipc/client', () => ({
@@ -46,43 +64,106 @@ vi.mock('../ipc/client', () => ({
 
 const { useAppStore } = await import('./useAppStore');
 
+type StoreState = ReturnType<typeof useAppStore.getState>;
+
+/** The slices Plan 2 is allowed to touch, captured as plain data. */
+const slices = (state: StoreState) => ({
+  blocks: state.blocks,
+  master: state.master,
+  input: state.input,
+  eq: state.eq,
+  lists: state.lists,
+  preset: state.preset,
+  midi: state.midi,
+  availableBlocks: state.availableBlocks,
+  emptySlots: state.emptySlots,
+  connection: state.connection,
+  saveRevision: state.save.revision,
+});
+
+const bootConnectedStore = () => {
+  const state = useAppStore.getState();
+  useAppStore.setState({
+    connection: {
+      ...state.connection,
+      mode: 'device',
+      connected: true,
+      connecting: false,
+      address: 'tcp:127.0.0.1:45678',
+    },
+    save: { ...state.save, revision: 0 },
+  });
+};
+
+const loadInitialSnapshot = async () => {
+  useAppStore.getState().applyDeviceSnapshot(snapshot);
+  // The fixture's chain/preset differ from the freshly booted store, so the
+  // first apply takes the "changed on device" branch and reloads through
+  // refreshDevice. Wait for that path to finish.
+  await vi.waitFor(() =>
+    expect(useAppStore.getState().save.revision).toBe(snapshot.revision),
+  );
+  await vi.waitFor(() => expect(useAppStore.getState().blocks).toHaveLength(12));
+};
+
 describe('applyDeviceSnapshot characterisation', () => {
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState(), true);
     vi.clearAllMocks();
   });
 
-  it('maps the hardware fixture into the board state', async () => {
-    const state = useAppStore.getState();
-    useAppStore.setState({
-      connection: {
-        ...state.connection,
-        mode: 'device',
-        connected: true,
-        connecting: false,
-        address: 'tcp:127.0.0.1:45678',
-      },
-      save: { ...state.save, revision: 0 },
-    });
+  it('maps the hardware fixture through the initial refresh branch', async () => {
+    bootConnectedStore();
+    await loadInitialSnapshot();
 
-    // Current behaviour: a snapshot whose chain or preset differs from the
-    // board takes the "changed on device" branch, which reloads through
-    // refreshDevice instead of mapping in place. The brief expected a direct
-    // synchronous map; pin the actual branch and then the steady-state map.
-    useAppStore.getState().applyDeviceSnapshot(fixture.snapshot);
-    await vi.waitFor(() => expect(useAppStore.getState().blocks).toHaveLength(12));
-
-    // With the same chain and preset already loaded, applyDeviceSnapshot maps
-    // master, input, EQ, lists, preset, meters, and MIDI in place.
-    client.getSnapshot.mockClear();
-    useAppStore.getState().applyDeviceSnapshot(fixture.snapshot);
-    expect(client.getSnapshot).not.toHaveBeenCalled();
-
+    expect(client.getSnapshot).toHaveBeenCalled();
     const mapped = useAppStore.getState();
     expect(mapped.blocks).toHaveLength(12);
     expect(mapped.preset.names).toHaveLength(60);
     expect(mapped.lists).toHaveLength(5);
-    expect(mapped.master.volume).toBe(fixture.snapshot.master.volume?.value);
+    expect(mapped.master.volume).toBe(snapshot.master.volume?.value);
     expect(mapped.selectedBlockId).toBe(mapped.blocks[0].id);
+    expect(mapped.input.gain1?.id).toBe(snapshot.input?.gain1?.id);
+    expect(mapped.midi.controllers.length).toBe(snapshot.midi?.controllers.length ?? 0);
+    expect(slices(mapped)).toMatchSnapshot();
+  });
+
+  it('maps metadata changes in place and leaves the chain/preset slices alone', async () => {
+    bootConnectedStore();
+    await loadInitialSnapshot();
+    const afterInitial = slices(useAppStore.getState());
+    client.getSnapshot.mockClear();
+
+    // Same chain and preset: the store takes its steady-state in-place branch.
+    useAppStore.getState().applyDeviceSnapshot(snapshot);
+    expect(client.getSnapshot).not.toHaveBeenCalled();
+    expect(slices(useAppStore.getState())).toEqual(afterInitial);
+
+    // A changed master value with an identical chain/preset must still map
+    // without a reload.
+    const nextRevision = snapshot.revision + 1;
+    const nextVolume = (snapshot.master.volume?.value ?? 0) + 1;
+    const changed: RustSnapshot = {
+      ...snapshot,
+      revision: nextRevision,
+      master: {
+        ...snapshot.master,
+        volume: snapshot.master.volume
+          ? { ...snapshot.master.volume, value: nextVolume }
+          : snapshot.master.volume,
+      },
+    };
+    useAppStore.getState().applyDeviceSnapshot(changed);
+    expect(client.getSnapshot).not.toHaveBeenCalled();
+
+    const mapped = useAppStore.getState();
+    expect(mapped.master.volume).toBe(nextVolume);
+    expect(mapped.save.revision).toBe(nextRevision);
+    // Everything except the changed master slice and the revision is stable.
+    expect({
+      ...slices(mapped),
+      master: afterInitial.master,
+      saveRevision: afterInitial.saveRevision,
+    }).toEqual(afterInitial);
   });
 });

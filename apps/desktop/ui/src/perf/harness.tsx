@@ -22,6 +22,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { BoardView } from '../features/board/BoardView';
 import { EqView } from '../features/eq/EqView';
 import { LibraryView } from '../features/library/LibraryView';
+import { MasterStrip } from '../components/kit/MasterStrip';
 import './../styles/tokens.css';
 import './../styles/base.css';
 import './../styles/kit.css';
@@ -182,12 +183,12 @@ let idleTimer: number | undefined;
  * path. Every tenth tick bumps the revision and the master volume, which makes
  * the store reconcile the whole snapshot like a real device poll after an edit.
  */
-const nextSnapshot = (): RustSnapshot => {
+const nextSnapshot = (): { snapshot: RustSnapshot; meterOnly: boolean } => {
   tick += 1;
   const phase = (tick % 10) / 10;
   const volume = fixtureSnapshot.master.volume;
   const changed = tick % 10 === 0;
-  return {
+  const snapshot: RustSnapshot = {
     ...fixtureSnapshot,
     revision: fixtureSnapshot.revision + Math.floor(tick / 10),
     master:
@@ -202,13 +203,41 @@ const nextSnapshot = (): RustSnapshot => {
       output: [-42 + phase * 9, -57 + phase * 4] as [number, number],
     },
   };
+  return { snapshot, meterOnly: !changed };
+};
+
+/**
+ * Harness-local replacement for the store's Plan 2 `applyMeters` action.
+ *
+ * Plan 2 Task 4 makes `applyDeviceSnapshot` return early when the revision is
+ * unchanged and delivers meter-only updates through `applyMeters`. Until that
+ * lands, this keeps 9/10 ticks exercising the real MasterStrip/LevelMeter
+ * instead of relying on a full snapshot re-map. Replace this with
+ * `useAppStore.getState().applyMeters(...)` when Plan 2 Task 4 lands.
+ */
+const applyMetersForHarness = (meters: RustSnapshot['meters']) => {
+  const current = useAppStore.getState().meters;
+  if (
+    current.input[0] === meters.input[0] &&
+    current.input[1] === meters.input[1] &&
+    current.output[0] === meters.output[0] &&
+    current.output[1] === meters.output[1]
+  ) {
+    return;
+  }
+  useAppStore.setState({ meters: { input: [...meters.input], output: [...meters.output] } });
 };
 
 const startIdle = (intervalMs = 500) => {
   stopIdle();
   tick = 0;
   idleTimer = window.setInterval(() => {
-    useAppStore.getState().applyDeviceSnapshot(nextSnapshot());
+    const { snapshot, meterOnly } = nextSnapshot();
+    if (meterOnly) {
+      applyMetersForHarness(snapshot.meters);
+    } else {
+      useAppStore.getState().applyDeviceSnapshot(snapshot);
+    }
   }, intervalMs) as unknown as number;
 };
 
@@ -259,6 +288,7 @@ const PerfRoot = () => {
   return (
     <Profiler id="perf" onRender={onRender}>
       {view === 'board' ? <BoardView /> : view === 'eq' ? <EqView /> : <LibraryView />}
+      {view === 'board' && <MasterStrip />}
     </Profiler>
   );
 };

@@ -45,15 +45,17 @@ node scripts/perf/baseline.mjs \
 ```
 
 `--scenario NAME=PATH` accepts any single raw result (desktop, UI, external or
-Android) and copies its medians; it never invents a value. Failed runs are
-refused. Host/OS/CPU/RAM come from the result's `host` tag plus the capturing
-machine, `commit` defaults to `git rev-parse HEAD` (with `dirty` recorded), and
-`appVersion` defaults to `apps/desktop/src-tauri/tauri.conf.json`.
+Android) and copies its medians; it never invents a value. A source must carry
+an explicit `"status": "ok"`; a failed run, or a document with no status at
+all, is refused. Host/OS/CPU/RAM come from the result's `host` tag plus the
+capturing machine, `commit` defaults to `git rev-parse HEAD` (with `dirty`
+recorded), and `appVersion` defaults to `apps/desktop/src-tauri/tauri.conf.json`.
 
 Compare two baselines, or two raw results of the same scenario:
 
 ```bash
 node scripts/perf/compare.mjs --before old.json --after new.json
+node scripts/perf/compare.mjs --before old.json --after new.json --allow-mismatch
 node scripts/perf/compare.mjs --self-test
 ```
 
@@ -64,6 +66,14 @@ least **three samples** (`--threshold` changes the percentage). Missing
 metrics, zero-valued baselines and single-sample metrics are printed but do not
 gate: a 30% move in one startup or UI run is not evidence. A failed scenario is
 refused rather than silently compared.
+
+Results that carry scenario arguments must describe the same run: `host.tag`,
+`display.mode`, `target`, `firmware` and `requested_duration_ms` are compared
+when both sides carry them. A mismatch is refused; `--allow-mismatch` downgrades
+it to a prominent warning for a deliberately directional comparison. The UI
+result records both `requestedDurationMs` and the actual `durationMs` (the
+sampled/measurement span), so a 3 s run is never compared with a 5 s run by
+accident.
 
 The baseline schema is `stompstation.perf.baseline/1`:
 
@@ -126,7 +136,7 @@ mistaken for isolated baselines.
 
 | Variable | Effect when set | When unset |
 | --- | --- | --- |
-| `STOMPSTATION_PERF_LOG=1` | Logs `perf:window-ready`, `perf:first-snapshot`, `perf:bootstrap-complete`, `perf:connect-ok`/`perf:connect-error` with epoch-ms timestamps to stderr. | No marker output. |
+| `STOMPSTATION_PERF_LOG=1` | Logs `perf:window-ready`, `perf:first-snapshot`, `perf:bootstrap-complete`, `perf:connect-ok`/`perf:connect-error` with epoch-ms timestamps to stderr. `window-ready` fires during Tauri setup after the main window is created but before the webview has loaded content. `first-snapshot` fires in the device actor's `install` when the first snapshot is emitted, before the UI has applied it. `bootstrap-complete` fires inside `get_bootstrap` after synchronous serial-port enumeration returns, before the response reaches the UI. None of these is a first-paint or "board rendered" marker. | No marker output. |
 | `STOMPSTATION_CONNECT=<address>` | The Rust setup hook connects once, before the webview bootstraps. `get_bootstrap` returns `perf_connection: true`; the UI adopts the session with `restoreDevice()` and skips its own auto-connect, so there is exactly one device session. | The UI auto-connects as before. |
 | `STOMPSTATION_NO_DEVICE=1` | Auto-connect fails immediately instead of probing mDNS/USB/BLE. S1 sets it so a pedal attached to the measurement host is never touched (discovery timing is therefore not part of S1; the cold start and connection sheet still are). | Auto-connect searches as before. |
 | `STOMPSTATION_READONLY=1` | Every actor write command is rejected before reaching the device. The actor logs `perf:readonly-on` at startup (even without `STOMPSTATION_PERF_LOG`) and `perf:readonly-blocked` if a write was attempted. | Writes behave normally. |
@@ -135,6 +145,11 @@ mistaken for isolated baselines.
 verifies the release binary contains that guard string, then fails closed
 unless the run's app log contains `perf:readonly-on`; it also fails on
 `perf:readonly-blocked`.
+
+The UI separately emits an inert `performance.mark('stomp:board-painted')`
+after `BoardView` commits and its first animation frame runs. Plan 3 reads that
+mark for a real first-paint number; this plan's baseline does **not** consume it
+yet, so do not treat it as a recorded metric.
 
 ## `sample-proc.py`
 
@@ -169,8 +184,13 @@ written per sample with exactly these keys:
 
 CPU percentage in the result JSON is derived as
 `(last cpu_ticks - first cpu_ticks) / CLK_TCK / sampled seconds * 100`, i.e.
-percent of one core. Network bytes are cumulative per open socket, so they dip
-when sockets close; use them for direction/volume, not as a monotonic counter.
+percent of one core. `sampled seconds` is the **actual** span covered by the
+samples (`duration_ms`, `end_ts_ms - start_ts_ms`), never the requested window;
+a run that ended early is rejected, but its CPU figure is still based on what it
+actually sampled. The ticks themselves come from `utime + stime` in
+`/proc/<pid>/stat` for every process in the tree. Network bytes are cumulative
+per open socket, so they dip when sockets close; use them for direction/volume,
+not as a monotonic counter.
 
 ## Result JSON
 
@@ -249,17 +269,31 @@ from startup, and it exits non-zero if `perf:readonly-blocked` appears. Do not
 run this against hardware unless the engagement explicitly allows a read-only
 run.
 
+## Stability is not yet measurable
+
+This plan does not measure link stability: reconnect time, dead-link detection
+time, poll/browse rate, and snapshot/`device://meters` event bytes are not
+recorded by these scripts. The chaos proxy that injects latency, loss, blackhole
+and half-open sockets is scoped to Plan 3 Task 7. Until it lands, a run can show
+that the process stayed alive and that RSS/FD/thread samples stayed flat over
+the window, but that is continuity evidence, not a stability measurement.
+
 ## Interpreting the numbers
 
 - Compare only same-host, same-display-mode runs. A live desktop run and an
   Xvfb run are not comparable.
 - Treat single runs as directional. CPU at a 1 s interval is coarse; 60 s or
   longer gives useful medians.
-- `s1` samples after `get_bootstrap` completes with hardware probing disabled
-  (`STOMPSTATION_NO_DEVICE=1`), so it measures cold start plus the connection
-  sheet, not Wi-Fi/USB/BLE discovery. Discovery timing belongs to a run on a
-  host with no pedal attached; on this host the pedal lives at `/dev/ttyACM0`.
-- `s2`/`s3` sample after `perf:first-snapshot`, when the board has rendered.
+- `s1` samples after the `get_bootstrap` command returns with hardware probing
+  disabled (`STOMPSTATION_NO_DEVICE=1`), so it measures cold start through
+  bootstrap, not Wi-Fi/USB/BLE discovery. The connection sheet opens after that
+  response, so its render is not part of the marker. Discovery timing belongs to
+  a run on a host with no pedal attached; on this host the pedal lives at
+  `/dev/ttyACM0`.
+- `s2`/`s3` sample after `perf:first-snapshot`, which the actor emits when it
+  installs the session and emits the first snapshot — before the webview has
+  necessarily applied or painted it. The startup markers are not first-paint
+  measurements; the inert `stomp:board-painted` mark is for Plan 3.
 - The app's launch update check (GitHub) runs during a cold start, so `s1`/`s2`
   network bytes include it. Use a longer idle run (`s3`) for steady-state link
   traffic; the simulator's TCP socket dominates `net_rx_bytes`.

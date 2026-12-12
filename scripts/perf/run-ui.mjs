@@ -5,7 +5,9 @@
 // 2. Starts the Vite dev server on port 1429 (strict).
 // 3. Runs one scenario against the real store + views and prints JSON metrics.
 //
-// Exits non-zero when the page throws or a scenario assertion fails.
+// Exits non-zero when the page throws or a scenario assertion fails. The JSON
+// result is printed only after the assertions pass (`status: "ok"`); a failure
+// prints `status: "failed"` with a reason and exits 1.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -70,8 +72,15 @@ const assert = (condition, message) => {
 
 const round = (value) => Math.round(value * 100) / 100;
 
+// The top-level failure handler needs the scenario name even when the error
+// happens after parsing; it is filled in at the start of `run`.
+let activeScenario = null;
+let activeDurationMs = null;
+
 const run = async () => {
   const { scenario, durationMs } = parseArgs(process.argv.slice(2));
+  activeScenario = scenario;
+  activeDurationMs = durationMs;
 
   // 1. Fixture module. Keep stdout clean: only the final JSON belongs there.
   const prepare = execFileSync(
@@ -290,7 +299,6 @@ const run = async () => {
 };
 
 const report = (metrics, pageErrors, consoleErrors, scrollMoved, scenario, dragCheck) => {
-  console.log(JSON.stringify(metrics));
   if (consoleErrors.length > 0) {
     process.stderr.write(`console errors:\n${consoleErrors.join('\n')}\n`);
   }
@@ -327,11 +335,29 @@ const report = (metrics, pageErrors, consoleErrors, scrollMoved, scenario, dragC
   if (failures.length > 0) {
     throw new Error(failures.join('\n'));
   }
+  // Emit the result only after every assertion passed, so a failed run cannot
+  // be mistaken for an `ok` baseline by `baseline.mjs`.
+  console.log(
+    JSON.stringify({
+      ...metrics,
+      requestedDurationMs: activeDurationMs,
+      status: 'ok',
+    }),
+  );
 };
 
 try {
   await run();
 } catch (error) {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  const reason = error instanceof Error ? error.message : String(error);
+  console.log(
+    JSON.stringify({
+      scenario: activeScenario,
+      status: 'failed',
+      requestedDurationMs: activeDurationMs,
+      reason,
+    }),
+  );
+  process.stderr.write(`${reason}\n`);
   process.exitCode = 1;
 }

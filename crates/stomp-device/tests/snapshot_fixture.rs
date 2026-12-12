@@ -4,6 +4,7 @@
 //! committed simulator snapshot, and the four UI write paths must emit exactly
 //! the bytes the firmware already receives.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -213,5 +214,176 @@ fn set_block_writes_off_as_the_same_command_with_off() {
     assert_eq!(
         writes[1], b"write root\\app\\drive\\on_off:{\"value\":\"OFF\"}\r\n\0",
         "set_block off wire bytes"
+    );
+}
+
+// ---- device state characterisation -----------------------------------------
+//
+// The committed simulator node fixture can be replayed through `browse_root`,
+// so these tests exercise the real `Device` state builder without a live
+// pedal. The Plan 2 actor emission tests (meter-only poll vs full snapshot)
+// remain Task 3's first step; this pins the device-level invariant they build
+// on: a meter-only merge reaches `snapshot.meters` and changes nothing else,
+// while a board change bumps the revision monotonically.
+
+/// Replays the committed node fixture for `browse root`, a caller-supplied
+/// frame for `read root`, and echoes writes so `Device` can complete them.
+struct FixtureTransport {
+    browse_reply: Vec<u8>,
+    read_reply: Vec<u8>,
+    pending: VecDeque<u8>,
+}
+
+impl FixtureTransport {
+    fn new(browse_reply: Vec<u8>, read_reply: Vec<u8>) -> Self {
+        Self {
+            browse_reply,
+            read_reply,
+            pending: VecDeque::new(),
+        }
+    }
+
+    fn enqueue(&mut self, reply: &[u8]) {
+        self.pending.extend(reply.iter().copied());
+        self.pending.push_back(0);
+    }
+
+    fn command_text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes)
+            .trim_end_matches('\0')
+            .trim_end_matches(['\r', '\n'])
+            .to_string()
+    }
+}
+
+impl Transport for FixtureTransport {
+    fn description(&self) -> String {
+        "fixture transport".to_string()
+    }
+
+    fn open(&mut self) -> Result<(), ProtocolError> {
+        Ok(())
+    }
+
+    fn close(&mut self) {}
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), ProtocolError> {
+        let text = Self::command_text(bytes);
+        if text == "browse root" {
+            self.enqueue(&self.browse_reply.clone());
+        } else if text == "read root" {
+            self.enqueue(&self.read_reply.clone());
+        } else if let Some(body) = text.strip_prefix("write ") {
+            // Echo the written object for its path, matching what the device
+            // returns so `request_protected` sees its acknowledgement.
+            self.enqueue(body.as_bytes());
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, buffer: &mut [u8], _timeout: Duration) -> Result<usize, ProtocolError> {
+        let count = buffer.len().min(self.pending.len());
+        for slot in buffer.iter_mut().take(count) {
+            *slot = self.pending.pop_front().unwrap_or(0);
+        }
+        Ok(count)
+    }
+}
+
+fn fixture_browse_reply() -> Vec<u8> {
+    node_store()
+        .iter()
+        .map(|(path, node)| {
+            format!(
+                "{path}:{}\r\n",
+                serde_json::to_string(node).expect("fixture node serialises")
+            )
+        })
+        .collect::<String>()
+        .into_bytes()
+}
+
+fn meter_only_reply() -> Vec<u8> {
+    [
+        r#"root\sys\_meters\_in0:{"value":-33.0}"#,
+        r#"root\sys\_meters\_in1:{"value":-34.0}"#,
+        r#"root\sys\_meters\_out0:{"value":-35.0}"#,
+        r#"root\sys\_meters\_out1:{"value":-36.0}"#,
+    ]
+    .join("\r\n")
+    .into_bytes()
+}
+
+#[test]
+fn device_state_changes_only_meters_for_meter_only_merges_and_tracks_board_changes() {
+    let mut device = Device::new(FixtureTransport::new(
+        fixture_browse_reply(),
+        meter_only_reply(),
+    ));
+    assert!(device.browse_root().expect("browse root") >= 250);
+
+    let baseline = device.state();
+    assert_eq!(
+        baseline,
+        device.state(),
+        "state() must be deterministic for an unchanged store"
+    );
+
+    let revision = device.revision();
+    let after_meters = {
+        device.read_root().expect("meter-only read root");
+        device.state()
+    };
+    assert_eq!(
+        device.revision(),
+        revision,
+        "a read-only meter merge must not bump the device revision"
+    );
+    assert_ne!(
+        after_meters.meters, baseline.meters,
+        "the meter-only merge must reach snapshot.meters"
+    );
+    let mut without_meters = after_meters.clone();
+    without_meters.meters = baseline.meters.clone();
+    assert_eq!(
+        without_meters, baseline,
+        "a meter-only merge must change nothing except meters"
+    );
+
+    let volume = baseline
+        .master
+        .volume
+        .clone()
+        .expect("simulator fixture has a master volume");
+    let changed = volume.value + 1.0;
+    device
+        .set_value(&volume.id, json!(changed))
+        .expect("board write");
+    let after_board = device.state();
+    assert!(
+        device.revision() > revision,
+        "a board change must bump the revision"
+    );
+    assert_eq!(after_board.revision, device.revision());
+    assert_eq!(
+        after_board.master.volume.as_ref().map(|value| value.value),
+        Some(changed),
+        "the board change must reach the snapshot"
+    );
+    let mut unrelated = after_board.clone();
+    unrelated.master = baseline.master.clone();
+    unrelated.meters = baseline.meters.clone();
+    unrelated.revision = baseline.revision;
+    assert_eq!(
+        unrelated, baseline,
+        "a board write must change nothing except the written board slice"
+    );
+
+    device
+        .set_value(&volume.id, json!(changed + 1.0))
+        .expect("second board write");
+    assert!(
+        device.revision() > after_board.revision,
+        "the revision must increase monotonically across board changes"
     );
 }

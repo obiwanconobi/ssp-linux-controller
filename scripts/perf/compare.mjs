@@ -3,13 +3,16 @@
 //
 // Usage:
 //   node scripts/perf/compare.mjs --before <json> --after <json> [--threshold PCT]
+//                                  [--allow-mismatch]
 //   node scripts/perf/compare.mjs --self-test
 //
 // Inputs may be a committed baseline (`stompstation.perf.baseline/1`), or a
 // single raw result from run-desktop.sh / run-ui.mjs / run-external.sh /
 // run-android.sh. Comparison uses medians only; missing metrics are reported
 // as ignored, and a zero "before" with a non-zero "after" is `n/a` and never
-// gates.
+// gates. Documents that carry scenario arguments (host.tag, display.mode,
+// target, firmware, requested_duration_ms) must agree, or the comparison is
+// refused. `--allow-mismatch` downgrades that refusal to a prominent warning.
 //
 // Exit codes:
 //   0  no gated regression (or fewer than three samples on either side)
@@ -169,7 +172,7 @@ const uiScenario = (doc) => {
   }
   return scenarioFromMetrics(doc.scenario, doc, metrics, {
     samples: 1,
-    meta: { requested_duration_ms: doc.durationMs ?? null },
+    meta: { requested_duration_ms: doc.requestedDurationMs ?? doc.durationMs ?? null },
   });
 };
 
@@ -283,6 +286,52 @@ export const normaliseDocument = (doc) => {
   );
 };
 
+const firstPresent = (...values) =>
+  values.find(
+    (value) => value !== undefined && value !== null && value !== '',
+  ) ?? null;
+
+const objectMode = (value) => (isRecord(value) ? value.mode ?? null : null);
+
+/**
+ * The scenario arguments that make two results comparable. Fields that a
+ * document does not carry are left null and are not enforced on that side.
+ */
+const comparableIdentity = (normalised, scenarioKey) => {
+  const doc = normalised.metadata ?? {};
+  const scenario = normalised.scenarios[scenarioKey] ?? {};
+  const meta = isRecord(scenario.meta) ? scenario.meta : {};
+  const host = isRecord(doc.host) ? doc.host : {};
+  const startup = isRecord(doc.startup) ? doc.startup : {};
+  return {
+    'host.tag': firstPresent(host.tag, isRecord(meta.host) ? meta.host.tag : null),
+    'display.mode': firstPresent(
+      objectMode(doc.display),
+      objectMode(meta.display),
+      objectMode(host.display),
+    ),
+    target: firstPresent(doc.target, meta.target),
+    firmware: firstPresent(
+      meta.firmware,
+      startup.firmware,
+      typeof doc.firmware === 'string' ? doc.firmware : null,
+    ),
+    requested_duration_ms: firstPresent(
+      doc.requested_duration_ms,
+      meta.requested_duration_ms,
+      doc.requestedDurationMs,
+    ),
+  };
+};
+
+const COMPARABLE_FIELDS = [
+  'host.tag',
+  'display.mode',
+  'target',
+  'firmware',
+  'requested_duration_ms',
+];
+
 export const compare = (beforeDoc, afterDoc, options = {}) => {
   const threshold = options.threshold ?? DEFAULT_THRESHOLD_PCT;
   if (!finite(threshold) || threshold <= 0) {
@@ -309,6 +358,35 @@ export const compare = (beforeDoc, afterDoc, options = {}) => {
   const regressions = [];
   const unmatchedScenarios = [];
   const unmatchedMetrics = [];
+  const mismatches = [];
+
+  for (const [scenarioKey, beforeScenario] of Object.entries(
+    before.scenarios,
+  )) {
+    const afterScenario = after.scenarios[scenarioKey];
+    if (!afterScenario) continue;
+    const beforeIdentity = comparableIdentity(before, scenarioKey);
+    const afterIdentity = comparableIdentity(after, scenarioKey);
+    for (const field of COMPARABLE_FIELDS) {
+      const beforeValue = beforeIdentity[field];
+      const afterValue = afterIdentity[field];
+      if (beforeValue === null || afterValue === null) continue;
+      if (beforeValue !== afterValue) {
+        mismatches.push(
+          `${scenarioKey}: ${field} ${JSON.stringify(beforeValue)} -> ${JSON.stringify(afterValue)}`,
+        );
+      }
+    }
+  }
+
+  if (mismatches.length > 0 && !options.allowMismatch) {
+    throw new Error(
+      'comparison documents have different scenario arguments: ' +
+        `${mismatches.join('; ')}. Re-run one side with the same host, ` +
+        'display mode, target, firmware and duration, or pass --allow-mismatch ' +
+        'to compare anyway.',
+    );
+  }
 
   for (const [scenarioKey, beforeScenario] of Object.entries(
     before.scenarios,
@@ -375,6 +453,16 @@ export const compare = (beforeDoc, afterDoc, options = {}) => {
   });
 
   const lines = [];
+  if (mismatches.length > 0) {
+    lines.push(
+      '> **WARNING: comparison arguments differ.** ' +
+        'Treat this comparison as directional only:',
+    );
+    for (const mismatch of mismatches) {
+      lines.push(`> - ${mismatch}`);
+    }
+    lines.push('');
+  }
   lines.push(
     '| Scenario | Metric | Before | After | Delta | Delta % | n before/after | Verdict |',
   );
@@ -421,6 +509,7 @@ export const compare = (beforeDoc, afterDoc, options = {}) => {
     markdown: `${lines.join('\n')}\n`,
     rows,
     regressions,
+    mismatches,
     unmatchedScenarios,
     unmatchedMetrics,
     exitCode: regressions.length > 0 ? 1 : 0,
@@ -428,7 +517,12 @@ export const compare = (beforeDoc, afterDoc, options = {}) => {
 };
 
 const parseArgs = (argv) => {
-  const options = { before: null, after: null, threshold: DEFAULT_THRESHOLD_PCT };
+  const options = {
+    before: null,
+    after: null,
+    threshold: DEFAULT_THRESHOLD_PCT,
+    allowMismatch: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--before') {
@@ -440,6 +534,8 @@ const parseArgs = (argv) => {
     } else if (arg === '--threshold') {
       options.threshold = Number(argv[index + 1]);
       index += 1;
+    } else if (arg === '--allow-mismatch') {
+      options.allowMismatch = true;
     } else {
       throw new Error(`unknown argument: ${arg}`);
     }
@@ -461,7 +557,7 @@ const readJson = (path) => {
 const selfTest = () => {
   const baseline = {
     schema: BASELINE_SCHEMA,
-    host: { hostname: 'test-host' },
+    host: { hostname: 'test-host', tag: 'test-host/xvfb/linux' },
     os: 'test-os',
     cpu: 'test-cpu',
     commit: 'deadbeef',
@@ -612,6 +708,44 @@ const selfTest = () => {
     'a raw UI result must use the ui:<scenario> key',
   );
 
+  // 8. Scenario arguments must match. A different host or requested duration
+  //    is refused unless --allow-mismatch explicitly downgrades it.
+  const otherHost = structuredClone(baseline);
+  otherHost.host = { hostname: 'other-host', tag: 'other-host/xvfb/linux' };
+  assert.throws(
+    () => compare(baseline, otherHost),
+    /different scenario arguments: .*host\.tag/,
+    'a different host tag must be refused',
+  );
+  const allowedMismatch = compare(baseline, otherHost, {
+    allowMismatch: true,
+  });
+  assert.equal(allowedMismatch.exitCode, 0);
+  assert.ok(
+    allowedMismatch.markdown.includes('WARNING: comparison arguments differ'),
+    '--allow-mismatch must print a prominent warning',
+  );
+  assert.equal(allowedMismatch.mismatches.length, 2, 's1 and s2 host tags differ');
+
+  const uiBefore = {
+    scenario: 'idle',
+    status: 'ok',
+    commits: 11,
+    commitMs: 300,
+    longTasks: 0,
+    maxLongTaskMs: 0,
+    heap: 1,
+    nodes: 100,
+    durationMs: 5000,
+    requestedDurationMs: 5000,
+  };
+  const uiAfter = { ...uiBefore, requestedDurationMs: 3000 };
+  assert.throws(
+    () => compare(uiBefore, uiAfter),
+    /requested_duration_ms 5000 -> 3000/,
+    'a different requested UI duration must be refused',
+  );
+
   process.stdout.write('COMPARE SELF-TEST PASSED\n');
 };
 
@@ -624,6 +758,7 @@ const main = () => {
   const options = parseArgs(argv);
   const result = compare(readJson(options.before), readJson(options.after), {
     threshold: options.threshold,
+    allowMismatch: options.allowMismatch,
   });
   process.stdout.write(
     `<!-- ${basename(options.before)} -> ${basename(options.after)} -->\n`,

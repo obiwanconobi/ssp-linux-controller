@@ -38,6 +38,20 @@ const isRecord = (value) =>
 
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 
+/**
+ * Every source result must carry an explicit `status: "ok"`. A missing status
+ * is not an `ok` run: older or truncated tools printed metrics before their
+ * assertions, so the absence of a status must never be accepted as a baseline.
+ */
+const assertSourceOk = (doc, label) => {
+  if (!isRecord(doc) || doc.status !== 'ok') {
+    const seen = isRecord(doc) ? JSON.stringify(doc.status ?? null) : 'not an object';
+    throw new Error(
+      `${label} has status ${seen}; only an explicit "ok" result can be a baseline`,
+    );
+  }
+};
+
 const readDefaultAppVersion = () => {
   const confPath = resolve(
     repoRoot,
@@ -176,6 +190,7 @@ const deriveFirmware = (documents, override) => {
 const buildBaseline = (options) => {
   const sources = options.scenarios.map((entry) => {
     const doc = readJson(entry.path);
+    assertSourceOk(doc, entry.path);
     const normalised = normaliseDocument(doc);
     const keys = Object.keys(normalised.scenarios);
     if (keys.length !== 1) {
@@ -288,6 +303,19 @@ const selfTest = () => {
       }),
     /missing required key\(s\): firmware/,
   );
+
+  // A source without an explicit status is not an ok run. A failed run is
+  // likewise refused, even when it happens to carry metrics.
+  assert.throws(
+    () => assertSourceOk({ schema: 'stompstation.perf.desktop/1' }, 'missing.json'),
+    /status null; only an explicit "ok"/,
+  );
+  assert.throws(
+    () => assertSourceOk({ status: 'failed' }, 'failed.json'),
+    /status "failed"; only an explicit "ok"/,
+  );
+  assert.doesNotThrow(() => assertSourceOk({ status: 'ok' }, 'ok.json'));
+
   process.stdout.write('BASELINE SELF-TEST PASSED\n');
 };
 

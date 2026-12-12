@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { AlertTriangle, ChevronDown, Eraser, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SignalChain } from '../../components/kit/SignalChain';
 import { Inspector } from '../../components/kit/Inspector';
 import { PresetRail } from '../../components/kit/PresetRail';
@@ -10,6 +10,9 @@ import { useAppStore } from '../../stores/useAppStore';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { MobileBoard } from './MobileBoard';
 
+/** Set once so a view remount does not emit a second first-paint mark. */
+let boardPainted = false;
+
 export const BoardView = () => {
   const blocks = useAppStore((state) => state.blocks);
   const connection = useAppStore((state) => state.connection);
@@ -17,6 +20,20 @@ export const BoardView = () => {
   const phone = useMediaQuery('(max-width: 620px)');
   const [confirmClear, setConfirmClear] = useState(false);
   const chainActions = useRef<HTMLButtonElement>(null);
+
+  // Inert startup instrumentation: mark the first time the board has painted,
+  // after commit and the next animation frame. Plan 3 reads this mark for a
+  // real first-content-paint number; nothing in Plan 1's baseline consumes it.
+  useEffect(() => {
+    if (boardPainted || typeof performance === 'undefined') return;
+    const frame = window.requestAnimationFrame(() => {
+      if (boardPainted) return;
+      boardPainted = true;
+      performance.mark('stomp:board-painted');
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
   const returnToChainActions = () =>
     requestAnimationFrame(() => chainActions.current?.focus());
   const fixed = blocks.filter((block) => block.fixed).length;

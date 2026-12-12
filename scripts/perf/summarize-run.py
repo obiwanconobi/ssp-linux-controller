@@ -104,6 +104,18 @@ def build_result(env):
         if match:
             connect = {"error": match.group(1)}
 
+    # Prefer the firmware the device reported on connect; a --firmware label is
+    # only a fallback for runs with no device session (s1/external). If both
+    # are present and disagree, the result is failed rather than mislabelled.
+    reported_firmware = connect.get("firmware") or None
+    firmware_arg = env.get("PERF_FIRMWARE_ARG") or None
+    firmware = reported_firmware or firmware_arg
+    firmware_mismatch = bool(
+        reported_firmware
+        and firmware_arg
+        and firmware_arg != reported_firmware
+    )
+
     start_epoch_ms = int(env["PERF_START_EPOCH_MS"])
     startup = {
         name: {"epoch_ms": value, "offset_ms": value - start_epoch_ms}
@@ -128,6 +140,11 @@ def build_result(env):
         failures.append(log_error)
     if not records and not failures:
         failures.append("no samples were recorded")
+    if firmware_mismatch:
+        failures.append(
+            f"firmware label {firmware_arg!r} does not match the connected "
+            f"device's reported firmware {reported_firmware!r}"
+        )
     scenario = env["PERF_SCENARIO"]
     if (
         "first-snapshot" not in markers
@@ -166,14 +183,16 @@ def build_result(env):
 
     cpu_stats = stat_block([record.get("cpu_ticks") for record in records])
     cpu_percent = None
-    if records and cpu_stats and requested_duration_ms > 0:
+    if records and cpu_stats and actual_duration_ms > 0:
         ticks = cpu_stats["last"] - cpu_stats["first"]
         try:
             clk_tck = os.sysconf("SC_CLK_TCK")
         except (ValueError, OSError):
             clk_tck = 100
+        # Divide by the span the samples actually cover, not the requested
+        # window: a run that ended early must not understate its CPU use.
         cpu_percent = round(
-            ticks / clk_tck / (requested_duration_ms / 1000.0) * 100.0, 2
+            ticks / clk_tck / (actual_duration_ms / 1000.0) * 100.0, 2
         )
 
     cpu_model = ""
@@ -241,9 +260,7 @@ def build_result(env):
             "spawn_epoch_ms": start_epoch_ms,
             "markers": startup,
             "connect": connect or None,
-            "firmware": env.get("PERF_FIRMWARE_ARG")
-            or connect.get("firmware")
-            or None,
+            "firmware": firmware,
         },
         "samples": {
             "count": len(records),
@@ -470,6 +487,79 @@ def self_test():
                 raise AssertionError(f"duration floor did not fire: {result['error']}")
         except AssertionError as error:
             failures.append(f"truncated window: {error}")
+
+        # 4. CPU percent uses the sampled span, not the requested duration. The
+        #    window here covers 500 ms; 50 ticks at the platform clock is 0.5 s
+        #    of CPU, so the result must be ~100% of one core, not ~50%.
+        cpu_jsonl = os.path.join(tmpdir, "cpu.jsonl")
+        with open(cpu_jsonl, "w", encoding="utf-8") as handle:
+            for ts, ticks in ((0, 0), (500, 50)):
+                handle.write(
+                    json.dumps(
+                        {
+                            "ts_ms": ts,
+                            "rss_kb": 1000,
+                            "pss_kb": None,
+                            "cpu_ticks": ticks,
+                            "children": 0,
+                            "fds": 5,
+                            "threads": 1,
+                            "ctx_switches": 1,
+                            "net_rx_bytes": 0,
+                            "net_tx_bytes": 0,
+                        }
+                    )
+                    + "\n"
+                )
+        try:
+            env = _base_env(
+                tmpdir,
+                requested=1000,
+                complete=True,
+                exit_state="SIGTERM/wait=143",
+                samples=cpu_jsonl,
+                log=log,
+            )
+            result = build_result(env)
+            clk_tck = os.sysconf("SC_CLK_TCK")
+            expected = round(50 / clk_tck / 0.5 * 100.0, 2)
+            if result["summary"]["cpu_percent_one_core"] != expected:
+                raise AssertionError(
+                    "cpu percent did not use the actual sampled span: "
+                    f"{result['summary']['cpu_percent_one_core']} != {expected}"
+                )
+        except AssertionError as error:
+            failures.append(f"cpu span: {error}")
+
+        # 5. The connected firmware wins over a --firmware label, and a
+        #    mismatch fails the result instead of quietly relabelling it.
+        connect_log = os.path.join(tmpdir, "connect.log")
+        with open(connect_log, "w", encoding="utf-8") as handle:
+            handle.write("perf:window-ready ts_ms=1000100\n")
+            handle.write("perf:first-snapshot ts_ms=1000200\n")
+            handle.write("perf:connect-ok address=tcp:127.0.0.1:45678 firmware=2.4.4\n")
+        try:
+            env = _base_env(
+                tmpdir,
+                requested=1000,
+                complete=True,
+                exit_state="SIGTERM/wait=143",
+                samples=normal_jsonl,
+                log=connect_log,
+            )
+            env["PERF_FIRMWARE_ARG"] = "2.5.3"
+            result = build_result(env)
+            if result["startup"]["firmware"] != "2.4.4":
+                raise AssertionError(
+                    "connected firmware did not win: "
+                    f"{result['startup']['firmware']!r}"
+                )
+            if "does not match" not in (result["error"] or ""):
+                raise AssertionError(
+                    f"firmware mismatch was not reported: {result['error']}"
+                )
+        except AssertionError as error:
+            failures.append(f"firmware preference: {error}")
 
     if failures:
         for failure in failures:

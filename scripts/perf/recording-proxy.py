@@ -575,9 +575,13 @@ def summarize(
         host: any(record.get("host") == host for record in records)
         for host in (expected_hosts or [])
     }
+    # `baseline.mjs` accepts only an explicit ok result. A recorded error or an
+    # expected host that never appeared makes this run unusable as a baseline.
+    status = "failed" if error_count or not all(expected.values()) else "ok"
     return {
         "schema": "stompstation.perf.external/1",
         "scenario": scenario,
+        "status": status,
         "record": record_path,
         "requests": len(records),
         "request_bytes": request_bytes,

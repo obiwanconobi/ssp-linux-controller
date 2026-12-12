@@ -361,7 +361,7 @@
         }
       },
       "meta": {
-        "requested_duration_ms": 5041
+        "requested_duration_ms": 5000
       },
       "build": null,
       "device": null
@@ -404,7 +404,7 @@
         }
       },
       "meta": {
-        "requested_duration_ms": 8412
+        "requested_duration_ms": 5000
       },
       "build": null,
       "device": null
@@ -447,7 +447,7 @@
         }
       },
       "meta": {
-        "requested_duration_ms": 6085
+        "requested_duration_ms": 5000
       },
       "build": null,
       "device": null
@@ -490,7 +490,7 @@
         }
       },
       "meta": {
-        "requested_duration_ms": 5693
+        "requested_duration_ms": 5000
       },
       "build": null,
       "device": null
@@ -533,7 +533,7 @@
         }
       },
       "meta": {
-        "requested_duration_ms": 5397
+        "requested_duration_ms": 5000
       },
       "build": null,
       "device": null
