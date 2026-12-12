@@ -22,7 +22,10 @@ use stomp_protocol::preset::{
     list_name_error, preset_name_error, preset_references, preset_state, presets_using, rename_hex,
     PresetState,
 };
-use stomp_protocol::router::{available_blocks, chain_blocks, load_chain, ChainSlot, LinkType};
+use stomp_protocol::router::{
+    available_blocks, available_blocks_with_layout, chain_blocks, chain_blocks_with_layout,
+    chain_blocks_without_layout, load_chain, ChainSlot, LinkType,
+};
 use stomp_protocol::{
     normalize_path, path_name, path_parent, ProtocolError, CHUNK_SIZE, DEFAULT_CHAIN, IR_PATH,
     NAME_SIZE, NAM_DRIVE_PATH, NAM_PATH, PNAM_DRIVE_PATH, PNAM_PATH, PRESET_LIST_PATH, PRESET_PATH,
@@ -1186,11 +1189,7 @@ impl Device {
     pub fn available_blocks(&self) -> Vec<AvailableBlock> {
         available_blocks(&self.nodes)
             .into_iter()
-            .map(|value| AvailableBlock {
-                path: value["path"].as_str().unwrap_or_default().to_string(),
-                name: value["name"].as_str().unwrap_or_default().to_string(),
-                desc: value["desc"].as_str().unwrap_or_default().to_string(),
-            })
+            .map(available_block)
             .collect()
     }
 
@@ -3073,20 +3072,23 @@ impl Device {
     pub fn state(&self) -> DeviceSnapshot {
         let preset = preset_state(&self.nodes);
         let (device_name, firmware, device_id, usb_status) = device_info(&self.nodes);
+        // Load the router layout and derive its slots exactly once; the chain
+        // block and available-block views consume that same slot data.
         let layout = load_chain(&self.nodes);
         let slots = layout
             .as_ref()
             .map(|layout| layout.slots(&self.nodes))
             .unwrap_or_default();
-        let blocks = chain_blocks(&self.nodes);
-        let available = available_blocks(&self.nodes)
-            .into_iter()
-            .map(|value| AvailableBlock {
-                path: value["path"].as_str().unwrap_or_default().to_string(),
-                name: value["name"].as_str().unwrap_or_default().to_string(),
-                desc: value["desc"].as_str().unwrap_or_default().to_string(),
-            })
-            .collect();
+        let (blocks, available) = match layout.as_ref() {
+            Some(layout) => (
+                chain_blocks_with_layout(&self.nodes, &slots),
+                available_blocks_with_layout(&self.nodes, layout, &slots)
+                    .into_iter()
+                    .map(available_block)
+                    .collect(),
+            ),
+            None => (chain_blocks_without_layout(&self.nodes), Vec::new()),
+        };
         let chain = ChainView {
             router_present: layout.is_some(),
             slots,
@@ -3125,6 +3127,14 @@ impl Device {
     /// Default chain labels, used only by the empty shell before a connection.
     pub fn default_chain_names() -> impl Iterator<Item = &'static str> {
         DEFAULT_CHAIN.iter().copied()
+    }
+}
+
+fn available_block(value: Value) -> AvailableBlock {
+    AvailableBlock {
+        path: value["path"].as_str().unwrap_or_default().to_string(),
+        name: value["name"].as_str().unwrap_or_default().to_string(),
+        desc: value["desc"].as_str().unwrap_or_default().to_string(),
     }
 }
 

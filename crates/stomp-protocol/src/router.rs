@@ -282,40 +282,50 @@ pub fn load_chain(store: &NodeStore) -> Option<ChainLayout> {
 
 pub fn chain_blocks(store: &NodeStore) -> Vec<ChainBlock> {
     let Some(layout) = load_chain(store) else {
-        // Known-chain fallback for firmware that does not expose a router.
-        return DEFAULT_CHAIN
-            .iter()
-            .filter_map(|name| {
-                let path = format!(r"root\app\{name}");
-                let on_path = format!("{path}\\on_off");
-                let node = store.get(&path)?;
-                if node.item_type() != "block" && !store.contains(&on_path) {
-                    return None;
-                }
-                let on = store
-                    .value_str(&on_path)
-                    .map(|value| value.eq_ignore_ascii_case("ON"));
-                Some(ChainBlock {
-                    label: block_label(&path, Some(node)),
-                    family: block_family(name).to_string(),
-                    control_revision: editor_revision(store, &path),
-                    path,
-                    on,
-                    on_path,
-                    in_chain: true,
-                })
-            })
-            .collect();
+        return chain_blocks_without_layout(store);
     };
+    let slots = layout.slots(store);
+    chain_blocks_with_layout(store, &slots)
+}
 
-    layout
-        .slots(store)
-        .into_iter()
-        .filter_map(|slot| {
-            let path = slot.path?;
+/// Known-chain fallback for firmware that does not expose a router.
+pub fn chain_blocks_without_layout(store: &NodeStore) -> Vec<ChainBlock> {
+    DEFAULT_CHAIN
+        .iter()
+        .filter_map(|name| {
+            let path = format!(r"root\app\{name}");
+            let on_path = format!("{path}\\on_off");
+            let node = store.get(&path)?;
+            if node.item_type() != "block" && !store.contains(&on_path) {
+                return None;
+            }
+            let on = store
+                .value_str(&on_path)
+                .map(|value| value.eq_ignore_ascii_case("ON"));
             Some(ChainBlock {
-                label: slot.label,
-                family: slot.family,
+                label: block_label(&path, Some(node)),
+                family: block_family(name).to_string(),
+                control_revision: editor_revision(store, &path),
+                path,
+                on,
+                on_path,
+                in_chain: true,
+            })
+        })
+        .collect()
+}
+
+/// Build chain blocks from slots that were already computed from the layout,
+/// so callers that also need the slots (and the available list) compute them
+/// once. Equivalent to `chain_blocks` once a layout has been loaded.
+pub fn chain_blocks_with_layout(store: &NodeStore, slots: &[ChainSlot]) -> Vec<ChainBlock> {
+    slots
+        .iter()
+        .filter_map(|slot| {
+            let path = slot.path.clone()?;
+            Some(ChainBlock {
+                label: slot.label.clone(),
+                family: slot.family.clone(),
                 control_revision: editor_revision(store, &path),
                 on_path: format!("{path}\\on_off"),
                 on: slot.on,
@@ -341,15 +351,22 @@ pub fn available_blocks(store: &NodeStore) -> Vec<Value> {
     let Some(layout) = load_chain(store) else {
         return Vec::new();
     };
+    let slots = layout.slots(store);
+    available_blocks_with_layout(store, &layout, &slots)
+}
+
+/// Build the available-block list from an already-loaded layout and its slots,
+/// so callers that also need the chain blocks compute the layout once.
+pub fn available_blocks_with_layout(
+    store: &NodeStore,
+    layout: &ChainLayout,
+    slots: &[ChainSlot],
+) -> Vec<Value> {
     let Some(router_path) = layout.router_path.as_deref() else {
         return Vec::new();
     };
     let parent = path_parent(router_path);
-    let used: Vec<String> = layout
-        .slots(store)
-        .into_iter()
-        .filter_map(|slot| slot.path)
-        .collect();
+    let used: Vec<String> = slots.iter().filter_map(|slot| slot.path.clone()).collect();
 
     let mut available: Vec<Value> = store
         .iter()
@@ -556,6 +573,48 @@ mod tests {
         assert_eq!(slots[1].path.as_deref(), Some(r"root\app\drive"));
         assert_eq!(slots[1].link, Some(LinkType::Series));
         assert_eq!(slots[3].path, None);
+    }
+
+    #[test]
+    fn layout_variants_match_the_existing_helpers() {
+        let store = base_store();
+        let layout = load_chain(&store).expect("router");
+        let slots = layout.slots(&store);
+        assert_eq!(
+            chain_blocks_with_layout(&store, &slots),
+            chain_blocks(&store)
+        );
+        assert_eq!(
+            available_blocks_with_layout(&store, &layout, &slots),
+            available_blocks(&store)
+        );
+    }
+
+    #[test]
+    fn layout_variants_use_the_provided_slots() {
+        let mut store = base_store();
+        let layout = load_chain(&store).expect("router");
+        let slots = layout.slots(&store);
+        store.set_value(r"root\app\gate\on_off", json!("OFF"));
+        let blocks = chain_blocks_with_layout(&store, &slots);
+        assert_eq!(
+            blocks[0].on,
+            Some(true),
+            "slots must be the input, not re-read"
+        );
+    }
+
+    #[test]
+    fn fallback_variant_matches_the_wrapper_without_a_router() {
+        let store = store_from_pairs(vec![
+            (r"root\app", json!({"type":"item","item_type":"module"})),
+            (
+                r"root\app\gate",
+                json!({"type":"item","item_type":"block","desc":"Gate"}),
+            ),
+            (r"root\app\gate\on_off", json!({"type":"enum","value":"ON"})),
+        ]);
+        assert_eq!(chain_blocks_without_layout(&store), chain_blocks(&store));
     }
 
     #[test]

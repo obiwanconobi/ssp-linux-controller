@@ -677,14 +677,17 @@ impl Actor {
             && self.consecutive_errors == 0
             && now.duration_since(self.last_browse) >= NETWORK_BROWSE_INTERVAL;
 
+        // A browse already builds the full snapshot; keep it so the emission
+        // below can reuse it instead of calling `state()` a second time. A
+        // plain poll emits no snapshot of its own.
         let result = {
             let Some(device) = self.device.as_mut() else {
                 return;
             };
             if browse {
-                device.refresh_full_state().map(|_| ())
+                device.refresh_full_state().map(Some)
             } else {
-                device.read_root().map(|_| ())
+                device.read_root().map(|_| None)
             }
         };
 
@@ -693,7 +696,7 @@ impl Actor {
             self.last_browse = now;
         }
         match result {
-            Ok(()) => {
+            Ok(refreshed) => {
                 self.consecutive_errors = 0;
                 // One short borrow collects what the poll changed; building a
                 // full snapshot only happens when a non-meter value moved.
@@ -715,7 +718,8 @@ impl Actor {
                 };
                 match emission {
                     PollEmission::Full => {
-                        let snapshot = self.device.as_ref().map(Device::state);
+                        let snapshot =
+                            refreshed.or_else(|| self.device.as_ref().map(Device::state));
                         if let Some(snapshot) = snapshot {
                             self.emit_snapshot(snapshot, store_revision, true);
                         }
