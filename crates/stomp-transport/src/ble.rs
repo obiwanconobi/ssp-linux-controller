@@ -169,17 +169,10 @@ pub fn scan_bluetooth(timeout: Duration) -> Result<Vec<BleDeviceInfo>> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let handler = ensure_handler(Duration::from_secs(12))?;
-    let found = scan_once(
-        handler,
-        timeout,
-        blec::models::ScanFilter::AnyService(vec![NUS_SERVICE]),
-    )?;
-    if !found.is_empty() {
-        return Ok(sort_devices(found));
-    }
-
-    let fallback = scan_once(handler, timeout, blec::models::ScanFilter::None)?;
-    let filtered = fallback
+    // One unfiltered scan is faster than a filtered scan followed by a second
+    // full scan when the firmware omits the NUS UUID. Filter client-side.
+    let found = scan_once(handler, timeout, blec::models::ScanFilter::None)?;
+    let filtered = found
         .into_iter()
         .filter(|device| {
             device.services.contains(&NUS_SERVICE)
