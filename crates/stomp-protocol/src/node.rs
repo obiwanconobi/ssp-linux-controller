@@ -118,7 +118,7 @@ fn as_f64(value: &Value) -> Option<f64> {
 }
 
 /// Ordered node cache keyed by firmware path.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NodeStore {
     nodes: IndexMap<String, Node>,
 }

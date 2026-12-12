@@ -93,6 +93,14 @@ fn run() -> Result<(), Box<dyn Error>> {
             );
             println!("{}", serde_json::to_string_pretty(&snapshot)?);
         }
+        "nodes" => {
+            let address = args.next().unwrap_or_else(usage_exit);
+            let output = args.next().unwrap_or_else(usage_exit);
+            let mut device = open(&address)?;
+            device.connect()?;
+            std::fs::write(output, serde_json::to_vec_pretty(device.nodes())?)?;
+            eprintln!("wrote {} nodes", device.nodes().len());
+        }
         "set-block" => {
             let address = args.next().unwrap_or_else(usage_exit);
             let block = args.next().unwrap_or_else(usage_exit);
@@ -438,6 +446,7 @@ fn usage() {
   ports
   inspect-bundle <bundle.zip>              validate an exported preset bundle
   dump <addr>                              snapshot JSON
+  nodes <addr> <output>                    full node store JSON
   set-block <addr> <block-path> on|off
   move-block <addr> <from-row> <from-col> <to-row> <to-col>
   add-block <addr> <row> <col> <block-path>
