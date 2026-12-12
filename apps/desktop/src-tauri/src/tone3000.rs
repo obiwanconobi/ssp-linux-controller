@@ -339,13 +339,11 @@ impl Tone3000Service {
     /// Fetches the profile name for a session restored from the stored refresh
     /// token, so the session card can show the account before any other request.
     async fn restore_account(&self) -> Option<String> {
-        let fetch = async {
-            let token = self.access_token().await.ok()?;
-            self.fetch_account(&token).await
-        };
-        let account = tokio::time::timeout(Duration::from_secs(5), fetch)
+        let token = self.access_token().await.ok()?;
+        let account = tokio::time::timeout(Duration::from_secs(5), self.fetch_account(&token))
             .await
-            .unwrap_or_default();
+            .ok()
+            .flatten();
         if let Some(account) = &account {
             self.session.lock().await.account = Some(account.clone());
         }
@@ -666,11 +664,16 @@ impl Tone3000Service {
                     self.reset_session(true).await;
                     return Err(ipc_error(error));
                 }
-                Err(error @ (Tone3000Error::Unauthorized | Tone3000Error::Api(_))) => {
+                Err(error @ Tone3000Error::Unauthorized) => {
                     // The token endpoint rejected this refresh token. Keep it only
                     // long enough for the user to see that reconnecting is needed;
                     // `status` reports disconnected so the UI offers Connect.
                     self.session.lock().await.reconnect_required = true;
+                    return Err(ipc_error(error));
+                }
+                Err(error @ Tone3000Error::Api(_)) => {
+                    // A transient token-endpoint failure must not discard a still
+                    // valid refresh token or claim the session expired.
                     return Err(ipc_error(error));
                 }
                 Err(error) => return Err(ipc_error(error)),
