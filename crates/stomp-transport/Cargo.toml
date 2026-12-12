@@ -13,6 +13,7 @@ ble = ["dep:blec", "dep:btleplug", "dep:tokio", "dep:uuid"]
 
 [dependencies]
 stomp-protocol = { path = "../stomp-protocol" }
+socket2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

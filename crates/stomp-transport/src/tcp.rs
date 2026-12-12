@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
+use socket2::{SockRef, TcpKeepalive};
 use stomp_protocol::ProtocolError;
 
 use crate::{Result, Transport};
@@ -14,6 +15,7 @@ pub struct TcpTransport {
     port: u16,
     connect_timeout: Duration,
     stream: Option<TcpStream>,
+    last_read_timeout: Option<Duration>,
 }
 
 impl TcpTransport {
@@ -23,6 +25,7 @@ impl TcpTransport {
             port,
             connect_timeout: Duration::from_secs(5),
             stream: None,
+            last_read_timeout: None,
         }
     }
 
@@ -46,7 +49,13 @@ impl Transport for TcpTransport {
             match TcpStream::connect_timeout(&address, self.connect_timeout) {
                 Ok(stream) => {
                     let _ = stream.set_nodelay(true);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+                    let socket = SockRef::from(&stream);
+                    let _ = socket.set_keepalive(true);
+                    let _ = socket
+                        .set_tcp_keepalive(&TcpKeepalive::new().with_time(Duration::from_secs(15)));
                     self.stream = Some(stream);
+                    self.last_read_timeout = None;
                     return Ok(());
                 }
                 Err(error) => last_error = Some(error),
@@ -77,10 +86,14 @@ impl Transport for TcpTransport {
 
     fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> Result<usize> {
         let stream = self.stream.as_mut().ok_or(ProtocolError::NotConnected)?;
-        stream
-            .set_read_timeout(Some(timeout))
-            .map_err(|error| ProtocolError::Io(format!("could not set timeout: {error}")))?;
+        if self.last_read_timeout != Some(timeout) {
+            stream
+                .set_read_timeout(Some(timeout))
+                .map_err(|error| ProtocolError::Io(format!("could not set timeout: {error}")))?;
+            self.last_read_timeout = Some(timeout);
+        }
         match stream.read(buffer) {
+            Ok(0) => Err(ProtocolError::ConnectionClosed),
             Ok(count) => Ok(count),
             Err(error)
                 if matches!(

@@ -4770,6 +4770,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
+ "socket2 0.6.5",
  "stomp-protocol",
  "thiserror 2.0.21",
  "tokio",
