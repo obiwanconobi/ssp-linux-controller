@@ -61,6 +61,10 @@ const SortablePedal = ({
     id: block.id,
     disabled: block.fixed,
   });
+  const dragHandleProps = useMemo(
+    () => ({ ...attributes, ...listeners }),
+    [attributes, listeners],
+  );
 
   return (
     <div className="chain-node" ref={setNodeRef}>
@@ -93,7 +97,7 @@ const SortablePedal = ({
           onSelect={onSelect}
           onToggle={onToggle}
           onControlChange={onControlChange}
-          dragHandleProps={{ ...attributes, ...listeners }}
+          dragHandleProps={dragHandleProps}
           compact={compact}
         />
       </div>
@@ -264,6 +268,7 @@ export const SignalChain = () => {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
+  const sortableIds = useMemo(() => blocks.map((block) => block.id), [blocks]);
   const activeBlock = blocks.find((block) => block.id === activeId);
   const previewSlotId = useMemo(() => {
     if (!activeBlock || !overId) return null;
@@ -304,7 +309,7 @@ export const SignalChain = () => {
         aria-label="Signal chain"
       >
         <div className="signal-chain__inner">
-          <SortableContext items={blocks.map((block) => block.id)} strategy={stayInPlace}>
+          <SortableContext items={sortableIds} strategy={stayInPlace}>
             {chainItems.map((item, index) =>
               item.kind === 'block' ? (
                 <MemoSortablePedal
