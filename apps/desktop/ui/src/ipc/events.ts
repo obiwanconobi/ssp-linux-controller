@@ -1,6 +1,11 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useAppStore } from '../stores/useAppStore';
-import type { RustActorStatus, RustSnapshot, RustUploadProgress } from './client';
+import type {
+  RustActorStatus,
+  RustMeters,
+  RustSnapshot,
+  RustUploadProgress,
+} from './client';
 
 /**
  * Live device events from the single-owner Tauri device actor. Writes still go
@@ -9,6 +14,10 @@ import type { RustActorStatus, RustSnapshot, RustUploadProgress } from './client
 export async function startDeviceEvents(): Promise<UnlistenFn> {
   const unlistenSnapshot = await listen<RustSnapshot>('device://snapshot', (event) => {
     useAppStore.getState().applyDeviceSnapshot(event.payload);
+  });
+
+  const unlistenMeters = await listen<RustMeters>('device://meters', (event) => {
+    useAppStore.getState().applyMeters(event.payload);
   });
 
   const unlistenUpload = await listen<RustUploadProgress>('device://upload', (event) => {
@@ -58,6 +67,7 @@ export async function startDeviceEvents(): Promise<UnlistenFn> {
 
   return () => {
     unlistenSnapshot();
+    unlistenMeters();
     unlistenUpload();
     unlistenStatus();
     unlistenReconnected();

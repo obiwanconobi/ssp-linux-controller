@@ -298,7 +298,8 @@ describe('device connection integration', () => {
     event.master.volume = { ...event.master.volume!, value: 55 };
     event.meters = { input: [-30, -29], output: [-20, -19] };
     event.preset.current = useAppStore.getState().preset.current;
-    event.revision = useAppStore.getState().save.revision;
+    // A real poll that carries a board value change bumps the revision.
+    event.revision = useAppStore.getState().save.revision + 1;
     useAppStore.getState().applyDeviceSnapshot(event);
     const updated = useAppStore.getState();
     expect(updated.master.volume).toBe(55);
@@ -570,6 +571,12 @@ describe('device connection integration', () => {
       connection: { ...state.connection, connected: false },
     }));
     client.refresh.mockRejectedValueOnce(new Error('socket closed'));
+    // A successful reconnect forces a new actor revision (Task 3), so the
+    // refresh reply that restores the connection carries a bumped revision.
+    client.refresh.mockResolvedValue({
+      ...fixture.snapshot,
+      revision: fixture.snapshot.revision + 1,
+    });
     let resolveReconnect: (value: typeof info) => void = () => undefined;
     client.reconnect.mockImplementationOnce(
       () =>
@@ -1546,7 +1553,8 @@ describe('device connection integration', () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
 
     const snapshot = structuredClone(fixture.snapshot);
-    snapshot.revision = useAppStore.getState().save.revision;
+    // A MIDI view change is a non-meter change, so the actor bumps the revision.
+    snapshot.revision = useAppStore.getState().save.revision + 1;
     snapshot.midi = {
       channel: { path: 'root\\settings\\misc\\midi_a', value: 4, min: 0, max: 15 },
       pc_map: {
@@ -1720,7 +1728,8 @@ describe('MIDI store actions', () => {
   const applyMidi = (midi: RustMidi) => {
     const snapshot = structuredClone(fixture.snapshot);
     snapshot.midi = midi;
-    snapshot.revision = fixture.snapshot.revision;
+    // A MIDI view change is a non-meter change, so the actor bumps the revision.
+    snapshot.revision = useAppStore.getState().save.revision + 1;
     useAppStore.getState().applyDeviceSnapshot(snapshot);
   };
 
@@ -1905,7 +1914,7 @@ describe('MIDI store actions', () => {
     const original = Array.from({ length: 60 }, (_, index) => index);
     const conflictSnapshot = structuredClone(fixture.snapshot);
     conflictSnapshot.midi = midiView();
-    conflictSnapshot.revision = fixture.snapshot.revision + 1;
+    conflictSnapshot.revision = useAppStore.getState().save.revision + 1;
     client.setMidiPcMap.mockResolvedValueOnce({
       status: 'conflict',
       current: original,
@@ -2023,7 +2032,8 @@ describe('MIDI store actions', () => {
         globalController(),
       ],
     });
-    external.revision = useAppStore.getState().save.revision;
+    // An external preset change is a non-meter change, so the revision moves.
+    external.revision = useAppStore.getState().save.revision + 1;
 
     useAppStore.getState().applyDeviceSnapshot(external);
 

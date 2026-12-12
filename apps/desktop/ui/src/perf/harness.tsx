@@ -206,35 +206,15 @@ const nextSnapshot = (): { snapshot: RustSnapshot; meterOnly: boolean } => {
   return { snapshot, meterOnly: !changed };
 };
 
-/**
- * Harness-local replacement for the store's Plan 2 `applyMeters` action.
- *
- * Plan 2 Task 4 makes `applyDeviceSnapshot` return early when the revision is
- * unchanged and delivers meter-only updates through `applyMeters`. Until that
- * lands, this keeps 9/10 ticks exercising the real MasterStrip/LevelMeter
- * instead of relying on a full snapshot re-map. Replace this with
- * `useAppStore.getState().applyMeters(...)` when Plan 2 Task 4 lands.
- */
-const applyMetersForHarness = (meters: RustSnapshot['meters']) => {
-  const current = useAppStore.getState().meters;
-  if (
-    current.input[0] === meters.input[0] &&
-    current.input[1] === meters.input[1] &&
-    current.output[0] === meters.output[0] &&
-    current.output[1] === meters.output[1]
-  ) {
-    return;
-  }
-  useAppStore.setState({ meters: { input: [...meters.input], output: [...meters.output] } });
-};
-
 const startIdle = (intervalMs = 500) => {
   stopIdle();
   tick = 0;
   idleTimer = window.setInterval(() => {
     const { snapshot, meterOnly } = nextSnapshot();
     if (meterOnly) {
-      applyMetersForHarness(snapshot.meters);
+      // Mirror the actor: meter-only polls emit `device://meters`, which the
+      // running app applies through the production store action.
+      useAppStore.getState().applyMeters(snapshot.meters);
     } else {
       useAppStore.getState().applyDeviceSnapshot(snapshot);
     }

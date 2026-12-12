@@ -158,6 +158,9 @@ export interface RustSnapshot {
   midi?: RustMidi;
 }
 
+/** Meter-only payload emitted on `device://meters` by the device actor. */
+export type RustMeters = RustSnapshot['meters'];
+
 export interface RustMidiChannel {
   path: string;
   value: number;

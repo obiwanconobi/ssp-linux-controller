@@ -61,6 +61,7 @@ import type {
   MidiPcMapApplyResult,
   RustBlockEditor,
   RustImportReport,
+  RustMeters,
   RustSnapshot,
   RustUploadProgress,
 } from '../ipc/client';
@@ -249,6 +250,7 @@ interface AppStore {
   setAppVersion: (version: string) => void;
   refreshDevice: (fullRefresh?: boolean) => Promise<void>;
   refreshSnapshot: () => void;
+  applyMeters: (meters: RustMeters) => void;
   applyDeviceSnapshot: (snapshot: RustSnapshot) => void;
   beginResume: () => void;
   resumeDevice: () => Promise<void>;
@@ -4220,11 +4222,37 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     state.setConnectionOpen(true);
   },
 
+  applyMeters: (meters) => {
+    const current = get().meters;
+    if (
+      current.input[0] === meters.input[0] &&
+      current.input[1] === meters.input[1] &&
+      current.output[0] === meters.output[0] &&
+      current.output[1] === meters.output[1]
+    ) {
+      return;
+    }
+    set({
+      meters: {
+        input: [meters.input[0], meters.input[1]],
+        output: [meters.output[0], meters.output[1]],
+      },
+    });
+  },
+
   applyDeviceSnapshot: (snapshot) => {
     const state = get();
     if (state.connection.mode !== 'device' || state.connection.connecting) return;
     // A snapshot read before a recent write must not rewind the board.
     if (snapshot.revision < state.save.revision) return;
+    // A meter-only poll or a write reply can repeat the current revision. No
+    // board slice changed, so skip the whole reverse-mapping pass; a full
+    // snapshot may still carry fresh meters, which are cheap to apply.
+    if (snapshot.revision === state.save.revision) {
+      lastDeviceSnapshot = snapshot;
+      get().applyMeters(snapshot.meters);
+      return;
+    }
     lastDeviceSnapshot = snapshot;
 
     const incoming = snapshot.chain.blocks;
