@@ -441,6 +441,8 @@ const Tone3000Connect = ({
   </section>
 );
 
+const catalogRequests = new Map<string, Promise<Tone3000Tone[]>>();
+
 export const Tone3000View = () => {
   const lists = useAppStore((state) => state.lists);
   const addUpload = useAppStore((state) => state.addUpload);
@@ -858,8 +860,13 @@ export const Tone3000View = () => {
     }
 
     setListLoading(true);
-    void tauriClient
-      .tone3000List(kind)
+    let request = catalogRequests.get(cacheKey);
+    if (!request) {
+      request = tauriClient.tone3000List(kind);
+      catalogRequests.set(cacheKey, request);
+      void request.finally(() => catalogRequests.delete(cacheKey)).catch(() => undefined);
+    }
+    void request
       .then((list) => {
         if (cancelled) return;
         setTones(list);
