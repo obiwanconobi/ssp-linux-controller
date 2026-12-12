@@ -4029,6 +4029,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   connectReal: async (address, password, rememberPassword) => {
     userDisconnected = false;
+    const previousConnection = get().connection;
     invalidateDeviceSession();
     cancelCoalesced();
     pendingBlockWrites.clear();
@@ -4124,6 +4125,28 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       }
     } catch (error) {
       const message = ipcErrorMessage(error);
+      // The actor opens a new link before disturbing the current one, so a
+      // failed manual connect can leave an existing session running. Verify
+      // that before the catch reports the app offline.
+      if (previousConnection.connected && lastDeviceSnapshot) {
+        try {
+          await tauriClient.reconnect();
+          set((state) => ({
+            connection: {
+              ...previousConnection,
+              connecting: false,
+              connected: true,
+              error: message,
+            },
+            connectionOpen: true,
+          }));
+          get().addActivity('Connection failed', message, 'bad');
+          get().notify(message, 'bad');
+          return;
+        } catch {
+          // The previous session is gone too; fall through to offline.
+        }
+      }
       set((state) => ({
         connection: {
           ...state.connection,

@@ -23,6 +23,7 @@ const info = {
 
 const client = {
   connect: vi.fn(async () => info),
+  reconnect: vi.fn(async () => info),
   disconnect: vi.fn(async () => undefined),
   getSnapshot: vi.fn(async () => fixture.snapshot),
   refresh: vi.fn(async () => fixture.snapshot),
@@ -116,6 +117,22 @@ describe('refreshDevice block editor fetches', () => {
     for (const block of state.blocks) {
       expect(block.controls.length).toBeGreaterThan(0);
     }
+  });
+
+  it('keeps a live session when a manual connect fails', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.connect.mockRejectedValueOnce({
+      code: 'device_unreachable',
+      message: 'the second device did not answer',
+    });
+
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45999');
+
+    const state = useAppStore.getState();
+    expect(state.connection.connected).toBe(true);
+    expect(state.connection.address).toBe('tcp:127.0.0.1:45678');
+    expect(state.connection.error).toContain('did not answer');
+    expect(client.reconnect).toHaveBeenCalled();
   });
 
   it('overlays pending control, master, and EQ values onto the refresh', async () => {

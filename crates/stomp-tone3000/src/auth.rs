@@ -162,6 +162,11 @@ async fn token_request(
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(Tone3000Error::Unauthorized);
         }
+        if status.is_server_error() {
+            return Err(Tone3000Error::Server(format!(
+                "token endpoint returned HTTP {status}"
+            )));
+        }
         return Err(Tone3000Error::Api(description.to_string()));
     }
 
@@ -233,7 +238,8 @@ mod tests {
         let error = refresh_token(&http, &base, "client", "refresh")
             .await
             .unwrap_err();
-        assert!(matches!(error, Tone3000Error::Api(_)), "{error}");
+        assert!(matches!(error, Tone3000Error::Server(_)), "{error}");
+        assert!(error.retryable());
     }
 
     #[test]

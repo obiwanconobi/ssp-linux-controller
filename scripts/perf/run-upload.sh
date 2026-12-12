@@ -42,10 +42,12 @@ done
 [[ "$SIZE_MIB" =~ ^[0-9]+$ ]] && ((SIZE_MIB > 0 && SIZE_MIB <= 16)) \
   || die "--size-mib must be 1..16"
 case "$KIND" in
-  pnam) DEVICE_PATH='root\pnam_list' ;;
-  nam) DEVICE_PATH='root\nam_amp' ;;
+  pnam) DEVICE_PATH='root\pnam_list'; MAX_MIB=2 ;;
+  nam) DEVICE_PATH='root\nam_amp'; MAX_MIB=1 ;;
   *) die "only pnam/nam fixtures are generated" ;;
 esac
+((SIZE_MIB <= MAX_MIB)) \
+  || die "--kind $KIND accepts at most ${MAX_MIB} MiB (slot size)"
 # Refuse anything that is not obviously loopback.
 host="${TARGET#tcp:}"
 host="${host%%:*}"
@@ -59,7 +61,7 @@ host="${host%%:*}"
 mkdir -p "$RESULTS_DIR"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 [[ -n "$LABEL" ]] || LABEL="upload-$KIND-${SIZE_MIB}mib"
-FIXTURE_DIR="$(mktemp -d /tmp/opencode/stomp-upload-XXXXXX)"
+FIXTURE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/stomp-upload-XXXXXX")"
 SIM_PID=""
 cleanup() {
   if [[ -n "$SIM_PID" ]] && kill -0 "$SIM_PID" 2>/dev/null; then

@@ -164,7 +164,11 @@ pub fn shutdown_discovery() {
     if let Some(cell) = MDNS_DAEMON.get() {
         if let Ok(mut guard) = cell.lock() {
             if let Some(daemon) = guard.take() {
-                let _ = daemon.shutdown();
+                // Wait for the daemon thread to observe the stop so app exit
+                // does not race the socket teardown.
+                if let Ok(status) = daemon.shutdown() {
+                    let _ = status.recv();
+                }
             }
         }
     }
