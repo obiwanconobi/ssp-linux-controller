@@ -20,7 +20,7 @@ LABEL=""
 CLI="${STOMPSTATION_CLI:-$ROOT/target/release/stomp}"
 
 usage() {
-  sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
