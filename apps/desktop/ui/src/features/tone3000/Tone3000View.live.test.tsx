@@ -322,7 +322,10 @@ describe('Tone3000View live client', () => {
       toneId: 'live-1',
       message: null,
     });
-    getTone.mockRejectedValueOnce(new Error('temporary network failure'));
+    getTone.mockRejectedValueOnce({
+      message: 'temporary network failure',
+      retryable: true,
+    });
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);

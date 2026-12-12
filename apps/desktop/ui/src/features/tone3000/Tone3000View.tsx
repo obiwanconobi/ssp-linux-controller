@@ -24,6 +24,7 @@ import type { Tone3000Download, Tone3000Model, Tone3000Tone } from '../../data/t
 import {
   ipcErrorCode,
   ipcErrorMessage,
+  ipcErrorRetryable,
   isMobileRuntime,
   isTauriRuntime,
   tauriClient,
@@ -520,17 +521,17 @@ export const Tone3000View = () => {
 
   const openSelectedTone = useCallback(
     async (toneId: string) => {
-      for (let attempt = 0; attempt < 6; attempt += 1) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           const tone = await tauriClient.tone3000GetTone(toneId);
           setSelectedTone(tone);
           return;
         } catch (error) {
-          if (attempt === 5) {
+          if (!ipcErrorRetryable(error) || attempt === 2) {
             notify(ipcErrorMessage(error), 'bad');
             return;
           }
-          await new Promise((resolve) => window.setTimeout(resolve, 500 * (attempt + 1)));
+          await new Promise((resolve) => window.setTimeout(resolve, 300 * (attempt + 1)));
         }
       }
     },

@@ -487,6 +487,7 @@ fn prepare_model_upload_unchecked(
     let mut padded = raw.to_vec();
     padded.resize(slot_size, 0);
     let payload = gzip_bytes(&padded)?;
+    drop(padded);
 
     let mut chunks = Vec::new();
     chunks.push(UploadChunk {

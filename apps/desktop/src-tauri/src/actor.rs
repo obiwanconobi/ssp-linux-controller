@@ -1738,6 +1738,10 @@ impl Actor {
                 self.upload_active.store(false, Ordering::SeqCst);
                 return Err(IpcError::from(ProtocolError::NotConnected));
             };
+            let mut last_upload_emit = Instant::now()
+                .checked_sub(Duration::from_millis(200))
+                .unwrap_or_else(Instant::now);
+            let mut last_upload_percent = -1i32;
             let outcome = device.upload_with_progress(
                 kind,
                 &raw,
@@ -1745,8 +1749,18 @@ impl Actor {
                 target,
                 slot,
                 |progress: &UploadProgress| {
+                    let total = progress.total_acks.max(1);
+                    let percent = ((progress.ack as f64 / total as f64) * 100.0) as i32;
+                    let final_ack = progress.ack >= progress.total_acks;
+                    if !final_ack
+                        && (percent == last_upload_percent
+                            || last_upload_emit.elapsed() < Duration::from_millis(100))
+                    {
+                        return !cancel.load(Ordering::SeqCst);
+                    }
+                    last_upload_emit = Instant::now();
+                    last_upload_percent = percent;
                     if let Some(app) = app.as_ref() {
-                        let total = progress.total_acks.max(1);
                         let _ = app.emit(
                             "device://upload",
                             UploadProgressEvent {

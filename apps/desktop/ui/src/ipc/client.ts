@@ -590,6 +590,16 @@ export function ipcErrorCode(error: unknown): string | null {
   return null;
 }
 
+/** True only when the backend marked the failure as safe to retry. */
+export function ipcErrorRetryable(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'retryable' in error &&
+    Boolean((error as { retryable?: unknown }).retryable)
+  );
+}
+
 /** A write rejected because the actor reconnected before it was applied. */
 export const isStaleWriteError = (error: unknown): boolean =>
   ipcErrorCode(error) === 'stale_connection' ||
