@@ -1,4 +1,5 @@
 import { GripVertical, LockKeyhole } from 'lucide-react';
+import { memo } from 'react';
 import type { HTMLAttributes } from 'react';
 import { ampSkinFor } from '../../lib/ampSkins';
 import { blockControl as blockControlLookup, getBlockKnobIds } from './knobMap';
@@ -103,7 +104,7 @@ const familyInk = (family: Block['family']): string => {
   }
 };
 
-export const PedalShell = ({
+export const PedalShell = memo(({
   block,
   selected,
   pending,
@@ -245,4 +246,4 @@ export const PedalShell = ({
       )}
     </div>
   );
-};
+});

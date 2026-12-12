@@ -20,7 +20,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ArrowLeftRight, Plus } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   adjacentEmptySlot,
   chainSlotId,
@@ -100,6 +100,16 @@ const SortablePedal = ({
     </div>
   );
 };
+
+const MemoSortablePedal = memo(
+  SortablePedal,
+  (previous, next) =>
+    previous.block === next.block &&
+    previous.index === next.index &&
+    previous.selected === next.selected &&
+    previous.pending === next.pending &&
+    previous.compact === next.compact,
+);
 
 export const AvailableBlocksMenu = ({
   label,
@@ -187,7 +197,8 @@ type ChainItem =
 export const SignalChain = () => {
   const blocks = useAppStore((state) => state.blocks);
   const selectedId = useAppStore((state) => state.selectedBlockId);
-  const pending = new Set(useAppStore((state) => state.pending));
+  const pendingList = useAppStore((state) => state.pending);
+  const pending = useMemo(() => new Set(pendingList), [pendingList]);
   const connection = useAppStore((state) => state.connection);
   const compactChain = useAppStore((state) => state.compactChain);
   const emptySlots = useAppStore((state) => state.emptySlots);
@@ -296,7 +307,7 @@ export const SignalChain = () => {
           <SortableContext items={blocks.map((block) => block.id)} strategy={stayInPlace}>
             {chainItems.map((item, index) =>
               item.kind === 'block' ? (
-                <SortablePedal
+                <MemoSortablePedal
                   key={item.id}
                   block={item.block}
                   index={index}
