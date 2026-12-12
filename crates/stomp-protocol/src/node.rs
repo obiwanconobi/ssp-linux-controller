@@ -1,6 +1,8 @@
 //! Node store. Raw device fields are preserved so an unknown firmware addition
 //! can never break the tree.
 
+use std::collections::BTreeSet;
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -121,6 +123,12 @@ fn as_f64(value: &Value) -> Option<f64> {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NodeStore {
     nodes: IndexMap<String, Node>,
+    /// Monotonic count of stored-value changes made since construction.
+    #[serde(skip)]
+    revision: u64,
+    /// Paths whose stored value changed since the last `take_changed`.
+    #[serde(skip)]
+    changed: BTreeSet<String>,
 }
 
 impl NodeStore {
@@ -129,15 +137,43 @@ impl NodeStore {
     }
 
     pub fn from_nodes(nodes: IndexMap<String, Node>) -> Self {
-        Self { nodes }
+        Self {
+            nodes,
+            revision: 0,
+            changed: BTreeSet::new(),
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Return the changed paths in sorted order and clear the set.
+    pub fn take_changed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.changed).into_iter().collect()
+    }
+
+    fn record_change(&mut self, path: String) {
+        self.revision += 1;
+        self.changed.insert(path);
     }
 
     pub fn insert(&mut self, path: impl Into<String>, node: Node) {
-        self.nodes.insert(normalize_path(&path.into()), node);
+        let path = normalize_path(&path.into());
+        let changed = self.nodes.get(&path) != Some(&node);
+        self.nodes.insert(path.clone(), node);
+        if changed {
+            self.record_change(path);
+        }
     }
 
     pub fn remove(&mut self, path: &str) -> Option<Node> {
-        self.nodes.shift_remove(&normalize_path(path))
+        let path = normalize_path(path);
+        let removed = self.nodes.shift_remove(&path);
+        if removed.is_some() {
+            self.record_change(path);
+        }
+        removed
     }
 
     pub fn get(&self, path: &str) -> Option<&Node> {
@@ -215,22 +251,38 @@ impl NodeStore {
     /// Merge one `path:json` update into the cache, creating the node if needed.
     pub fn merge(&mut self, path: &str, fields: &Map<String, Value>) {
         let path = normalize_path(path);
-        if let Some(node) = self.nodes.get_mut(&path) {
-            for (key, value) in fields {
-                node.0.insert(key.clone(), value.clone());
+        let changed = match self.nodes.get_mut(&path) {
+            Some(node) => {
+                let mut changed = false;
+                for (key, value) in fields {
+                    if node.0.get(key) != Some(value) {
+                        changed = true;
+                    }
+                    node.0.insert(key.clone(), value.clone());
+                }
+                changed
             }
-        } else {
-            self.nodes.insert(path, Node::new(fields.clone()));
+            None => {
+                self.nodes.insert(path.clone(), Node::new(fields.clone()));
+                true
+            }
+        };
+        if changed {
+            self.record_change(path);
         }
     }
 
     pub fn set_value(&mut self, path: &str, value: Value) {
         let path = normalize_path(path);
-        let node = self
-            .nodes
-            .entry(path)
-            .or_insert_with(|| Node::new(Map::new()));
-        node.0.insert("value".to_string(), value);
+        let changed = {
+            let node = self.nodes.entry(path.clone()).or_default();
+            let changed = node.0.get("value") != Some(&value);
+            node.0.insert("value".to_string(), value);
+            changed
+        };
+        if changed {
+            self.record_change(path);
+        }
     }
 
     pub fn replace_from_pairs(&mut self, pairs: Vec<(String, Value)>) -> Result<()> {
@@ -243,7 +295,21 @@ impl NodeStore {
             };
             next.insert(normalize_path(&path), Node::new(object.clone()));
         }
+        let mut changed = Vec::new();
+        for (path, node) in &next {
+            if self.nodes.get(path) != Some(node) {
+                changed.push(path.clone());
+            }
+        }
+        for path in self.nodes.keys() {
+            if !next.contains_key(path) {
+                changed.push(path.clone());
+            }
+        }
         self.nodes = next;
+        for path in changed {
+            self.record_change(path);
+        }
         Ok(())
     }
 }
@@ -315,5 +381,70 @@ mod tests {
             Node::new(json!({"type":"item"}).as_object().unwrap().clone()),
         );
         assert!(store.contains(r"root\app\gate"));
+    }
+
+    #[test]
+    fn identical_merge_does_not_bump_revision() {
+        let mut store = NodeStore::new();
+        store.merge(
+            r"root\app\amp",
+            &json!({"value": 1, "type": "float"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let revision = store.revision();
+        store.take_changed();
+        store.merge(
+            r"root\app\amp",
+            &json!({"value": 1}).as_object().unwrap().clone(),
+        );
+        assert_eq!(store.revision(), revision);
+        assert!(store.take_changed().is_empty());
+    }
+
+    #[test]
+    fn changed_merge_records_the_path_once() {
+        let mut store = NodeStore::new();
+        store.merge(
+            r"root\app\amp",
+            &json!({"value": 1}).as_object().unwrap().clone(),
+        );
+        store.take_changed();
+        store.merge(
+            r"root\app\amp",
+            &json!({"value": 2}).as_object().unwrap().clone(),
+        );
+        store.merge(
+            r"root\app\amp",
+            &json!({"value": 3}).as_object().unwrap().clone(),
+        );
+        assert_eq!(store.take_changed(), vec![r"root\app\amp".to_string()]);
+        assert!(store.take_changed().is_empty());
+    }
+
+    #[test]
+    fn replace_from_pairs_only_records_real_changes() {
+        let mut store = NodeStore::new();
+        store.merge(r"root\a", &json!({"value": 1}).as_object().unwrap().clone());
+        store.take_changed();
+        store
+            .replace_from_pairs(vec![(r"root\a".into(), json!({"value": 1}))])
+            .unwrap();
+        assert!(store.take_changed().is_empty());
+        store
+            .replace_from_pairs(vec![(r"root\a".into(), json!({"value": 2}))])
+            .unwrap();
+        assert_eq!(store.take_changed(), vec![r"root\a".to_string()]);
+    }
+
+    #[test]
+    fn revision_state_is_not_serialised() {
+        let mut store = NodeStore::new();
+        store.merge(r"root\a", &json!({"value": 1}).as_object().unwrap().clone());
+        let text = serde_json::to_string(&store).unwrap();
+        let mut restored: NodeStore = serde_json::from_str(&text).unwrap();
+        assert_eq!(restored.revision(), 0);
+        assert!(restored.take_changed().is_empty());
     }
 }
