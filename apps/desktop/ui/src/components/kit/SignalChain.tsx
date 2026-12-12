@@ -36,6 +36,9 @@ import { PedalShell } from './PedalShell';
 // and let the drag overlay plus the highlighted drop slot show the result.
 const stayInPlace: SortingStrategy = () => null;
 
+const POINTER_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } };
+const KEYBOARD_SENSOR_OPTIONS = { coordinateGetter: sortableKeyboardCoordinates };
+
 const SortablePedal = ({
   block,
   index,
@@ -264,12 +267,15 @@ export const SignalChain = () => {
   }, [chainItems.length]);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(PointerSensor, POINTER_SENSOR_OPTIONS),
+    useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS),
   );
 
-  const sortableIds = useMemo(() => blocks.map((block) => block.id), [blocks]);
-  const activeBlock = blocks.find((block) => block.id === activeId);
+  const blockIdsKey = blocks.map((block) => block.id).join('\u0000');
+  const sortableIds = useMemo(
+    () => blocks.map((block) => block.id),
+    [blockIdsKey],
+  );  const activeBlock = blocks.find((block) => block.id === activeId);
   const previewSlotId = useMemo(() => {
     if (!activeBlock || !overId) return null;
     const direct = parseChainSlotId(overId);
