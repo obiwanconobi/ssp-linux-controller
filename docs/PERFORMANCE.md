@@ -663,7 +663,7 @@ Chaos and stability results (simulator only, release build, 2026-12-12):
 | Reconnect cycles | 10/10 within 30 s bound |
 | Reconnect latency | 168–527 ms, median 338 ms |
 | FD / thread max during cycles | 241 / 88 |
-| Process RSS during cycles | 401–748 MB |
+| Process RSS during cycles | 392–731 MiB (401,908–748,444 KiB) |
 
 `scripts/perf/chaos-proxy.py --self-test` covers all five modes plus SIGTERM.
 `scripts/perf/run-chaos.sh --duration-ms N` runs the whole matrix and the
