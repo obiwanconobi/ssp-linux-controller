@@ -699,6 +699,11 @@ let userDisconnected = false;
 const RESUME_SEARCH_MESSAGE = 'Reconnecting to the pedal…';
 let lastExternalSignature = '';
 let lastDeviceSnapshot: RustSnapshot | null = null;
+/** Invalidates a refresh that resolves after the connection identity changed. */
+let connectionGeneration = 0;
+/** Coalesces concurrent refreshes; full requests wait for a normal one. */
+let refreshInFlight: Promise<void> | null = null;
+let refreshInFlightFull = false;
 const pendingBlockWrites = new Map<string, { on: boolean; until: number }>();
 /// Global input gains are not preset data, so they are kept out of the
 /// conflict system. Track the optimistic value briefly so a poll cannot
@@ -3697,6 +3702,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   connectDemo: () => {
     userDisconnected = false;
+    connectionGeneration += 1;
     if (get().connection.mode === 'device') {
       tauriClient.disconnect().catch(() => undefined);
     }
@@ -3742,6 +3748,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   connectAuto: async (password, rememberPassword) => {
     if (get().connection.connecting) return;
     userDisconnected = false;
+    connectionGeneration += 1;
     pendingBlockWrites.clear();
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
@@ -3855,6 +3862,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   connectReal: async (address, password, rememberPassword) => {
     userDisconnected = false;
+    connectionGeneration += 1;
     pendingBlockWrites.clear();
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
@@ -4178,82 +4186,106 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   refreshDevice: async (fullRefresh = false) => {
-    const current = get();
-    if (current.connection.mode !== 'device') return;
-    try {
-      const { snapshot, editors } = await collectDevice(undefined, undefined, fullRefresh);
-      lastDeviceSnapshot = snapshot;
-      const info: ConnectionInfo = {
-        address: current.connection.address,
-        transport: current.connection.transport,
-        device_name: snapshot.device_name,
-        firmware: snapshot.firmware,
-        node_count: 0,
-      };
-      const mapped = mapSnapshot(snapshot, editors, info, {
-        preset: current.preset,
-        connection: current.connection,
-        eq: current.eq,
-      });
-      mapped.connection.address = current.connection.address;
-      let blocks = mapped.blocks;
-      for (const conflict of current.conflicts) {
-        if (conflict.kind === 'master' && conflict.field) {
-          (mapped.master as unknown as Record<string, ConflictValue>)[conflict.field] =
-            Number(conflict.localValue);
-          continue;
-        }
-        if (conflict.kind === 'eq') {
-          if (conflict.id === 'eq.enabled') {
-            mapped.eqEnabled = Boolean(conflict.localValue);
-          } else {
-            const band = mapped.eq.find((item) => item.index === conflict.index);
-            if (band && conflict.field) {
-              if (conflict.field === 'type') {
-                band.type = String(conflict.localValue) as EqBand['type'];
-              } else {
-                (band as unknown as Record<string, ConflictValue>)[conflict.field] =
-                  Number(conflict.localValue);
+    if (refreshInFlight) {
+      if (!fullRefresh || refreshInFlightFull) {
+        return refreshInFlight;
+      }
+      await refreshInFlight;
+      if (get().connection.mode !== 'device') return;
+    }
+    const generation = connectionGeneration;
+    const run = (async () => {
+      const current = get();
+      if (current.connection.mode !== 'device') return;
+      try {
+        const { snapshot, editors } = await collectDevice(undefined, undefined, fullRefresh);
+        if (generation !== connectionGeneration) return;
+        const latest = get();
+        if (latest.connection.mode !== 'device') return;
+        lastDeviceSnapshot = snapshot;
+        const info: ConnectionInfo = {
+          address: latest.connection.address,
+          transport: latest.connection.transport,
+          device_name: snapshot.device_name,
+          firmware: snapshot.firmware,
+          node_count: 0,
+        };
+        const mapped = mapSnapshot(snapshot, editors, info, {
+          preset: latest.preset,
+          connection: latest.connection,
+          eq: latest.eq,
+        });
+        mapped.connection.address = latest.connection.address;
+        let blocks = mapped.blocks;
+        for (const conflict of latest.conflicts) {
+          if (conflict.kind === 'master' && conflict.field) {
+            (mapped.master as unknown as Record<string, ConflictValue>)[conflict.field] =
+              Number(conflict.localValue);
+            continue;
+          }
+          if (conflict.kind === 'eq') {
+            if (conflict.id === 'eq.enabled') {
+              mapped.eqEnabled = Boolean(conflict.localValue);
+            } else {
+              const band = mapped.eq.find((item) => item.index === conflict.index);
+              if (band && conflict.field) {
+                if (conflict.field === 'type') {
+                  band.type = String(conflict.localValue) as EqBand['type'];
+                } else {
+                  (band as unknown as Record<string, ConflictValue>)[conflict.field] =
+                    Number(conflict.localValue);
+                }
               }
             }
+            continue;
           }
-          continue;
+          if (!conflict.blockId) continue;
+          blocks = blocks.map((block) => {
+            if (block.id !== conflict.blockId) return block;
+            if (conflict.controlId) {
+              return withControlState(block, conflict.controlId, conflict.localValue, true);
+            }
+            if (conflict.kind === 'model') {
+              return withModelState(block, conflict.localValue, Boolean(conflict.lane));
+            }
+            return block;
+          });
         }
-        if (!conflict.blockId) continue;
-        blocks = blocks.map((block) => {
-          if (block.id !== conflict.blockId) return block;
-          if (conflict.controlId) {
-            return withControlState(block, conflict.controlId, conflict.localValue, true);
-          }
-          if (conflict.kind === 'model') {
-            return withModelState(block, conflict.localValue, Boolean(conflict.lane));
-          }
-          return block;
-        });
+        const selected =
+          mapped.blocks.find((block) => block.id === latest.selectedBlockId)?.id ??
+          mapped.blocks[0]?.id ??
+          null;
+        set((state) => ({
+          ...mapped,
+          blocks,
+          emptySlots: snapshot.chain.slots
+            .filter((slot) => !slot.path && !slot.fixed)
+            .map((slot) => ({ row: slot.row, col: slot.col })),
+          selectedBlockId: selected,
+          lastAppliedRevision: snapshot.revision,
+          undoStack: [],
+          redoStack: [],
+          save: {
+            ...state.save,
+            revision: snapshot.revision,
+            // A refresh syncs the board; it does not persist the preset.
+            // Keep the local dirty flag until an actual save succeeds.
+          },
+        }));
+      } catch (error) {
+        if (generation !== connectionGeneration) return;
+        get().notify(ipcErrorMessage(error), 'bad');
       }
-      const selected =
-        mapped.blocks.find((block) => block.id === current.selectedBlockId)?.id ??
-        mapped.blocks[0]?.id ??
-        null;
-      set((state) => ({
-        ...mapped,
-        blocks,
-        emptySlots: snapshot.chain.slots
-          .filter((slot) => !slot.path && !slot.fixed)
-          .map((slot) => ({ row: slot.row, col: slot.col })),
-        selectedBlockId: selected,
-        lastAppliedRevision: snapshot.revision,
-        undoStack: [],
-        redoStack: [],
-        save: {
-          ...state.save,
-          revision: snapshot.revision,
-          // A refresh syncs the board; it does not persist the preset.
-          // Keep the local dirty flag until an actual save succeeds.
-        },
-      }));
-    } catch (error) {
-      get().notify(ipcErrorMessage(error), 'bad');
+    })();
+    refreshInFlight = run;
+    refreshInFlightFull = fullRefresh;
+    try {
+      await run;
+    } finally {
+      if (refreshInFlight === run) {
+        refreshInFlight = null;
+        refreshInFlightFull = false;
+      }
     }
   },
 
@@ -4651,6 +4683,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   disconnect: () => {
     userDisconnected = true;
+    connectionGeneration += 1;
     const state = get();
     const learning = midiLearningPaths();
     pendingBlockWrites.clear();

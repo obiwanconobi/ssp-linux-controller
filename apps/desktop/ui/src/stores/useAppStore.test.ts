@@ -694,6 +694,56 @@ describe('device connection integration', () => {
     client.selectBlock.mockImplementation(async (path: string) => fixture.editors[path]);
   });
 
+  it('coalesces concurrent refreshes into one snapshot read', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.getSnapshot.mockClear();
+    client.selectBlock.mockClear();
+
+    let resolveSnapshot!: (snapshot: RustSnapshot) => void;
+    client.getSnapshot.mockImplementationOnce(
+      () => new Promise<RustSnapshot>((resolve) => {
+        resolveSnapshot = resolve;
+      }),
+    );
+
+    const first = useAppStore.getState().refreshDevice();
+    const second = useAppStore.getState().refreshDevice();
+    expect(client.getSnapshot).toHaveBeenCalledTimes(1);
+
+    resolveSnapshot(fixture.snapshot);
+    await Promise.all([first, second]);
+
+    expect(client.selectBlock).toHaveBeenCalledTimes(fixture.snapshot.chain.blocks.length);
+  });
+
+  it('discards a refresh that resolves after the connection changed', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.selectBlock.mockClear();
+
+    const pending = new Map<string, (editor: RustBlockEditor) => void>();
+    client.selectBlock.mockImplementation(
+      (path: string) =>
+        new Promise<RustBlockEditor>((resolve) => {
+          pending.set(path, resolve);
+        }),
+    );
+
+    const refreshing = useAppStore.getState().refreshDevice();
+    const paths = fixture.snapshot.chain.blocks.map((block) => block.path);
+    await vi.waitFor(() => expect(pending.size).toBe(paths.length));
+
+    useAppStore.getState().disconnect();
+    for (const path of paths) {
+      pending.get(path)?.(fixture.editors[path]);
+    }
+    await refreshing;
+
+    expect(useAppStore.getState().connection.connected).toBe(false);
+    expect(useAppStore.getState().lastAppliedRevision).toBeNull();
+
+    client.selectBlock.mockImplementation(async (path: string) => fixture.editors[path]);
+  });
+
   it('can force a full device refresh instead of reading the cached tree', async () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     client.refresh.mockClear();
