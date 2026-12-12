@@ -83,6 +83,8 @@ pub struct Tone3000Service {
     client_id: Option<String>,
     api_base: String,
     session: Mutex<Session>,
+    session_loaded: AtomicBool,
+    session_load_lock: Mutex<()>,
     refresh_lock: Mutex<()>,
     flow: Mutex<Option<tokio::task::JoinHandle<()>>>,
     callback_received: AtomicBool,
@@ -105,15 +107,16 @@ impl Tone3000Service {
                     .map(str::to_string)
                     .filter(|value| !value.trim().is_empty())
             });
-        let refresh_token = credentials::load_tone3000();
         Self {
             client: Tone3000Client::new().ok(),
             client_id,
             api_base: API_BASE.to_string(),
             session: Mutex::new(Session {
-                refresh_token,
+                refresh_token: None,
                 ..Session::default()
             }),
+            session_loaded: AtomicBool::new(false),
+            session_load_lock: Mutex::new(()),
             refresh_lock: Mutex::new(()),
             flow: Mutex::new(None),
             callback_received: AtomicBool::new(false),
@@ -131,6 +134,33 @@ impl Tone3000Service {
         self.client
             .as_ref()
             .ok_or_else(|| IpcError::internal("TONE3000 client could not be created"))
+    }
+
+    /// Load the OS credential store on first session use rather than at app
+    /// construction. On Linux the keyring can block on Secret Service during
+    /// startup; this keeps it off the launch path and off the main thread.
+    async fn ensure_session_loaded(&self) {
+        if self
+            .session_loaded
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let _guard = self.session_load_lock.lock().await;
+        if self
+            .session_loaded
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let refresh_token = credentials::load_tone3000();
+        let mut session = self.session.lock().await;
+        if session.refresh_token.is_none() {
+            session.refresh_token = refresh_token;
+        }
+        drop(session);
+        self.session_loaded
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn client_id(&self) -> Result<String, IpcError> {
@@ -249,6 +279,7 @@ impl Tone3000Service {
     }
 
     pub async fn status(&self) -> Tone3000Status {
+        self.ensure_session_loaded().await;
         let (mut connected, mut account, mut reconnect_required) = self.session_state().await;
         if connected && account.is_none() {
             account = self.restore_account().await;
@@ -609,6 +640,7 @@ impl Tone3000Service {
     }
 
     async fn access_token(&self) -> Result<String, IpcError> {
+        self.ensure_session_loaded().await;
         let client_id = self.client_id()?;
         let client = self.client()?;
         // Single-flight refresh: at most one token exchange runs at a time.
@@ -938,6 +970,8 @@ mod tests {
             pending_flow: Mutex::new(None),
             foreground: AtomicBool::new(true),
             persist_credentials: false,
+            session_loaded: AtomicBool::new(true),
+            session_load_lock: Mutex::new(()),
         }
     }
 

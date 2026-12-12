@@ -124,8 +124,10 @@ pub struct TunerView {
 }
 
 #[tauri::command]
-pub fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Bootstrap {
-    let ports = stomp_transport::list_serial_ports();
+pub async fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> IpcResult<Bootstrap> {
+    let ports = tauri::async_runtime::spawn_blocking(stomp_transport::list_serial_ports)
+        .await
+        .unwrap_or_default();
     let connected = state.is_connected();
     let demo_allowed = state.demo_allowed.load(std::sync::atomic::Ordering::SeqCst);
     let bootstrap = Bootstrap {
@@ -152,7 +154,7 @@ pub fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Bootstrap {
             .collect(),
     };
     crate::perf_log("bootstrap-complete");
-    bootstrap
+    Ok(bootstrap)
 }
 
 #[tauri::command]
