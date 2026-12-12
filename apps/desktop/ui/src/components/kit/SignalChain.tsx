@@ -275,7 +275,8 @@ export const SignalChain = () => {
   const sortableIds = useMemo(
     () => blocks.map((block) => block.id),
     [blockIdsKey],
-  );  const activeBlock = blocks.find((block) => block.id === activeId);
+  );
+  const activeBlock = blocks.find((block) => block.id === activeId);
   const previewSlotId = useMemo(() => {
     if (!activeBlock || !overId) return null;
     const direct = parseChainSlotId(overId);
