@@ -524,20 +524,6 @@ impl Tone3000Service {
         } else {
             NAM_MAX_BYTES
         };
-        let bytes = match client.download_model(&token, &model, max_bytes).await {
-            Ok(bytes) => bytes,
-            Err(Tone3000Error::Unauthorized) => {
-                self.force_refresh(&token).await?;
-                token = self.access_token().await?;
-                client
-                    .download_model(&token, &model, max_bytes)
-                    .await
-                    .map_err(ipc_error)?
-            }
-            Err(error) => return Err(ipc_error(error)),
-        };
-        stomp_tone3000::validate_download(&model.format, &bytes).map_err(ipc_error)?;
-
         let root = downloads_root(app)?;
         store::ensure_root(&root).map_err(ipc_error)?;
         let record = DownloadRecord {
@@ -552,18 +538,45 @@ impl Tone3000Service {
             slot,
             downloaded_at: store::display_time(),
             path: String::new(),
-            bytes: bytes.len(),
+            bytes: 0,
             license,
         };
-        let path = store::save_model(&root, &record, &bytes).map_err(ipc_error)?;
+        let path = store::model_path(&root, &record);
+        let part = path.with_extension("part");
+        let downloaded = match client
+            .download_model_to(&token, &model, max_bytes, &part)
+            .await
+        {
+            Ok(downloaded) => downloaded,
+            Err(Tone3000Error::Unauthorized) => {
+                self.force_refresh(&token).await?;
+                token = self.access_token().await?;
+                client
+                    .download_model_to(&token, &model, max_bytes, &part)
+                    .await
+                    .map_err(ipc_error)?
+            }
+            Err(error) => return Err(ipc_error(error)),
+        };
+        if let Err(error) = stomp_tone3000::validate_download_file(&model.format, &part) {
+            let _ = std::fs::remove_file(&part);
+            return Err(ipc_error(error));
+        }
+
+        let path =
+            store::finish_model(&root, &record, &part, downloaded.bytes).map_err(|error| {
+                let _ = std::fs::remove_file(&part);
+                ipc_error(error)
+            })?;
         let record = DownloadRecord {
             path: path.to_string_lossy().to_string(),
+            bytes: downloaded.bytes as usize,
             ..record
         };
         Ok(Tone3000DownloadResult {
             path: record.path.clone(),
             name: record.model_name.clone(),
-            size: bytes.len(),
+            size: downloaded.bytes as usize,
             kind: record.format.clone(),
             record,
         })

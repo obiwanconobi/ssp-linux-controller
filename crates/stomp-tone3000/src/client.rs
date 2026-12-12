@@ -9,6 +9,12 @@ use crate::{API_BASE, WEB_BASE};
 
 const PALETTES: [&str; 6] = ["orange", "blue", "amber", "red", "green", "violet"];
 
+#[derive(Debug)]
+pub struct DownloadedFile {
+    pub path: std::path::PathBuf,
+    pub bytes: u64,
+}
+
 pub struct Tone3000Client {
     http: reqwest::Client,
     download_http: reqwest::Client,
@@ -147,19 +153,30 @@ impl Tone3000Client {
         tone_format: &str,
         architecture: &str,
     ) -> Result<Vec<ModelDto>> {
-        let mut url = Url::parse(&format!("{}/models", self.api_base))
-            .map_err(|error| Tone3000Error::Url(error.to_string()))?;
-        {
-            let mut query = url.query_pairs_mut();
-            query.append_pair("tone_id", tone_id);
-            query.append_pair("architecture", architecture);
-            query.append_pair("page_size", "100");
-        }
-        let value = self.get_json(token, url).await?;
         let mut models = Vec::new();
-        for item in array_items(&value) {
-            if let Some(model) = model_from_value(item, tone_format) {
-                models.push(model);
+        // Fetch every page; the API caps a page at 100 and a tone can have
+        // more than one page of models. Bound the loop so a misbehaving
+        // `has_more`-like endpoint cannot page forever.
+        for page in 1..=10 {
+            let mut url = Url::parse(&format!("{}/models", self.api_base))
+                .map_err(|error| Tone3000Error::Url(error.to_string()))?;
+            {
+                let mut query = url.query_pairs_mut();
+                query.append_pair("tone_id", tone_id);
+                query.append_pair("architecture", architecture);
+                query.append_pair("page_size", "100");
+                query.append_pair("page", &page.to_string());
+            }
+            let value = self.get_json(token, url).await?;
+            let items = array_items(&value);
+            let count = items.len();
+            for item in items {
+                if let Some(model) = model_from_value(item, tone_format) {
+                    models.push(model);
+                }
+            }
+            if count < 100 {
+                break;
             }
         }
         Ok(models)
@@ -233,11 +250,92 @@ impl Tone3000Client {
         model: &ModelDownloadInfo,
         max_bytes: usize,
     ) -> Result<Vec<u8>> {
+        let mut response = self.open_download(token, model, max_bytes).await?;
+        let mut bytes = Vec::with_capacity(
+            response
+                .content_length()
+                .map(|length| length as usize)
+                .unwrap_or(0)
+                .min(max_bytes),
+        );
+        loop {
+            let chunk = tokio::time::timeout(std::time::Duration::from_secs(30), response.chunk())
+                .await
+                .map_err(|_| Tone3000Error::Http("model download stalled".to_string()))?
+                .map_err(|error| Tone3000Error::Http(error.to_string()))?;
+            let Some(chunk) = chunk else { break };
+            if bytes.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(Tone3000Error::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
+    /// Stream a model straight into `path` (a caller-owned `.part` file) so a
+    /// download never holds the whole payload in memory. The path is removed
+    /// when the transfer or the size check fails.
+    pub async fn download_model_to(
+        &self,
+        token: &str,
+        model: &ModelDownloadInfo,
+        max_bytes: usize,
+        path: &std::path::Path,
+    ) -> Result<DownloadedFile> {
+        let mut response = self.open_download(token, model, max_bytes).await?;
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let mut file = tokio::fs::File::create(path).await?;
+        let result: Result<u64> = async {
+            let mut total = 0u64;
+            loop {
+                let chunk =
+                    tokio::time::timeout(std::time::Duration::from_secs(30), response.chunk())
+                        .await
+                        .map_err(|_| Tone3000Error::Http("model download stalled".to_string()))?
+                        .map_err(|error| Tone3000Error::Http(error.to_string()))?;
+                let Some(chunk) = chunk else { break };
+                total = total.saturating_add(chunk.len() as u64);
+                if total > max_bytes as u64 {
+                    return Err(Tone3000Error::TooLarge);
+                }
+                tokio::io::AsyncWriteExt::write_all(&mut file, &chunk).await?;
+            }
+            tokio::io::AsyncWriteExt::flush(&mut file).await?;
+            Ok(total)
+        }
+        .await;
+        drop(file);
+        match result {
+            Ok(bytes) => Ok(DownloadedFile {
+                path: path.to_path_buf(),
+                bytes,
+            }),
+            Err(error) => {
+                let _ = tokio::fs::remove_file(path).await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Fetch a successful download response, following the bounded redirect
+    /// chain and checking the declared size before any body is read.
+    async fn open_download(
+        &self,
+        token: &str,
+        model: &ModelDownloadInfo,
+        max_bytes: usize,
+    ) -> Result<reqwest::Response> {
         let mut current = self.resolve_url(&model.url)?;
         let web_host = Url::parse(&self.web_base)
             .ok()
             .and_then(|url| url.host_str().map(str::to_string));
-        let mut send_auth = current.host_str() == web_host.as_deref();
+        let authorized = |host: Option<&str>| {
+            host == web_host.as_deref()
+                || matches!(host, Some("tone3000.com") | Some("www.tone3000.com"))
+        };
+        let mut send_auth = authorized(current.host_str());
 
         for _ in 0..6 {
             let mut request = self
@@ -264,7 +362,7 @@ impl Tone3000Client {
                 let next = current
                     .join(location)
                     .map_err(|error| Tone3000Error::Url(error.to_string()))?;
-                if next.host_str() != web_host.as_deref() {
+                if !authorized(next.host_str()) {
                     send_auth = false;
                 }
                 current = next;
@@ -276,6 +374,11 @@ impl Tone3000Client {
             if status == StatusCode::TOO_MANY_REQUESTS {
                 return Err(Tone3000Error::RateLimited);
             }
+            if status.is_server_error() {
+                return Err(Tone3000Error::Server(format!(
+                    "model download returned HTTP {status}"
+                )));
+            }
             if !status.is_success() {
                 return Err(Tone3000Error::Api(format!(
                     "model download returned HTTP {status}"
@@ -286,27 +389,7 @@ impl Tone3000Client {
                     return Err(Tone3000Error::TooLarge);
                 }
             }
-            let mut bytes = Vec::with_capacity(
-                response
-                    .content_length()
-                    .map(|length| length as usize)
-                    .unwrap_or(0)
-                    .min(max_bytes),
-            );
-            let mut response = response;
-            loop {
-                let chunk =
-                    tokio::time::timeout(std::time::Duration::from_secs(30), response.chunk())
-                        .await
-                        .map_err(|_| Tone3000Error::Http("model download stalled".to_string()))?
-                        .map_err(|error| Tone3000Error::Http(error.to_string()))?;
-                let Some(chunk) = chunk else { break };
-                if bytes.len().saturating_add(chunk.len()) > max_bytes {
-                    return Err(Tone3000Error::TooLarge);
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            return Ok(bytes);
+            return Ok(response);
         }
         Err(Tone3000Error::Api("too many download redirects".into()))
     }
@@ -884,6 +967,60 @@ mod tests {
         assert!(requests[1]
             .to_ascii_lowercase()
             .contains("authorization: bearer token"));
+    }
+
+    #[tokio::test]
+    async fn streams_a_download_to_a_file() {
+        let (base, _server) = mock_server(vec![(
+            200,
+            "application/octet-stream",
+            b"nam-bytes".to_vec(),
+        )])
+        .await;
+        let client = Tone3000Client::with_bases(&base, &base).unwrap();
+        let model = ModelDownloadInfo {
+            url: format!("{base}/files/model.nam"),
+            name: "Amber Standard".into(),
+            format: "nam".into(),
+            architecture: Some("A2".into()),
+            size_bytes: None,
+        };
+        let directory =
+            std::env::temp_dir().join(format!("tone3000-stream-{}", std::process::id()));
+        let path = directory.join("model.nam.part");
+        let downloaded = client
+            .download_model_to("token", &model, 1024, &path)
+            .await
+            .unwrap();
+        assert_eq!(downloaded.bytes, 9);
+        assert_eq!(std::fs::read(&path).unwrap(), b"nam-bytes");
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejected_download_size_creates_no_file() {
+        let (base, _server) = mock_server(vec![(
+            200,
+            "application/octet-stream",
+            b"nam-bytes".to_vec(),
+        )])
+        .await;
+        let client = Tone3000Client::with_bases(&base, &base).unwrap();
+        let model = ModelDownloadInfo {
+            url: format!("{base}/files/model.nam"),
+            name: "Amber Standard".into(),
+            format: "nam".into(),
+            architecture: Some("A2".into()),
+            size_bytes: None,
+        };
+        let directory = std::env::temp_dir().join(format!("tone3000-cap-{}", std::process::id()));
+        let path = directory.join("model.nam.part");
+        let error = client
+            .download_model_to("token", &model, 4, &path)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Tone3000Error::TooLarge), "{error}");
+        assert!(!path.exists());
     }
 
     #[test]

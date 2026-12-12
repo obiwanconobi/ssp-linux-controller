@@ -41,6 +41,8 @@ jobs:
           node scripts/perf/run-ui.mjs --scenario idle --duration-ms 10000 > artifacts/idle.json
           node scripts/perf/run-ui.mjs --scenario knob-drag --duration-ms 5000 > artifacts/knob-drag.json
           node scripts/perf/run-ui.mjs --scenario eq-drag --duration-ms 5000 > artifacts/eq-drag.json
+      - name: Build benchmarks
+        run: cargo bench --workspace --no-run
       - name: Build simulator and desktop
         run: |
           cargo build --release -p stomp-sim
@@ -49,7 +51,7 @@ jobs:
         run: |
           cargo run -q -p stomp-sim -- --port 45678 &
           sleep 2
-          xvfb-run -a scripts/perf/run-desktop.sh --scenario s2 --duration-ms 30000 > artifacts/s2.txt || true
+          xvfb-run -a scripts/perf/run-desktop.sh --scenario s2 --duration-ms 60000 > artifacts/s2.txt || true
       - name: Chaos proxy self-test
         run: python3 scripts/perf/chaos-proxy.py --self-test
       - uses: actions/upload-artifact@v4
@@ -58,4 +60,4 @@ jobs:
           path: |
             artifacts/
             scripts/perf/results/
-          if-no-files-found: warn
+          if-no-files-found: error

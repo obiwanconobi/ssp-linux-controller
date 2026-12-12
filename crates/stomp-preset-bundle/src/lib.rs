@@ -241,7 +241,7 @@ pub fn read_bundle(bytes: &[u8]) -> Result<LoadedBundle, BundleError> {
         .map_err(|error| BundleError::Manifest(format!("could not parse JSON: {error}")))?;
     validate_manifest(&manifest)?;
 
-    let preset_bytes = take_declared(&entries, &manifest.preset.archive_path)?;
+    let preset_bytes = take_declared(&mut entries, &manifest.preset.archive_path)?;
     let summary = parse_pst(&preset_bytes)?;
     if preset_bytes.len() > MAX_PST_BYTES {
         return Err(BundleError::Preset(format!(
@@ -262,7 +262,7 @@ pub fn read_bundle(bytes: &[u8]) -> Result<LoadedBundle, BundleError> {
                 dependency.archive_path
             )));
         }
-        let bytes = take_declared(&entries, &dependency.archive_path)?;
+        let bytes = take_declared(&mut entries, &dependency.archive_path)?;
         let kind = dependency_kind(&dependency.node_path).ok_or_else(|| {
             BundleError::Dependency(format!(
                 "{} is not an allowed capture list",
@@ -296,12 +296,12 @@ pub fn read_bundle(bytes: &[u8]) -> Result<LoadedBundle, BundleError> {
     })
 }
 
-fn take_declared(entries: &[(String, Vec<u8>)], path: &str) -> Result<Vec<u8>, BundleError> {
-    entries
+fn take_declared(entries: &mut Vec<(String, Vec<u8>)>, path: &str) -> Result<Vec<u8>, BundleError> {
+    let index = entries
         .iter()
-        .find(|(name, _)| name == path)
-        .map(|(_, bytes)| bytes.clone())
-        .ok_or_else(|| BundleError::Manifest(format!("archive entry {path} is missing")))
+        .position(|(name, _)| name == path)
+        .ok_or_else(|| BundleError::Manifest(format!("archive entry {path} is missing")))?;
+    Ok(entries.swap_remove(index).1)
 }
 
 fn validate_manifest(manifest: &BundleManifest) -> Result<(), BundleError> {

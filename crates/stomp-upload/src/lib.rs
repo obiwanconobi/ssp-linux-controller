@@ -183,6 +183,40 @@ pub fn validate_capture(kind: UploadKind, raw: &[u8]) -> Result<(), ProtocolErro
     Ok(())
 }
 
+/// Validate a capture from a file without loading the whole payload for IR.
+pub fn validate_capture_file(kind: UploadKind, path: &Path) -> Result<(), ProtocolError> {
+    match kind {
+        UploadKind::Ir => {
+            let file = std::fs::File::open(path).map_err(|error| {
+                ProtocolError::InvalidRequest(format!("could not read WAV: {error}"))
+            })?;
+            decode_ir_reader(std::io::BufReader::new(file)).map(|_| ())
+        }
+        UploadKind::Vxamp => {
+            let metadata = std::fs::metadata(path).map_err(|error| {
+                ProtocolError::InvalidRequest(format!("could not read capture: {error}"))
+            })?;
+            if metadata.len() == 0 {
+                return Err(ProtocolError::InvalidRequest("VXAMP file is empty".into()));
+            }
+            Ok(())
+        }
+        UploadKind::Nam | UploadKind::Pnam => {
+            let file = std::fs::File::open(path).map_err(|error| {
+                ProtocolError::InvalidRequest(format!("could not read capture: {error}"))
+            })?;
+            let value: Value =
+                serde_json::from_reader(std::io::BufReader::new(file)).map_err(|error| {
+                    ProtocolError::InvalidRequest(format!(
+                        "{} file is not valid JSON: {error}",
+                        kind.label()
+                    ))
+                })?;
+            validate_model_value(kind, &value, 0)
+        }
+    }
+}
+
 /// Decompress a downloaded NAM/PNAM payload and remove the zero padding the
 /// upload path adds. Firmware stores gzip bytes produced from a slot-sized,
 /// NUL-padded file, so the original capture is the decompressed bytes with
@@ -640,8 +674,11 @@ pub fn marker_value() -> String {
 
 /// Decode a WAV into exactly 2048 scaled mono float samples.
 pub fn decode_ir(wav: &[u8]) -> Result<Vec<f32>, ProtocolError> {
-    let cursor = std::io::Cursor::new(wav);
-    let mut reader = hound::WavReader::new(cursor)
+    decode_ir_reader(std::io::Cursor::new(wav))
+}
+
+fn decode_ir_reader<R: Read>(reader: R) -> Result<Vec<f32>, ProtocolError> {
+    let mut reader = hound::WavReader::new(reader)
         .map_err(|error| ProtocolError::InvalidRequest(format!("could not read WAV: {error}")))?;
     let spec = reader.spec();
     if spec.channels == 0 {

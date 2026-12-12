@@ -1370,14 +1370,16 @@ impl Actor {
 
     fn connect(&mut self, address: &str, password: Option<String>) -> IpcResult<ConnectionInfo> {
         let target = Target::parse(address)?;
-        self.last_target = None;
-        self.last_password = None;
-        self.last_info = None;
-        self.reconnect_at = None;
-        self.reconnect_attempts = 0;
-        self.close_current();
+        // Open the new link before disturbing the current one: a failed manual
+        // connect must leave a working session (and its polling) intact.
         match open_target(&target, password.as_deref()) {
             Ok((device, info)) => {
+                self.last_target = None;
+                self.last_password = None;
+                self.last_info = None;
+                self.reconnect_at = None;
+                self.reconnect_attempts = 0;
+                self.close_current();
                 self.last_password = if info.auth.authenticated {
                     password
                 } else {

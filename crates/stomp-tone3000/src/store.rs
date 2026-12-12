@@ -4,9 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::error::{Result, Tone3000Error};
 use crate::types::DownloadRecord;
 
-pub fn save_model(root: &Path, record: &DownloadRecord, bytes: &[u8]) -> Result<PathBuf> {
+pub fn model_path(root: &Path, record: &DownloadRecord) -> PathBuf {
     let tone_dir = root.join(sanitize(&record.tone_id));
-    fs::create_dir_all(&tone_dir)?;
     let extension = if record.format == "ir" { "wav" } else { "nam" };
     let file_name = format!(
         "{}-{}.{}",
@@ -14,19 +13,44 @@ pub fn save_model(root: &Path, record: &DownloadRecord, bytes: &[u8]) -> Result<
         sanitize(&record.model_name),
         extension
     );
-    let path = tone_dir.join(file_name);
-    let part = path.with_extension(format!("{extension}.part"));
-    fs::write(&part, bytes)?;
-    fs::rename(&part, &path)?;
+    tone_dir.join(file_name)
+}
 
+/// Move a fully downloaded and validated `.part` file into place and write
+/// its sidecar record.
+pub fn finish_model(
+    root: &Path,
+    record: &DownloadRecord,
+    part: &Path,
+    bytes: u64,
+) -> Result<PathBuf> {
+    let path = model_path(root, record);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(part, &path)?;
     let stored = DownloadRecord {
         path: path.to_string_lossy().to_string(),
-        bytes: bytes.len(),
+        bytes: bytes as usize,
         ..record.clone()
     };
-    let sidecar = tone_dir.join(format!("{}.json", sanitize(&record.model_id)));
+    let sidecar = path
+        .parent()
+        .map(|directory| directory.join(format!("{}.json", sanitize(&record.model_id))))
+        .unwrap_or_else(|| root.join(format!("{}.json", sanitize(&record.model_id))));
     fs::write(sidecar, serde_json::to_vec_pretty(&stored)?)?;
     Ok(path)
+}
+
+pub fn save_model(root: &Path, record: &DownloadRecord, bytes: &[u8]) -> Result<PathBuf> {
+    let path = model_path(root, record);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let extension = if record.format == "ir" { "wav" } else { "nam" };
+    let part = path.with_extension(format!("{extension}.part"));
+    fs::write(&part, bytes)?;
+    finish_model(root, record, &part, bytes.len() as u64)
 }
 
 pub fn list_downloads(root: &Path) -> Result<Vec<DownloadRecord>> {

@@ -12,7 +12,7 @@ pub mod loopback;
 pub mod store;
 pub mod types;
 
-pub use client::Tone3000Client;
+pub use client::{DownloadedFile, Tone3000Client};
 pub use error::{Result, Tone3000Error};
 pub use types::*;
 
@@ -30,5 +30,16 @@ pub fn validate_download(format: &str, bytes: &[u8]) -> Result<()> {
         stomp_upload::UploadKind::Nam
     };
     stomp_upload::validate_capture(kind, bytes)
+        .map_err(|error| Tone3000Error::InvalidCapture(error.to_string()))
+}
+
+/// Validate a downloaded capture in place, without buffering the whole file.
+pub fn validate_download_file(format: &str, path: &std::path::Path) -> Result<()> {
+    let kind = if format == "ir" {
+        stomp_upload::UploadKind::Ir
+    } else {
+        stomp_upload::UploadKind::Nam
+    };
+    stomp_upload::validate_capture_file(kind, path)
         .map_err(|error| Tone3000Error::InvalidCapture(error.to_string()))
 }

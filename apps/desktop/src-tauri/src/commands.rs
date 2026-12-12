@@ -1389,13 +1389,8 @@ fn scan_captures_impl(directory: String) -> IpcResult<LocalScan> {
     let mut files = Vec::new();
     walk(&root, &root, 0, &mut files);
     let truncated = files.len() >= 5000;
-    files.sort_by(|left, right| {
-        left.kind.cmp(&right.kind).then_with(|| {
-            left.relative
-                .to_lowercase()
-                .cmp(&right.relative.to_lowercase())
-        })
-    });
+    // Compute each lowercase sort key once instead of on every comparison.
+    files.sort_by_cached_key(|capture| (capture.kind.clone(), capture.relative.to_lowercase()));
     Ok(LocalScan {
         root: root.to_string_lossy().to_string(),
         files,
