@@ -629,6 +629,43 @@ impl Device {
         Ok(self.connection_info())
     }
 
+    /// Open and identify a candidate without the full browse. Auto-connect
+    /// probes several ports; a wrong port must cost seconds, not the full
+    /// refresh budget.
+    pub fn connect_probe(&mut self) -> Result<ConnectionInfo, ProtocolError> {
+        self.transport.open()?;
+        self.rx.clear();
+        self.connected = false;
+        self.auth_required = false;
+        self.authenticated = false;
+        self.auth_nonce = None;
+
+        if let Ok(frame) = self.read_frame(Duration::from_millis(350), Duration::from_millis(150)) {
+            let text = String::from_utf8_lossy(&frame);
+            if let Ok(lines) = parse_message(&text) {
+                self.handle_lines(&lines, LineMerge::Apply)?;
+            }
+        }
+
+        let name_command = command_text(command::read(r"root\sys\_name"))?;
+        let _ = self.request(
+            &name_command,
+            |lines| lines.iter().any(|line| line.path == r"root\sys\_name"),
+            Duration::from_millis(1_500),
+            Duration::from_millis(250),
+            false,
+            LineMerge::Apply,
+        );
+
+        if self.auth_required && self.password.is_some() {
+            let _ = self.validate_password();
+        } else if !self.auth_required {
+            self.authenticated = true;
+        }
+        self.connected = true;
+        Ok(self.connection_info())
+    }
+
     pub fn close(&mut self) {
         self.connected = false;
         self.auth_required = false;

@@ -50,6 +50,7 @@ const WRITE_COOLDOWN: Duration = Duration::from_millis(250);
 const DESTRUCTIVE_COOLDOWN: Duration = Duration::from_millis(750);
 const UPLOAD_COOLDOWN: Duration = Duration::from_millis(900);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+const AUTO_CONNECT_BUDGET: Duration = Duration::from_secs(20);
 /// Non-fatal device event. The UI keeps the connection state on this channel;
 /// `device://error` stays reserved for a real link loss.
 const WARNING_EVENT: &str = "device://warning";
@@ -572,6 +573,18 @@ fn open_target(target: &Target, password: Option<&str>) -> IpcResult<(Device, Co
             info = device.connection_info();
         }
     }
+    Ok((device, info))
+}
+
+fn open_probe_target(
+    target: &Target,
+    password: Option<&str>,
+) -> IpcResult<(Device, ConnectionInfo)> {
+    let mut device = target.open();
+    if let Some(password) = password {
+        device.set_password(Some(password.to_string()));
+    }
+    let info = device.connect_probe().map_err(IpcError::from)?;
     Ok((device, info))
 }
 
@@ -1338,17 +1351,25 @@ impl Actor {
         self.reconnect_attempts = 0;
         self.close_current();
         let mut last_error: Option<String> = None;
+        let started = Instant::now();
 
         for found in stomp_transport::discover_mdns(Duration::from_millis(2_500))
             .into_iter()
             .filter(|found| found.valid)
         {
+            if started.elapsed() >= AUTO_CONNECT_BUDGET {
+                break;
+            }
             let target = Target::Tcp {
                 host: found.host.clone(),
                 port: found.port,
             };
-            match open_target(&target, password.as_deref()) {
-                Ok((device, info)) => {
+            match open_probe_target(&target, password.as_deref()) {
+                Ok((mut device, info)) => {
+                    if let Err(error) = device.refresh_full_state() {
+                        last_error = Some(format!("{}:{} ({})", found.host, found.port, error));
+                        continue;
+                    }
                     self.last_password = if info.auth.authenticated {
                         password.clone()
                     } else {
@@ -1366,6 +1387,9 @@ impl Actor {
         let ports = stomp_transport::list_serial_ports();
         let mut tried = Vec::new();
         for port in ports {
+            if started.elapsed() >= AUTO_CONNECT_BUDGET {
+                break;
+            }
             if !(port.usb || stomp_transport::is_usb_serial_device(&port.device)) {
                 continue;
             }
@@ -1377,8 +1401,12 @@ impl Actor {
                 port: port.device.clone(),
                 baud: 115_200,
             };
-            match open_target(&target, password.as_deref()) {
-                Ok((device, info)) => {
+            match open_probe_target(&target, password.as_deref()) {
+                Ok((mut device, info)) => {
+                    if let Err(error) = device.refresh_full_state() {
+                        last_error = Some(format!("{} ({})", port.device, error));
+                        continue;
+                    }
                     self.last_password = if info.auth.authenticated {
                         password
                     } else {
@@ -1403,11 +1431,18 @@ impl Actor {
             match stomp_transport::scan_bluetooth(Duration::from_secs(3)) {
                 Ok(devices) => {
                     for found in devices {
+                        if started.elapsed() >= AUTO_CONNECT_BUDGET {
+                            break;
+                        }
                         let target = Target::Ble {
                             address: found.address.clone(),
                         };
-                        match open_target(&target, password.as_deref()) {
-                            Ok((device, info)) => {
+                        match open_probe_target(&target, password.as_deref()) {
+                            Ok((mut device, info)) => {
+                                if let Err(error) = device.refresh_full_state() {
+                                    last_error = Some(format!("BLE {} ({})", found.name, error));
+                                    continue;
+                                }
                                 self.last_password = if info.auth.authenticated {
                                     password
                                 } else {
@@ -1589,8 +1624,13 @@ impl Actor {
         let delay = Duration::from_millis(1_000)
             .saturating_mul(1u32 << self.reconnect_attempts.min(5))
             .min(MAX_BACKOFF);
+        let jitter_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| u64::from(elapsed.subsec_nanos() % 200))
+            .unwrap_or(0);
         self.reconnect_attempts = self.reconnect_attempts.saturating_add(1);
-        self.reconnect_at = Some(Instant::now() + delay);
+        self.reconnect_at =
+            Some(Instant::now() + delay.min(MAX_BACKOFF) + Duration::from_millis(jitter_ms));
     }
 
     fn try_reconnect(&mut self) {
@@ -2719,7 +2759,8 @@ mod tests {
         }
         assert!(actor.reconnect_attempts >= 10);
         assert!(
-            actor.reconnect_at.unwrap() <= Instant::now() + MAX_BACKOFF + Duration::from_millis(50)
+            actor.reconnect_at.unwrap()
+                <= Instant::now() + MAX_BACKOFF + Duration::from_millis(250)
         );
     }
 
@@ -2798,7 +2839,8 @@ mod tests {
         assert!(actor.reconnect_attempts >= 20);
         assert!(actor.reconnect_at.is_some());
         assert!(
-            actor.reconnect_at.unwrap() <= Instant::now() + MAX_BACKOFF + Duration::from_millis(50)
+            actor.reconnect_at.unwrap()
+                <= Instant::now() + MAX_BACKOFF + Duration::from_millis(250)
         );
     }
 
