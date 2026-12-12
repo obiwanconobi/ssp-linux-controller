@@ -11,6 +11,7 @@ pub struct SerialTransport {
     port: String,
     baud: u32,
     handle: Option<Box<dyn serialport::SerialPort>>,
+    last_timeout: Option<Duration>,
 }
 
 impl SerialTransport {
@@ -19,6 +20,7 @@ impl SerialTransport {
             port: port.into(),
             baud,
             handle: None,
+            last_timeout: None,
         }
     }
 }
@@ -34,6 +36,7 @@ impl Transport for SerialTransport {
             .open()
             .map_err(|error| ProtocolError::Io(format!("could not open {}: {error}", self.port)))?;
         self.handle = Some(handle);
+        self.last_timeout = None;
         Ok(())
     }
 
@@ -46,16 +49,18 @@ impl Transport for SerialTransport {
         let handle = self.handle.as_mut().ok_or(ProtocolError::NotConnected)?;
         handle
             .write_all(bytes)
-            .and_then(|_| handle.flush())
             .map_err(|error| ProtocolError::Io(format!("serial write failed: {error}")))
     }
 
     fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> Result<usize> {
         use std::io::Read;
         let handle = self.handle.as_mut().ok_or(ProtocolError::NotConnected)?;
-        handle
-            .set_timeout(timeout)
-            .map_err(|error| ProtocolError::Io(format!("could not set timeout: {error}")))?;
+        if self.last_timeout != Some(timeout) {
+            handle
+                .set_timeout(timeout)
+                .map_err(|error| ProtocolError::Io(format!("could not set timeout: {error}")))?;
+            self.last_timeout = Some(timeout);
+        }
         match handle.read(buffer) {
             Ok(count) => Ok(count),
             Err(error)
