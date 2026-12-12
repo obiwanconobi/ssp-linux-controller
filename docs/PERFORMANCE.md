@@ -581,3 +581,33 @@ coverage.
 - No hidden-window measurement; Wayland hidden pacing is inert (above).
 - The desktop binary was rebuilt at `58d0db9` with the committed UI dist; the
   simulator is the deterministic 2.4.4 fixture.
+
+## Phase 2 — UI rendering and startup
+
+Measured on the same `cachyos-x8664` host, shared `:0` display, Phase 2 build
+(`a85a0f9` + startup `2c845e1`). Single runs on a noisy desktop; treat as
+directional.
+
+| Metric | Plan 1 baseline | Phase 2 | Delta |
+|---|---:|---:|---:|
+| UI idle commit time (10 s) | 99.9 ms | 31.2 ms | −69% |
+| UI idle commits (10 s) | 21 | 20 | −1 (meters still tick) |
+| Knob-drag commit time (5 s) | 1494 ms | 1350 ms | −10% |
+| Knob-drag commits (5 s) | 228 | 220 | −4% |
+| EQ-drag commit time (5 s) | not captured | 604 ms | — |
+| EQ-drag long tasks | — | 0 | — |
+| S2 one-core CPU (30 s) | baseline run varied 27–31% | 2.36% | not directly comparable (load drift) |
+| S2 PSS median | baseline varied | 335 MB | not directly comparable |
+
+What changed: shell selectors now subscribe to primitives (App, StatusBar,
+TitleBar, BoardView, PresetRail); the pending Set and sortable context/handle
+props are stable so memoised pedal shells actually skip unchanged pedals; the
+meter rAF loop no longer restarts on every 2 Hz update; EQ curve paths are
+memoised on band values; and the TONE3000 keyring/serial enumeration moved off
+the launch path.
+
+Deferred in this phase (documented, not measured): the remaining Knob/PresetRail
+row memo work, RAF-throttled EQ drag writes and batched `setEqBands`, ancillary
+library/MIDI dialog work, update-check sharing/ETag caching, and the lazy
+dialog/icon bundle split. The Wayland `visibilitychange` limitation from Phase 1
+still applies (hidden low-cadence works on X11/Windows/macOS only).
