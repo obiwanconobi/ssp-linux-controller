@@ -298,6 +298,16 @@ fn keep_worst_failure(slot: &mut Option<ProtocolError>, error: ProtocolError) {
     }
 }
 
+/// How `request` folds response lines into the node cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineMerge {
+    /// Merge every node line into the existing store. Reads build on the cache.
+    Apply,
+    /// Only handle auth/token lines; the caller owns the store update. Used by
+    /// `browse_root`, which replaces the store from the whole response once.
+    SkipNodes,
+}
+
 impl Device {
     pub fn new(transport: impl Transport + 'static) -> Self {
         let transport = Box::new(transport);
@@ -433,6 +443,7 @@ impl Device {
                 Duration::from_millis(2_000),
                 Duration::from_millis(250),
                 false,
+                LineMerge::Apply,
             )?;
             if has_token_acceptance(&lines) {
                 self.authenticated = true;
@@ -462,6 +473,7 @@ impl Device {
             Duration::from_millis(2_000),
             Duration::from_millis(250),
             false,
+            LineMerge::Apply,
         )?;
         self.auth_nonce.clone().ok_or_else(|| {
             ProtocolError::AuthenticationRequired(
@@ -486,7 +498,7 @@ impl Device {
         F: Fn(&[ParsedLine]) -> bool,
     {
         if !self.auth_required {
-            return self.request(command, matcher, timeout, idle, false);
+            return self.request(command, matcher, timeout, idle, false, LineMerge::Apply);
         }
         let Some(password) = self.password.clone() else {
             self.authenticated = false;
@@ -505,6 +517,7 @@ impl Device {
                 timeout,
                 idle,
                 false,
+                LineMerge::Apply,
             )?;
             if has_token_rejection(&lines) {
                 self.authenticated = false;
@@ -582,7 +595,7 @@ impl Device {
         if let Ok(frame) = self.read_frame(Duration::from_millis(350), Duration::from_millis(150)) {
             let text = String::from_utf8_lossy(&frame);
             if let Ok(lines) = parse_message(&text) {
-                self.handle_lines(&lines)?;
+                self.handle_lines(&lines, LineMerge::Apply)?;
             }
         }
 
@@ -593,6 +606,7 @@ impl Device {
             Duration::from_millis(2_000),
             Duration::from_millis(250),
             false,
+            LineMerge::Apply,
         );
 
         // Reads remain available on a protected device. If the caller supplied
@@ -724,6 +738,7 @@ impl Device {
         timeout: Duration,
         idle: Duration,
         accept_empty: bool,
+        merge: LineMerge,
     ) -> Result<Vec<ParsedLine>, ProtocolError>
     where
         F: Fn(&[ParsedLine]) -> bool,
@@ -749,14 +764,18 @@ impl Device {
             let frame = self.read_frame(remaining, idle)?;
             let text = String::from_utf8_lossy(&frame);
             let lines = parse_message(&text)?;
-            self.handle_lines(&lines)?;
+            self.handle_lines(&lines, merge)?;
             if (accept_empty && lines.is_empty()) || matcher(&lines) {
                 return Ok(lines);
             }
         }
     }
 
-    fn handle_lines(&mut self, lines: &[ParsedLine]) -> Result<(), ProtocolError> {
+    fn handle_lines(
+        &mut self,
+        lines: &[ParsedLine],
+        merge: LineMerge,
+    ) -> Result<(), ProtocolError> {
         for line in lines {
             if line.is_token() {
                 // A token line means the device has a password. `n` is normal
@@ -769,6 +788,9 @@ impl Device {
                 if line.token_accepted() == Some(true) {
                     self.authenticated = true;
                 }
+                continue;
+            }
+            if merge == LineMerge::SkipNodes {
                 continue;
             }
             if !is_interesting_path(&line.path) {
@@ -821,6 +843,10 @@ impl Device {
             BROWSE_TIMEOUT,
             Duration::from_millis(500),
             false,
+            // The whole response becomes the new store below; merging every
+            // line into the old store first would duplicate the work and
+            // record intermediate values as changed paths.
+            LineMerge::SkipNodes,
         )?;
 
         let mut snapshot = indexmap::IndexMap::new();
@@ -837,7 +863,8 @@ impl Device {
                 .replace_from_pairs(snapshot.into_iter().collect())?;
             Ok(self.nodes.len())
         } else {
-            // Values-only fallback: merge into the existing tree instead.
+            // Values-only fallback: merge into the existing tree instead. The
+            // request skipped node merges, so this is the only pass.
             for line in &lines {
                 if let Some(object) = line.object() {
                     if is_interesting_path(&line.path) && line.command.is_none() {
@@ -857,6 +884,7 @@ impl Device {
             Duration::from_millis(2_000),
             Duration::from_millis(200),
             true,
+            LineMerge::Apply,
         )
     }
 
@@ -873,6 +901,7 @@ impl Device {
             timeout,
             Duration::from_millis(250),
             false,
+            LineMerge::Apply,
         )
     }
 
@@ -3479,6 +3508,83 @@ mod tests {
         assert!(matches!(error, ProtocolError::Io(_)), "{error}");
     }
 
+    /// A `browse root` reply with enough typed rows for `browse_root` to
+    /// replace the cache instead of falling back to a merge. Only the master
+    /// volume varies between calls.
+    fn browse_reply(volume: f64) -> String {
+        [
+            r#"root:{"type":"item"}"#.to_string(),
+            format!(
+                r#"root\app\output\vol:{{"type":"float","value":{volume},"min":0.0,"max":100.0}}"#
+            ),
+            r#"root\app\gate:{"type":"item","item_type":"block"}"#.to_string(),
+            r#"root\app\drive:{"type":"item","item_type":"block"}"#.to_string(),
+            r#"root\app\comp:{"type":"item","item_type":"block"}"#.to_string(),
+            r#"root\app\delay:{"type":"item","item_type":"block"}"#.to_string(),
+            r#"root\app\reverb:{"type":"item","item_type":"block"}"#.to_string(),
+            r#"root\app\amp:{"type":"item","item_type":"block"}"#.to_string(),
+            r#"root\app\eq:{"type":"item","item_type":"block"}"#.to_string(),
+            r#"root\sys\_name:{"value":"StompStation PRO"}"#.to_string(),
+            r#"root\app\preset:{"type":"plist","value":"Preset A"}"#.to_string(),
+        ]
+        .join("\r\n")
+    }
+
+    #[test]
+    fn browse_root_merges_a_refreshed_response_once() {
+        // The second reply repeats the master-volume row: the first row carries
+        // an intermediate value, the second restores the cached one. Merging
+        // each line into the existing store and then replacing it records the
+        // intermediate value as a change; a single merge into the fresh store
+        // sees no net difference.
+        let restored_row =
+            r#"root\app\output\vol:{"type":"float","value":50,"min":0.0,"max":100.0}"#;
+        let repeated = format!("{}\r\n{restored_row}", browse_reply(72.0));
+        let steps = vec![
+            Step::new(command::browse_root(), reply(browse_reply(50.0))),
+            Step::new(command::browse_root(), reply(repeated)),
+            Step::new(command::browse_root(), reply(browse_reply(72.0))),
+        ];
+        let mut device = Device::new(ScriptedTransport::new(steps));
+        device.transport.open().unwrap();
+
+        assert_eq!(device.browse_root().unwrap(), 11);
+        let _ = device.take_changed();
+
+        let revision = device.store_revision();
+        assert_eq!(device.browse_root().unwrap(), 11);
+
+        assert_eq!(
+            device.nodes().value_f64(r"root\app\output\vol"),
+            Some(50.0),
+            "the store must equal the parsed response (last row wins)"
+        );
+        assert_eq!(
+            device.take_changed(),
+            Vec::<String>::new(),
+            "intermediate rows of one response are not real differences"
+        );
+        assert_eq!(
+            device.store_revision() - revision,
+            0,
+            "a browse response is not merged once per line before the replacement"
+        );
+
+        // A real difference is still reported exactly once.
+        assert_eq!(device.browse_root().unwrap(), 11);
+        assert_eq!(
+            device.take_changed(),
+            vec![r"root\app\output\vol".to_string()],
+            "only paths whose values differ are reported as changed"
+        );
+        assert_eq!(
+            device.store_revision() - revision,
+            1,
+            "one changed path moves the store revision once"
+        );
+        assert_eq!(device.nodes().value_f64(r"root\app\output\vol"), Some(72.0));
+    }
+
     /// Wraps a [`ScriptedTransport`] so a test can inspect what was written
     /// after the transport has been boxed inside [`Device`].
     struct RecordingScripted {
@@ -5365,7 +5471,10 @@ mod tests {
         assert!(!device.auth_status().required);
 
         device
-            .handle_lines(&parse_message("token AABBCCDDEEFF0011 n\r\n").unwrap())
+            .handle_lines(
+                &parse_message("token AABBCCDDEEFF0011 n\r\n").unwrap(),
+                LineMerge::Apply,
+            )
             .unwrap();
         assert_eq!(
             device.auth_status(),
@@ -5377,7 +5486,10 @@ mod tests {
         assert_eq!(device.auth_nonce.as_deref(), Some("AABBCCDDEEFF0011"));
 
         device
-            .handle_lines(&parse_message("token AABBCCDDEEFF0011 y\r\n").unwrap())
+            .handle_lines(
+                &parse_message("token AABBCCDDEEFF0011 y\r\n").unwrap(),
+                LineMerge::Apply,
+            )
             .unwrap();
         assert!(device.auth_status().authenticated);
     }
