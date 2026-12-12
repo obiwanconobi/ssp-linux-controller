@@ -52,8 +52,12 @@ impl Transport for TcpTransport {
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
                     let socket = SockRef::from(&stream);
                     let _ = socket.set_keepalive(true);
-                    let _ = socket
-                        .set_tcp_keepalive(&TcpKeepalive::new().with_time(Duration::from_secs(15)));
+                    let _ = socket.set_tcp_keepalive(
+                        &TcpKeepalive::new()
+                            .with_time(Duration::from_secs(15))
+                            .with_interval(Duration::from_secs(5))
+                            .with_retries(3),
+                    );
                     self.stream = Some(stream);
                     self.last_read_timeout = None;
                     return Ok(());
