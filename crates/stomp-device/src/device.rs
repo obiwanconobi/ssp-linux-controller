@@ -3551,6 +3551,14 @@ mod tests {
         assert!(matches!(error, ProtocolError::Io(_)), "{error}");
     }
 
+    #[test]
+    fn connect_probe_rejects_a_port_that_cannot_answer() {
+        let mut device = Device::new(DeadTransport);
+        let error = device.connect_probe().unwrap_err();
+        assert!(matches!(error, ProtocolError::Io(_)), "{error}");
+        assert!(!device.is_connected());
+    }
+
     /// A `browse root` reply with enough typed rows for `browse_root` to
     /// replace the cache instead of falling back to a merge. Only the master
     /// volume varies between calls.
