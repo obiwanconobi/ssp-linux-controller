@@ -752,6 +752,11 @@ impl Device {
             let count = self.transport.read(&mut buffer, wait)?;
             if count > 0 {
                 self.rx.push(&buffer[..count]);
+                if self.rx.overflowed() {
+                    return Err(ProtocolError::Protocol(
+                        "device response exceeds the maximum frame size".into(),
+                    ));
+                }
                 last_data = Instant::now();
                 if let Some(frame) = self.rx.take_message() {
                     return Ok(frame);

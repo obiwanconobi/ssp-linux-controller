@@ -197,7 +197,8 @@ pub fn decode_downloaded_model(
             kind.label()
         )));
     }
-    let mut decoder = GzDecoder::new(compressed);
+    let slot_size = kind.default_slot_size();
+    let mut decoder = GzDecoder::new(compressed).take((slot_size + 1) as u64);
     let mut raw = Vec::new();
     decoder.read_to_end(&mut raw).map_err(|error| {
         ProtocolError::InvalidRequest(format!(
@@ -205,6 +206,12 @@ pub fn decode_downloaded_model(
             kind.label()
         ))
     })?;
+    if raw.len() > slot_size {
+        return Err(ProtocolError::InvalidRequest(format!(
+            "{} download expands beyond the {slot_size} byte slot",
+            kind.label()
+        )));
+    }
     while raw.last().is_some_and(|byte| *byte == 0) {
         raw.pop();
     }
@@ -645,6 +652,9 @@ pub fn decode_ir(wav: &[u8]) -> Result<Vec<f32>, ProtocolError> {
     macro_rules! collect {
         ($ty:ty, $scale:expr) => {{
             for (frame, sample) in reader.samples::<$ty>().enumerate() {
+                if samples.len() >= IR_LENGTH {
+                    break;
+                }
                 let sample = sample.map_err(|error| {
                     ProtocolError::InvalidRequest(format!("invalid WAV sample: {error}"))
                 })?;
@@ -662,6 +672,9 @@ pub fn decode_ir(wav: &[u8]) -> Result<Vec<f32>, ProtocolError> {
         32 => {
             if spec.sample_format == hound::SampleFormat::Float {
                 for (frame, sample) in reader.samples::<f32>().enumerate() {
+                    if samples.len() >= IR_LENGTH {
+                        break;
+                    }
                     let sample = sample.map_err(|error| {
                         ProtocolError::InvalidRequest(format!("invalid WAV sample: {error}"))
                     })?;

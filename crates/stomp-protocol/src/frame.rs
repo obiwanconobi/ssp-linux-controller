@@ -148,9 +148,12 @@ pub fn detect_token(lines: &[ParsedLine]) -> Option<bool> {
 /// Frames terminate with NUL, but some firmware replies omit it. The caller can
 /// use [`FrameBuffer::take_pending`] after an idle timeout, exactly like the
 /// Python client.
+pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Debug, Default, Clone)]
 pub struct FrameBuffer {
     bytes: Vec<u8>,
+    overflowed: bool,
 }
 
 impl FrameBuffer {
@@ -159,7 +162,15 @@ impl FrameBuffer {
     }
 
     pub fn push(&mut self, data: &[u8]) {
+        if self.bytes.len().saturating_add(data.len()) > MAX_FRAME_BYTES {
+            self.overflowed = true;
+            return;
+        }
         self.bytes.extend_from_slice(data);
+    }
+
+    pub fn overflowed(&self) -> bool {
+        self.overflowed
     }
 
     pub fn is_empty(&self) -> bool {
@@ -172,6 +183,7 @@ impl FrameBuffer {
 
     pub fn clear(&mut self) {
         self.bytes.clear();
+        self.overflowed = false;
     }
 
     /// Return the first NUL-terminated frame, if one is buffered.
@@ -278,6 +290,16 @@ mod tests {
     fn splits_at_first_colon_only() {
         let lines = parse_message(r#"root\app\preset:{"value":"a:b:c"}"#).unwrap();
         assert_eq!(lines[0].value["value"], "a:b:c");
+    }
+
+    #[test]
+    fn oversized_frame_buffer_is_flagged() {
+        let mut buffer = FrameBuffer::new();
+        buffer.push(&vec![b'x'; MAX_FRAME_BYTES + 1]);
+        assert!(buffer.overflowed());
+        assert!(buffer.is_empty());
+        buffer.clear();
+        assert!(!buffer.overflowed());
     }
 
     #[test]
