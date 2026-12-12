@@ -72,24 +72,50 @@ pub struct DiscoveredDevice {
     pub valid: bool,
 }
 
+/// One daemon per process. Recreated only if it failed to start.
+#[cfg(feature = "mdns")]
+static MDNS_DAEMON: std::sync::OnceLock<std::sync::Mutex<Option<mdns_sd::ServiceDaemon>>> =
+    std::sync::OnceLock::new();
+
 /// Browse `_http._tcp` for a verified `voidx` service. Returns an empty list
 /// when mDNS is unavailable or nothing is found; callers fall back to USB.
+///
+/// One daemon is reused for the process lifetime; repeated boot/sheet/settings
+/// scans no longer create a socket and thread each time. The scan returns after
+/// the first valid device plus a short grace window so a second service is not
+/// missed, and results are deduplicated by host:port.
 #[cfg(feature = "mdns")]
 pub fn discover_mdns(timeout: std::time::Duration) -> Vec<DiscoveredDevice> {
     use mdns_sd::{ServiceDaemon, ServiceEvent};
+    use std::collections::HashSet;
+    use std::sync::Mutex;
     use std::time::Instant;
 
-    let Ok(daemon) = ServiceDaemon::new() else {
+    let cell = MDNS_DAEMON.get_or_init(|| Mutex::new(ServiceDaemon::new().ok()));
+    let Ok(guard) = cell.lock() else {
+        return Vec::new();
+    };
+    let Some(daemon) = guard.as_ref() else {
         return Vec::new();
     };
     let Ok(receiver) = daemon.browse("_http._tcp.local.") else {
         return Vec::new();
     };
     let deadline = Instant::now() + timeout;
+    let mut grace_deadline: Option<Instant> = None;
+    let mut seen = HashSet::new();
     let mut found = Vec::new();
-    while Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        match receiver.recv_timeout(remaining) {
+    loop {
+        let now = Instant::now();
+        let until = match grace_deadline {
+            Some(grace) if grace <= now => break,
+            Some(grace) => grace.min(deadline),
+            None => deadline,
+        };
+        if now >= until {
+            break;
+        }
+        match receiver.recv_timeout(until.saturating_duration_since(now)) {
             Ok(ServiceEvent::ServiceResolved(info)) => {
                 let txt_id = info.get_property_val_str("id").unwrap_or_default();
                 let Some(host) = info
@@ -100,6 +126,10 @@ pub fn discover_mdns(timeout: std::time::Duration) -> Vec<DiscoveredDevice> {
                 else {
                     continue;
                 };
+                let port = info.get_port();
+                if !seen.insert((host.clone(), port)) {
+                    continue;
+                }
                 let device = DiscoveredDevice {
                     service: info.get_fullname().trim_end_matches('.').to_string(),
                     name: info
@@ -107,22 +137,32 @@ pub fn discover_mdns(timeout: std::time::Duration) -> Vec<DiscoveredDevice> {
                         .unwrap_or_else(|| info.get_hostname().trim_end_matches('.'))
                         .to_string(),
                     host,
-                    port: info.get_port(),
+                    port,
                     mac: info.get_property_val_str("mac").map(str::to_string),
                     valid: txt_id.to_ascii_lowercase().contains("voidx"),
                 };
-                if !found.iter().any(|existing: &DiscoveredDevice| {
-                    existing.host == device.host && existing.port == device.port
-                }) {
-                    found.push(device);
+                if device.valid && grace_deadline.is_none() {
+                    grace_deadline = Some(Instant::now() + std::time::Duration::from_millis(250));
                 }
+                found.push(device);
             }
             Ok(_) => {}
             Err(_) => break,
         }
     }
-    let _ = daemon.shutdown();
     found
+}
+
+/// Release the shared mDNS daemon (app exit / tests). Safe to call repeatedly.
+#[cfg(feature = "mdns")]
+pub fn shutdown_discovery() {
+    if let Some(cell) = MDNS_DAEMON.get() {
+        if let Ok(mut guard) = cell.lock() {
+            if let Some(daemon) = guard.take() {
+                let _ = daemon.shutdown();
+            }
+        }
+    }
 }
 
 #[cfg(not(feature = "mdns"))]
