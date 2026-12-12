@@ -717,7 +717,7 @@ impl Actor {
                     PollEmission::Full => {
                         let snapshot = self.device.as_ref().map(Device::state);
                         if let Some(snapshot) = snapshot {
-                            self.emit_snapshot(snapshot, store_revision);
+                            self.emit_snapshot(snapshot, store_revision, true);
                         }
                     }
                     PollEmission::MetersOnly | PollEmission::NoChange => {
@@ -1312,7 +1312,7 @@ impl Actor {
             // new store happens to share the old revision.
             self.last_store_revision = FORCE_REVISION;
             let store_revision = device.store_revision();
-            self.emit_snapshot(device.state(), store_revision);
+            self.emit_snapshot(device.state(), store_revision, true);
         }
         if !self.perf_first_snapshot_logged {
             crate::perf_log("first-snapshot");
@@ -1994,34 +1994,49 @@ impl Actor {
             .is_some_and(|device| device.transport_description().starts_with("network"))
     }
 
-    /// Stamp a snapshot using the live device's store revision and connection
-    /// state. Used by every reply/refresh/write path.
+    /// Stamp a snapshot for a non-tick reply path (refresh, write replies,
+    /// get_snapshot, ...). This path drains the change list itself so the next
+    /// poll does not repeat the same change, and so a meter-only movement
+    /// cannot be mistaken for a board change.
     fn stamp(&mut self, snapshot: DeviceSnapshot) -> DeviceSnapshot {
-        let (store_revision, connected) = match self.device.as_ref() {
-            Some(device) => (device.store_revision(), true),
+        let auth_changed = snapshot.auth != self.last_auth;
+        let (store_revision, non_meter_changed, connected) = match self.device.as_mut() {
+            Some(device) => {
+                let non_meter_changed = device
+                    .take_changed()
+                    .iter()
+                    .any(|path| !is_meter_path(path));
+                (device.store_revision(), non_meter_changed, true)
+            }
             // No live device: nothing this actor can observe has a store, so
             // fall back to the snapshot's own revision (0 in tests).
-            None => (snapshot.revision, false),
+            None => (snapshot.revision, false, false),
         };
-        let auth_changed = snapshot.auth != self.last_auth;
-        self.stamp_with(snapshot, store_revision, connected, auth_changed)
+        self.stamp_with(
+            snapshot,
+            store_revision,
+            connected,
+            auth_changed,
+            non_meter_changed,
+        )
     }
 
-    /// Bump the snapshot revision only when the store revision, the connection
+    /// Bump the snapshot revision only when a non-meter value, the connection
     /// state, or authentication actually changed. The revision never moves for
-    /// a meter-only poll.
+    /// a meter-only poll or refresh, even though meter nodes advance the store
+    /// revision. `last_store_revision` is always acknowledged so a later stamp
+    /// cannot re-bump on the same movement.
     fn stamp_with(
         &mut self,
         mut snapshot: DeviceSnapshot,
         store_revision: u64,
         connected: bool,
         auth_changed: bool,
+        non_meter_changed: bool,
     ) -> DeviceSnapshot {
         let forced = self.last_store_revision == FORCE_REVISION;
-        let changed = forced
-            || store_revision != self.last_store_revision
-            || connected != self.last_connected
-            || auth_changed;
+        let changed =
+            forced || non_meter_changed || connected != self.last_connected || auth_changed;
         if changed {
             self.revision = self.revision.saturating_add(1).max(1);
         }
@@ -2032,10 +2047,24 @@ impl Actor {
         snapshot
     }
 
-    fn emit_snapshot(&mut self, snapshot: DeviceSnapshot, store_revision: u64) {
+    /// Emit a full snapshot. `non_meter_changed` is explicit: the tick path
+    /// already drained and classified the change list, so emit must not drain
+    /// it a second time.
+    fn emit_snapshot(
+        &mut self,
+        snapshot: DeviceSnapshot,
+        store_revision: u64,
+        non_meter_changed: bool,
+    ) {
         let connected = self.device.is_some();
         let auth_changed = snapshot.auth != self.last_auth;
-        let snapshot = self.stamp_with(snapshot, store_revision, connected, auth_changed);
+        let snapshot = self.stamp_with(
+            snapshot,
+            store_revision,
+            connected,
+            auth_changed,
+            non_meter_changed,
+        );
         self.last_snapshot = Some(snapshot.clone());
         self.emit("device://snapshot", snapshot.clone());
         // Mirror the meters once so a bar that changes between now and the
@@ -2508,6 +2537,18 @@ mod tests {
     }
 
     #[test]
+    fn meter_paths_stay_meters_only_even_when_the_store_revision_moves() {
+        // Trap: a revision-first classifier returns Full here because meter
+        // nodes advance the store revision. Meter paths must win, or a manual
+        // refresh after a meter-only change would bump the snapshot revision.
+        let changed = vec![
+            r"root\sys\_meters\_in0".to_string(),
+            r"root\sys\_meters\_out1".to_string(),
+        ];
+        assert_eq!(poll_emission(&changed, 6, 5), PollEmission::MetersOnly);
+    }
+
+    #[test]
     fn a_board_path_forces_a_full_snapshot() {
         let changed = vec![r"root\app\amp\gain".to_string()];
         assert_eq!(poll_emission(&changed, 6, 5), PollEmission::Full);
@@ -2526,9 +2567,10 @@ mod tests {
         actor.last_connected = true;
         let mut snapshot = test_snapshot();
         snapshot.revision = 0;
-        let same = actor.stamp_with(snapshot.clone(), 10, true, false);
+        // A store-revision move with no non-meter change must not bump.
+        let same = actor.stamp_with(snapshot.clone(), 11, true, false, false);
         assert_eq!(same.revision, 4);
-        let changed = actor.stamp_with(snapshot, 11, true, false);
+        let changed = actor.stamp_with(snapshot, 12, true, false, true);
         assert_eq!(changed.revision, 5);
     }
 
@@ -2548,20 +2590,82 @@ mod tests {
 
     #[test]
     fn meters_do_not_bump_the_revision_but_state_changes_do() {
-        // Revised for change-only snapshots: the node-store revision, not the
-        // snapshot body, is the change oracle. Meter values differ but the
-        // store revision is unchanged, so the revision holds; a store-revision
-        // bump (a non-meter value changed) moves it.
+        // A non-meter change signal — not the snapshot body, and not the raw
+        // store revision (meter nodes advance that too) — drives the bump.
+        // Meter values differ with no non-meter path changed, so the revision
+        // holds; a non-meter change moves it.
         let mut actor = test_actor();
-        let first = actor.stamp_with(DeviceSnapshot::default(), 7, true, false);
+        let first = actor.stamp_with(DeviceSnapshot::default(), 7, true, false, true);
         assert_eq!(first.revision, 1);
 
         let mut meters_only = DeviceSnapshot::default();
         meters_only.meters.input = [-20.0, -21.0];
         meters_only.meters.output = [-10.0, -11.0];
-        assert_eq!(actor.stamp_with(meters_only, 7, true, false).revision, 1);
+        assert_eq!(
+            actor
+                .stamp_with(meters_only, 8, true, false, false)
+                .revision,
+            1
+        );
 
-        let changed = actor.stamp_with(DeviceSnapshot::default(), 8, true, false);
+        let changed = actor.stamp_with(DeviceSnapshot::default(), 9, true, false, true);
+        assert_eq!(changed.revision, 2);
+    }
+
+    #[test]
+    fn a_meter_only_device_change_does_not_bump_the_revision() {
+        let mut actor = test_actor();
+        actor.device = Some(scripted_device(vec![
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\sys\_meters\_in0", -20.0)]),
+            ),
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\sys\_meters\_in0", -21.0)]),
+            ),
+        ]));
+
+        actor.device.as_mut().unwrap().read_root().unwrap();
+        let snapshot = actor.device.as_ref().unwrap().state();
+        let first = actor.stamp(snapshot);
+        assert_eq!(first.revision, 1);
+        let stamped_revision = actor.last_store_revision;
+
+        // Only a meter leaf changed: the store revision moves, the actor
+        // revision must not.
+        actor.device.as_mut().unwrap().read_root().unwrap();
+        assert_ne!(
+            actor.device.as_ref().unwrap().store_revision(),
+            stamped_revision
+        );
+        let snapshot = actor.device.as_ref().unwrap().state();
+        let same = actor.stamp(snapshot);
+        assert_eq!(same.revision, 1);
+    }
+
+    #[test]
+    fn a_board_device_change_bumps_the_revision() {
+        let mut actor = test_actor();
+        actor.device = Some(scripted_device(vec![
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\app\amp\gain", 5.0)]),
+            ),
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\app\amp\gain", 7.2)]),
+            ),
+        ]));
+
+        actor.device.as_mut().unwrap().read_root().unwrap();
+        let snapshot = actor.device.as_ref().unwrap().state();
+        let first = actor.stamp(snapshot);
+        assert_eq!(first.revision, 1);
+
+        actor.device.as_mut().unwrap().read_root().unwrap();
+        let snapshot = actor.device.as_ref().unwrap().state();
+        let changed = actor.stamp(snapshot);
         assert_eq!(changed.revision, 2);
     }
 
@@ -2918,6 +3022,25 @@ mod tests {
 
     fn test_snapshot() -> DeviceSnapshot {
         DeviceSnapshot::default()
+    }
+
+    fn scripted_device(steps: Vec<Step>) -> Device {
+        let mut transport = ScriptedTransport::new(steps);
+        transport.open().unwrap();
+        Device::new(transport)
+    }
+
+    /// Build a `read root` reply frame for the given node values.
+    fn root_reply(values: &[(&str, f64)]) -> Vec<u8> {
+        let mut text = String::new();
+        for (path, value) in values {
+            text.push_str(&format!(
+                "{path}:{}\n",
+                serde_json::json!({ "type": "item", "value": value })
+            ));
+        }
+        text.push('\0');
+        text.into_bytes()
     }
 
     fn test_actor() -> Actor {
