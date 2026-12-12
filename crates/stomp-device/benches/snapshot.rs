@@ -6,7 +6,7 @@
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use stomp_device::midi::midi_view;
-use stomp_device::snapshot::{capabilities, input_view, library_lists, DeviceSnapshot};
+use stomp_device::snapshot::{capabilities, library_lists, DeviceSnapshot};
 use stomp_protocol::NodeStore;
 
 fn fixture_store() -> NodeStore {
@@ -14,30 +14,21 @@ fn fixture_store() -> NodeStore {
         .expect("node fixture parses")
 }
 
-fn fixture_snapshot(store: &NodeStore) -> DeviceSnapshot {
+fn fixture_snapshot() -> DeviceSnapshot {
     #[derive(serde::Deserialize)]
     struct Fixture {
         snapshot: DeviceSnapshot,
     }
-    let mut fixture: serde_json::Value = serde_json::from_str(include_str!(
+    let fixture: Fixture = serde_json::from_str(include_str!(
         "../../../fixtures/snapshots/simulator-2.4.4.json"
     ))
     .expect("snapshot fixture parses");
-    // The committed snapshot was captured before `input` was part of the
-    // snapshot. Derive it from the same node fixture so the payload measured
-    // here is the one the app emits today; the fixture file stays untouched.
-    fixture["snapshot"]
-        .as_object_mut()
-        .expect("fixture has a snapshot object")
-        .entry("input")
-        .or_insert_with(|| serde_json::to_value(input_view(store)).expect("input view serialises"));
-    let fixture: Fixture = serde_json::from_value(fixture).expect("snapshot fixture parses");
     fixture.snapshot
 }
 
 fn benches(c: &mut Criterion) {
     let store = fixture_store();
-    let snapshot = fixture_snapshot(&store);
+    let snapshot = fixture_snapshot();
     let chain = &snapshot.chain;
 
     c.bench_function("library_lists", |b| {

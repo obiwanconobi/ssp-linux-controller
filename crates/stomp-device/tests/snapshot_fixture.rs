@@ -1,9 +1,8 @@
 //! Characterisation tests for the committed fixtures and the write wire format.
 //!
 //! These tests pin current behaviour: the derived snapshot views must match the
-//! committed simulator snapshot where that snapshot still describes the same
-//! surface, and the four UI write paths must emit exactly the bytes the
-//! firmware already receives.
+//! committed simulator snapshot, and the four UI write paths must emit exactly
+//! the bytes the firmware already receives.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,41 +10,18 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::json;
 
-use stomp_device::midi::{midi_view, MidiView};
+use stomp_device::midi::midi_view;
 use stomp_device::snapshot::{
-    capabilities, eq_view, input_view, library_lists, master_view, meters, Capabilities, ChainView,
-    EqView, InputView, LibraryList, MasterView, Meters,
+    capabilities, eq_view, input_view, library_lists, master_view, meters, DeviceSnapshot,
 };
 use stomp_device::{ChainEdit, Device};
 use stomp_protocol::router::chain_blocks;
 use stomp_protocol::{NodeStore, ProtocolError};
 use stomp_transport::Transport;
 
-/// Local view of the committed snapshot.
-///
-/// The committed `simulator-2.4.4` capture predates the `input` (and `midi`)
-/// fields, so it cannot be deserialised as `DeviceSnapshot` directly because
-/// `DeviceSnapshot::input` has no `#[serde(default)]`. This local struct keeps
-/// those two sections optional instead of editing the fixture. The missing
-/// input is filled from [`input_view`], which is the value the same node store
-/// would have produced when the snapshot was captured.
 #[derive(Deserialize)]
 struct SnapshotFixture {
-    snapshot: CommittedSnapshot,
-}
-
-#[derive(Deserialize)]
-struct CommittedSnapshot {
-    #[serde(default)]
-    input: Option<InputView>,
-    #[serde(default)]
-    midi: MidiView,
-    lists: Vec<LibraryList>,
-    master: MasterView,
-    eq: Option<EqView>,
-    meters: Meters,
-    capabilities: Capabilities,
-    chain: ChainView,
+    snapshot: DeviceSnapshot,
 }
 
 fn node_store() -> NodeStore {
@@ -53,160 +29,31 @@ fn node_store() -> NodeStore {
         .expect("node fixture parses")
 }
 
-fn committed_snapshot() -> CommittedSnapshot {
-    let fixture: SnapshotFixture = serde_json::from_str(include_str!(
-        "../../../fixtures/snapshots/simulator-2.4.4.json"
-    ))
-    .expect("committed snapshot parses with optional input/midi");
-    fixture.snapshot
-}
-
 #[test]
 fn derived_views_match_the_committed_simulator_snapshot() {
     let store = node_store();
-    let expected = committed_snapshot();
+    let expected: SnapshotFixture = serde_json::from_str(include_str!(
+        "../../../fixtures/snapshots/simulator-2.4.4.json"
+    ))
+    .expect("committed snapshot parses");
+    let expected = expected.snapshot;
 
+    assert_eq!(library_lists(&store), expected.lists, "capture lists");
+    assert_eq!(master_view(&store), expected.master, "master view");
+    assert_eq!(input_view(&store), expected.input, "input view");
     assert_eq!(eq_view(&store), expected.eq, "global EQ");
     assert_eq!(meters(&store), expected.meters, "meters");
+    assert_eq!(
+        midi_view(&store, &expected.chain),
+        expected.midi,
+        "MIDI view"
+    );
     assert_eq!(
         capabilities(&store, &expected.chain),
         expected.capabilities,
         "capabilities"
     );
-
-    // The fixture has no `input` section; the equivalent value derived from
-    // the node store is what the capture would have contained.
-    let expected_input = expected.input.unwrap_or_else(|| input_view(&store));
-    assert_eq!(input_view(&store), expected_input, "input view");
-}
-
-/// The committed simulator snapshot predates several later additions to the
-/// view models, while the node fixture was captured from the current
-/// simulator. Both fixtures are left untouched (controller ruling), so this
-/// test pins each fixture's actual documented shape rather than pretending
-/// they are byte-identical captures.
-#[test]
-fn derived_views_pin_the_current_simulator_shape() {
-    let store = node_store();
-    let expected = committed_snapshot();
-
-    // Master volume and tempo are unchanged.
-    let master = master_view(&store);
-    assert_eq!(master.volume, expected.master.volume);
-    assert_eq!(master.tempo, expected.master.tempo);
-
-    // The current derivation prefers the 2.5.3 `pst\level` spelling and
-    // exposes the per-preset LED colour; the committed fixture still records
-    // the older `pst\lvl` level with no colour.
-    let level = master.preset_level.expect("preset level");
-    assert_eq!(level.id, r"root\app\output\pst\level");
-    assert_eq!(level.value, 0.0);
-    assert_eq!(level.min, -20.0);
-    assert_eq!(level.max, 20.0);
-    let colour = master.preset_color.expect("preset colour");
-    assert_eq!(colour.value, "00AA00");
-    assert_eq!(
-        expected
-            .master
-            .preset_level
-            .as_ref()
-            .map(|value| value.id.as_str()),
-        Some(r"root\app\output\pst\lvl")
-    );
-    assert!(expected.master.preset_color.is_none());
-
-    // The committed fixture documents nine chain blocks. The current
-    // derivation adds a `control_revision` hash, so compare every stable
-    // field and assert the new field is populated.
-    let blocks = chain_blocks(&store);
-    assert_eq!(blocks.len(), expected.chain.blocks.len());
-    for (derived, committed) in blocks.iter().zip(expected.chain.blocks.iter()) {
-        assert_eq!(derived.path, committed.path);
-        assert_eq!(derived.label, committed.label);
-        assert_eq!(derived.family, committed.family);
-        assert_eq!(derived.on, committed.on);
-        assert_eq!(derived.on_path, committed.on_path);
-        assert_eq!(
-            committed.control_revision, 0,
-            "the committed fixture predates control_revision"
-        );
-    }
-    assert!(blocks.iter().all(|block| block.control_revision != 0));
-
-    // The committed fixture documents four capture lists (fixtures/README).
-    // The current simulator exposes six: the parametric drive list and the
-    // VXAMP list were added later. Slot names for the four shared lists are
-    // unchanged.
-    let lists = library_lists(&store);
-    assert_eq!(
-        expected
-            .lists
-            .iter()
-            .map(|list| list.path.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            r"root\nam_amp",
-            r"root\pnam_list",
-            r"root\nam_drive",
-            r"root\ir_list",
-        ]
-    );
-    assert_eq!(
-        lists
-            .iter()
-            .map(|list| list.path.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            r"root\nam_amp",
-            r"root\pnam_list",
-            r"root\nam_drive",
-            r"root\pnam_drive",
-            r"root\ir_list",
-            r"root\vxamp_list",
-        ]
-    );
-    for committed in &expected.lists {
-        let derived = lists
-            .iter()
-            .find(|list| list.path == committed.path)
-            .unwrap_or_else(|| panic!("derived list {}", committed.path));
-        assert_eq!(derived.label, committed.label);
-        assert_eq!(derived.kind, committed.kind);
-        assert_eq!(derived.slot_size, committed.slot_size);
-        assert_eq!(
-            derived
-                .slots
-                .iter()
-                .map(|slot| slot.name.as_str())
-                .collect::<Vec<_>>(),
-            committed
-                .slots
-                .iter()
-                .map(|slot| slot.name.as_str())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    // `used_by` and dual-lane active flags are newer than the committed
-    // fixture; pin their current values so a regression is visible.
-    let nam = lists
-        .iter()
-        .find(|list| list.path == r"root\nam_amp")
-        .expect("NAM list");
-    assert_eq!(nam.active_slot, Some(0));
-    assert_eq!(nam.slots[0].used_by, vec![3]);
-    assert!(nam.slots[1].active, "the second NAM lane is live");
-
-    // The fixture predates the MIDI view entirely (`#[serde(default)]` gives
-    // an empty view). Pin the current derived shape.
-    assert_eq!(expected.midi, MidiView::default());
-    let midi = midi_view(&store, &expected.chain);
-    assert_eq!(midi.channel.as_ref().map(|channel| channel.value), Some(0));
-    assert_eq!(midi.pc_map.as_ref().map(|map| map.entries.len()), Some(60));
-    assert_eq!(midi.controllers.len(), 6);
-    assert_eq!(midi.link_targets.len(), 40);
-    assert_eq!(midi.fixed_cc.len(), 22);
-    assert_eq!(midi.clock.as_ref().map(|clock| clock.active), Some(false));
+    assert_eq!(chain_blocks(&store), expected.chain.blocks, "chain blocks");
 }
 
 // ---- write-byte characterisation -------------------------------------------
@@ -330,10 +177,10 @@ fn ui_writes_emit_the_existing_wire_bytes() {
     device.edit_chain(ChainEdit::Clear).expect("edit chain");
 
     let writes = writes.lock().unwrap();
-    assert!(
-        writes.len() >= 5,
-        "expected browse root plus four writes, got {}",
-        writes.len()
+    assert_eq!(
+        writes.len(),
+        5,
+        "expected browse root plus exactly four writes"
     );
     assert_eq!(writes[0], b"browse root\r\n\0");
     assert_eq!(
@@ -362,6 +209,7 @@ fn set_block_writes_off_as_the_same_command_with_off() {
         .expect("set block off");
 
     let writes = writes.lock().unwrap();
+    assert_eq!(writes.len(), 2, "expected browse root plus one write");
     assert_eq!(
         writes[1], b"write root\\app\\drive\\on_off:{\"value\":\"OFF\"}\r\n\0",
         "set_block off wire bytes"

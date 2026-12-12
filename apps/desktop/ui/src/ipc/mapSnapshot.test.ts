@@ -98,7 +98,9 @@ describe('mapSnapshot', () => {
     expect(mapped.eqEnabled).toBe(true);
     expect(mapped.master.volume).toBe(72);
     expect(mapped.master.tempo).toBe(120);
-    expect(mapped.master.presetLevel).toBe(1.5);
+    // The regenerated simulator fixture exposes the current `pst\level`
+    // preset level, which is 0.0 dB at its default.
+    expect(mapped.master.presetLevel).toBe(0);
     expect(mapped.master.presetLevelAvailable).toBe(true);
     expect(mapped.preset.favorites).toEqual(['Match Brave Chorus']);
     expect(mapped.preset.recent).toEqual(['Dumble Clean']);
@@ -533,7 +535,9 @@ describe('mapMidi', () => {
   });
 
   it('returns an empty MIDI state when the snapshot has no midi', () => {
-    const midi = mapMidi(fixture.snapshot);
+    const snapshot = structuredClone(fixture.snapshot);
+    delete snapshot.midi;
+    const midi = mapMidi(snapshot);
     expect(midi.channel).toBeNull();
     expect(midi.pcMap).toBeNull();
     expect(midi.controllers).toEqual([]);

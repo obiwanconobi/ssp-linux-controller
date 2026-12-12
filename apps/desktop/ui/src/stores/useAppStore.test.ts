@@ -162,6 +162,13 @@ describe('device connection integration', () => {
       ...info,
       auth: { required: true, authenticated: false },
     });
+    // The snapshot now carries its own auth state, which mapSnapshot prefers
+    // over the connection info. Return a locked snapshot so this test keeps
+    // exercising the locked-device path.
+    client.getSnapshot.mockResolvedValueOnce({
+      ...fixture.snapshot,
+      auth: { required: true, authenticated: false },
+    });
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
 
     let state = useAppStore.getState();
@@ -1142,7 +1149,9 @@ describe('device connection integration', () => {
       const state = useAppStore.getState();
       const reordered = state.lists.find((entry) => entry.id === 'nam_amp')!;
       expect(reordered.slots[1].name).toBe('Match Brave Hi D 3');
-      expect(reordered.activeSlot).toBe(1);
+      // The regenerated fixture has both NAM lanes active, so moving the
+      // first capture leaves the first active slot at index 0.
+      expect(reordered.activeSlot).toBe(0);
       expect(state.save.revision).toBe(moved.revision);
     });
   });
