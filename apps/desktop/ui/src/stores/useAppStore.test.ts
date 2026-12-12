@@ -666,6 +666,34 @@ describe('device connection integration', () => {
     await vi.waitFor(() => expect(useAppStore.getState().save.edited).toBe(false));
   });
 
+  it('starts every block editor fetch before awaiting any of them', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.selectBlock.mockClear();
+
+    const pending = new Map<string, (editor: RustBlockEditor) => void>();
+    client.selectBlock.mockImplementation(
+      (path: string) =>
+        new Promise<RustBlockEditor>((resolve) => {
+          pending.set(path, resolve);
+        }),
+    );
+
+    const refreshing = useAppStore.getState().refreshDevice();
+    const paths = fixture.snapshot.chain.blocks.map((block) => block.path);
+    await vi.waitFor(() => expect(pending.size).toBe(paths.length));
+
+    expect(client.selectBlock).toHaveBeenCalledTimes(paths.length);
+    for (const path of paths) {
+      pending.get(path)?.(fixture.editors[path]);
+    }
+    await refreshing;
+
+    const amp = useAppStore.getState().blocks.find((block) => block.id === 'root\\app\\amp');
+    expect(amp?.controls.length).toBeGreaterThan(0);
+
+    client.selectBlock.mockImplementation(async (path: string) => fixture.editors[path]);
+  });
+
   it('can force a full device refresh instead of reading the cached tree', async () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     client.refresh.mockClear();

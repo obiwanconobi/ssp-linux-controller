@@ -681,8 +681,13 @@ async function collectDevice(
     ? await tauriClient.refresh()
     : await tauriClient.getSnapshot();
   const editors: Record<string, RustBlockEditor> = {};
-  for (const block of snapshot.chain.blocks) {
-    editors[block.path] = await tauriClient.selectBlock(block.path);
+  const results = await Promise.all(
+    snapshot.chain.blocks.map((block) =>
+      tauriClient.selectBlock(block.path).then((editor) => [block.path, editor] as const),
+    ),
+  );
+  for (const [path, editor] of results) {
+    editors[path] = editor;
   }
   return { snapshot, editors, info };
 }
