@@ -23,6 +23,9 @@ scripts/perf/run-desktop.sh --self-test
 scripts/perf/run-desktop.sh --scenario s1 --duration-ms 10000
 scripts/perf/run-desktop.sh --scenario s2 --duration-ms 60000
 scripts/perf/run-desktop.sh --scenario s3 --short        # 60 s instead of 600 s
+python3 scripts/perf/chaos-proxy.py --self-test
+scripts/perf/run-chaos.sh --duration-ms 10000            # five link modes + reconnect check
+scripts/perf/run-upload.sh --size-mib 2 --kind pnam      # simulator-only upload RSS
 ```
 
 Results land in `scripts/perf/results/` as `<label>-<UTC timestamp>.json` with
@@ -109,9 +112,10 @@ carries the tables and the limitations that apply to those numbers.
 | `s11` | Hardware read-only (internal; used by `run-hardware-readonly.sh`) | caller-supplied | 600 s |
 
 `run-desktop.sh` starts `target/release/stomp-sim` when the scenario needs it
-(and reuses a simulator already listening on the port). Upload/export/download
-and chaos scenarios belong to the network/memory plan and are not implemented
-here.
+(and reuses a simulator already listening on the port). `run-chaos.sh` cycles
+the five link modes and then drops/restores the proxy link to measure
+reconnects. `run-upload.sh` generates a simulator-only PNAM/NAM fixture and
+records the CLI's peak RSS. Download/export scenarios remain unavailable.
 
 Mutating scenario names (containing `upload`, `save`, `write`, `import`, or
 `delete`) are refused unless the target host is `127.0.0.1`.
@@ -269,14 +273,13 @@ from startup, and it exits non-zero if `perf:readonly-blocked` appears. Do not
 run this against hardware unless the engagement explicitly allows a read-only
 run.
 
-## Stability is not yet measurable
+## Stability
 
-This plan does not measure link stability: reconnect time, dead-link detection
-time, poll/browse rate, and snapshot/`device://meters` event bytes are not
-recorded by these scripts. The chaos proxy that injects latency, loss, blackhole
-and half-open sockets is scoped to Plan 3 Task 7. Until it lands, a run can show
-that the process stayed alive and that RSS/FD/thread samples stayed flat over
-the window, but that is continuity evidence, not a stability measurement.
+`run-chaos.sh` records each mode's outcome and proxy byte counts, then runs
+`chaos-stability.py` over the loopback simulator: it drops the proxy link,
+restores it, and records reconnect latency, FD/thread counts, and RSS. Results
+are simulator-only continuity evidence; they are not a hardware link test.
+Hardware remains read-only.
 
 ## Interpreting the numbers
 
