@@ -744,6 +744,29 @@ describe('device connection integration', () => {
     client.selectBlock.mockImplementation(async (path: string) => fixture.editors[path]);
   });
 
+  it('keeps in-flight control and master values when a refresh resolves', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const gate = useAppStore.getState().blocks.find((block) => block.id === 'root\\app\\gate');
+    const control = gate?.controls.find((item) => typeof item.value === 'number');
+    expect(control).toBeDefined();
+    const nextValue = Number(control!.value) - 1;
+
+    client.setControl.mockImplementationOnce(() => new Promise(() => undefined));
+    client.setMaster.mockImplementationOnce(() => new Promise(() => undefined));
+
+    useAppStore.getState().setControl(control!.id, nextValue);
+    useAppStore.getState().setMaster('volume', 55);
+    await useAppStore.getState().refreshDevice();
+
+    const refreshedGate = useAppStore
+      .getState()
+      .blocks.find((block) => block.id === 'root\\app\\gate');
+    expect(
+      refreshedGate?.controls.find((item) => item.id === control!.id)?.value,
+    ).toBe(nextValue);
+    expect(useAppStore.getState().master.volume).toBe(55);
+  });
+
   it('can force a full device refresh instead of reading the cached tree', async () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     client.refresh.mockClear();

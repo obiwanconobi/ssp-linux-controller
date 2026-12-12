@@ -681,14 +681,23 @@ async function collectDevice(
     ? await tauriClient.refresh()
     : await tauriClient.getSnapshot();
   const editors: Record<string, RustBlockEditor> = {};
-  const results = await Promise.all(
-    snapshot.chain.blocks.map((block) =>
-      tauriClient.selectBlock(block.path).then((editor) => [block.path, editor] as const),
-    ),
+  const results = await Promise.allSettled(
+    snapshot.chain.blocks.map(async (block) => ({
+      path: block.path,
+      editor: await tauriClient.selectBlock(block.path),
+    })),
   );
-  for (const [path, editor] of results) {
-    editors[path] = editor;
+  let failure: unknown;
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      editors[result.value.path] = result.value.editor;
+      continue;
+    }
+    // A board map is only usable when every block has an editor. Keep the
+    // previous all-or-nothing behaviour instead of silently dropping blocks.
+    failure ??= result.reason;
   }
+  if (failure !== undefined) throw failure;
   return { snapshot, editors, info };
 }
 
@@ -857,6 +866,122 @@ const pendingStatePatch = (
     };
   }
   return {};
+};
+
+/**
+ * Apply writes that have not settled yet to freshly mapped master and EQ
+ * slices. The slices are mutated in place because callers own the copies.
+ *
+ * A young write always wins so a poll cannot rewind a knob that is still on
+ * its way to the pedal. Once it has had 250 ms to land, a disagreeing device
+ * value becomes a conflict while the local value stays on screen. This is the
+ * single implementation shared by the full-snapshot poll and the editor
+ * refresh; keeping it here avoids the two paths drifting apart.
+ */
+const overlayPendingMasterEq = (
+  master: MasterState,
+  eq: EqBand[],
+  eqEnabled: boolean,
+  conflicts: Map<string, DeviceConflict>,
+): { eqEnabled: boolean; conflicts: Map<string, DeviceConflict>; addedConflict: boolean } => {
+  const nextMaster = master;
+  const nextEq = eq;
+  let nextEqEnabled = eqEnabled;
+  let addedConflict = false;
+
+  for (const entry of pendingDeviceWrites.values()) {
+    if (entry.kind === 'master' && entry.field) {
+      const key = entry.field as keyof MasterState;
+      const deviceValue = nextMaster[key];
+      if (typeof deviceValue !== 'number') continue;
+      if (Date.now() - entry.issuedAt < 250) {
+        (nextMaster as unknown as Record<string, ConflictValue>)[entry.field] =
+          Number(entry.localValue);
+        continue;
+      }
+      if (sameConflictValue(deviceValue, entry.localValue)) {
+        conflicts.delete(entry.id);
+        continue;
+      }
+      conflicts.set(entry.id, {
+        id: entry.id,
+        kind: 'master',
+        label: entry.label,
+        localValue: entry.localValue,
+        deviceValue,
+        field: entry.field,
+      });
+      (nextMaster as unknown as Record<string, ConflictValue>)[entry.field] =
+        Number(entry.localValue);
+      addedConflict = true;
+    } else if (entry.kind === 'preset-color') {
+      if (Date.now() < entry.until) {
+        nextMaster.presetColor = String(entry.localValue);
+      } else if (
+        nextMaster.presetColor !== undefined &&
+        sameConflictValue(nextMaster.presetColor, entry.localValue)
+      ) {
+        conflicts.delete(entry.id);
+      }
+    } else if (entry.kind === 'eq') {
+      if (entry.id === 'eq.enabled') {
+        if (Date.now() - entry.issuedAt < 250) {
+          nextEqEnabled = Boolean(entry.localValue);
+          continue;
+        }
+        if (sameConflictValue(nextEqEnabled, entry.localValue)) {
+          conflicts.delete(entry.id);
+          continue;
+        }
+        conflicts.set(entry.id, {
+          id: entry.id,
+          kind: 'eq',
+          label: entry.label,
+          localValue: entry.localValue,
+          deviceValue: nextEqEnabled,
+          field: 'enabled',
+        });
+        nextEqEnabled = Boolean(entry.localValue);
+        addedConflict = true;
+        continue;
+      }
+      if (entry.index == null || !entry.field) continue;
+      const band = nextEq.find((item) => item.index === entry.index);
+      if (!band) continue;
+      if (Date.now() - entry.issuedAt < 250) {
+        if (entry.field === 'type') {
+          band.type = String(entry.localValue) as EqBand['type'];
+        } else {
+          (band as unknown as Record<string, ConflictValue>)[entry.field] =
+            Number(entry.localValue);
+        }
+        continue;
+      }
+      const deviceValue = band[entry.field as keyof EqBand] as ConflictValue;
+      if (sameConflictValue(deviceValue, entry.localValue)) {
+        conflicts.delete(entry.id);
+        continue;
+      }
+      conflicts.set(entry.id, {
+        id: entry.id,
+        kind: 'eq',
+        label: entry.label,
+        localValue: entry.localValue,
+        deviceValue,
+        index: entry.index,
+        field: entry.field,
+      });
+      if (entry.field === 'type') {
+        band.type = String(entry.localValue) as EqBand['type'];
+      } else {
+        (band as unknown as Record<string, ConflictValue>)[entry.field] =
+          Number(entry.localValue);
+      }
+      addedConflict = true;
+    }
+  }
+
+  return { eqEnabled: nextEqEnabled, conflicts, addedConflict };
 };
 
 const conflictStatePatch = (
@@ -4251,6 +4376,58 @@ export const useAppStore = create<AppStore>()((set, get) => ({
             return block;
           });
         }
+        const now = Date.now();
+        const pendingControls = [...pendingDeviceWrites.values()].filter(
+          (entry) => entry.kind === 'control' && entry.blockId && now < entry.until,
+        );
+        for (const entry of pendingDeviceWrites.values()) {
+          if (now >= entry.until) continue;
+          if (entry.kind === 'master' && entry.field) {
+            (mapped.master as unknown as Record<string, ConflictValue>)[entry.field] =
+              Number(entry.localValue);
+          } else if (entry.kind === 'preset-color') {
+            mapped.master.presetColor = String(entry.localValue);
+          } else if (entry.kind === 'eq') {
+            if (entry.id === 'eq.enabled') {
+              mapped.eqEnabled = Boolean(entry.localValue);
+            } else if (entry.index != null && entry.field) {
+              const band = mapped.eq.find((item) => item.index === entry.index);
+              if (band) {
+                if (entry.field === 'type') {
+                  band.type = String(entry.localValue) as EqBand['type'];
+                } else {
+                  (band as unknown as Record<string, ConflictValue>)[entry.field] =
+                    Number(entry.localValue);
+                }
+              }
+            }
+          }
+        }
+        for (const [key, pending] of pendingInputWrites) {
+          if (now >= pending.until) continue;
+          const control = mapped.input[key as 'gain1' | 'gain2'];
+          if (control) {
+            mapped.input[key as 'gain1' | 'gain2'] = { ...control, value: pending.value };
+          }
+        }
+        blocks = blocks.map((block) => {
+          let next = block;
+          const blockPending = pendingBlockWrites.get(block.id);
+          if (blockPending && now < blockPending.until) {
+            next = { ...next, on: blockPending.on };
+          }
+          for (const entry of pendingControls) {
+            if (entry.blockId === block.id && entry.controlId) {
+              next = withControlState(next, entry.controlId, entry.localValue);
+            }
+          }
+          for (const entry of pendingDeviceWrites.values()) {
+            if (now < entry.until && entry.kind === 'model' && entry.blockId === block.id) {
+              next = withModelState(next, entry.localValue, Boolean(entry.lane));
+            }
+          }
+          return next;
+        });
         const selected =
           mapped.blocks.find((block) => block.id === latest.selectedBlockId)?.id ??
           mapped.blocks[0]?.id ??
@@ -4495,97 +4672,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       }
     }
 
-    for (const entry of pendingDeviceWrites.values()) {
-      if (entry.kind === 'master' && entry.field) {
-        const key = entry.field as keyof MasterState;
-        const deviceValue = nextMaster[key];
-        if (typeof deviceValue !== 'number') continue;
-        if (Date.now() - entry.issuedAt < 250) {
-          (nextMaster as unknown as Record<string, ConflictValue>)[entry.field] =
-            Number(entry.localValue);
-          continue;
-        }
-        if (sameConflictValue(deviceValue, entry.localValue)) {
-          conflicts.delete(entry.id);
-          continue;
-        }
-        conflicts.set(entry.id, {
-          id: entry.id,
-          kind: 'master',
-          label: entry.label,
-          localValue: entry.localValue,
-          deviceValue,
-          field: entry.field,
-        });
-        (nextMaster as unknown as Record<string, ConflictValue>)[entry.field] =
-          Number(entry.localValue);
-        addedConflict = true;
-      } else if (entry.kind === 'preset-color') {
-        if (Date.now() < entry.until) {
-          nextMaster.presetColor = String(entry.localValue);
-        } else if (
-          nextMaster.presetColor !== undefined &&
-          sameConflictValue(nextMaster.presetColor, entry.localValue)
-        ) {
-          conflicts.delete(entry.id);
-        }
-      } else if (entry.kind === 'eq') {
-        if (entry.id === 'eq.enabled') {
-          if (Date.now() - entry.issuedAt < 250) {
-            nextEqEnabled = Boolean(entry.localValue);
-            continue;
-          }
-          if (sameConflictValue(nextEqEnabled, entry.localValue)) {
-            conflicts.delete(entry.id);
-            continue;
-          }
-          conflicts.set(entry.id, {
-            id: entry.id,
-            kind: 'eq',
-            label: entry.label,
-            localValue: entry.localValue,
-            deviceValue: nextEqEnabled,
-            field: 'enabled',
-          });
-          nextEqEnabled = Boolean(entry.localValue);
-          addedConflict = true;
-          continue;
-        }
-        if (entry.index == null || !entry.field) continue;
-        const band = nextEq.find((item) => item.index === entry.index);
-        if (!band) continue;
-        if (Date.now() - entry.issuedAt < 250) {
-          if (entry.field === 'type') {
-            band.type = String(entry.localValue) as EqBand['type'];
-          } else {
-            (band as unknown as Record<string, ConflictValue>)[entry.field] =
-              Number(entry.localValue);
-          }
-          continue;
-        }
-        const deviceValue = band[entry.field as keyof EqBand] as ConflictValue;
-        if (sameConflictValue(deviceValue, entry.localValue)) {
-          conflicts.delete(entry.id);
-          continue;
-        }
-        conflicts.set(entry.id, {
-          id: entry.id,
-          kind: 'eq',
-          label: entry.label,
-          localValue: entry.localValue,
-          deviceValue,
-          index: entry.index,
-          field: entry.field,
-        });
-        if (entry.field === 'type') {
-          band.type = String(entry.localValue) as EqBand['type'];
-        } else {
-          (band as unknown as Record<string, ConflictValue>)[entry.field] =
-            Number(entry.localValue);
-        }
-        addedConflict = true;
-      }
-    }
+    const pendingOverlay = overlayPendingMasterEq(
+      nextMaster,
+      nextEq,
+      nextEqEnabled,
+      conflicts,
+    );
+    nextEqEnabled = pendingOverlay.eqEnabled;
+    addedConflict = pendingOverlay.addedConflict;
 
     const masterChanged =
       state.master.volume !== nextMaster.volume ||
