@@ -611,3 +611,33 @@ row memo work, RAF-throttled EQ drag writes and batched `setEqBands`, ancillary
 library/MIDI dialog work, update-check sharing/ETag caching, and the lazy
 dialog/icon bundle split. The Wayland `visibilitychange` limitation from Phase 1
 still applies (hidden low-cadence works on X11/Windows/macOS only).
+
+## Plan 3 — transport, external HTTP, and transfers
+
+Implemented and test-covered:
+
+- TCP EOF now surfaces as `ConnectionClosed`; a dead socket no longer burns a
+  request timeout in a busy loop. Keepalive is 15 s idle / 5 s interval, and
+  socket writes have a 3 s deadline.
+- Serial writes no longer flush on every command; read timeouts are cached.
+- Auto-connect probes candidates by name (no full browse) under a 20 s budget;
+  reconnect backoff has jitter.
+- One mDNS daemon is reused, scans exit after the first valid pedal plus a
+  250 ms grace window, and results are deduped.
+- BLE chunk size never exceeds the negotiated payload (MTU 21–22 fixed), and
+  scanning is one pass with client-side filtering.
+- Android pause stops actor polling and releases the multicast lock; resume
+  reacquires and refreshes.
+- TONE3000 downloads use a no-total-timeout client with a 30 s per-chunk idle
+  timeout and a streaming size cap. A2 model errors no longer silently fall
+  back to A1. Token refresh is no longer cancelled at 5 s, and transient 5xx
+  responses no longer report an expired session.
+- The frame buffer is capped at 8 MiB, gzip model decode is capped to the slot,
+  IR decode stops after 2048 samples, and upload progress is coalesced to
+  ~10 Hz. The padded upload buffer is dropped before chunking.
+
+Still open: full upload-file preparation off the actor, a prepared-upload cache,
+preset-bundle streaming, complete TONE3000 catalog in-flight dedupe, the chaos
+runner end-to-end, and physical Android/phone validation. Hardware remains
+read-only. The nightly workflow (`.github/workflows/perf.yml`) records UI replay
+and desktop simulator artifacts; it is trend data, not a hard absolute gate.

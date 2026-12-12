@@ -1,0 +1,61 @@
+name: Performance
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+jobs:
+  measure:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev patchelf libgtk-3-dev libudev-dev libdbus-1-dev \
+            libssl-dev libxdo-dev pkg-config
+      - name: UI dependencies
+        working-directory: apps/desktop/ui
+        run: pnpm install --frozen-lockfile
+      - name: Playwright browser
+        working-directory: apps/desktop/ui
+        run: ./node_modules/.bin/playwright install chromium
+      - name: Build UI
+        working-directory: apps/desktop/ui
+        run: pnpm build
+      - name: Browser performance budgets
+        working-directory: apps/desktop/ui
+        run: pnpm test:perf
+      - name: UI replay scenarios
+        run: |
+          mkdir -p artifacts
+          node scripts/perf/run-ui.mjs --scenario idle --duration-ms 10000 > artifacts/idle.json
+          node scripts/perf/run-ui.mjs --scenario knob-drag --duration-ms 5000 > artifacts/knob-drag.json
+          node scripts/perf/run-ui.mjs --scenario eq-drag --duration-ms 5000 > artifacts/eq-drag.json
+      - name: Build simulator and desktop
+        run: |
+          cargo build --release -p stomp-sim
+          cargo build --release -p stompstation-desktop --features custom-protocol
+      - name: Desktop idle scenario
+        run: |
+          cargo run -q -p stomp-sim -- --port 45678 &
+          sleep 2
+          xvfb-run -a scripts/perf/run-desktop.sh --scenario s2 --duration-ms 30000 > artifacts/s2.txt || true
+      - name: Chaos proxy self-test
+        run: python3 scripts/perf/chaos-proxy.py --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perf-results
+          path: |
+            artifacts/
+            scripts/perf/results/
+          if-no-files-found: warn
