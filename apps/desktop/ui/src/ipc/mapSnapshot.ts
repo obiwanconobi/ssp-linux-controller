@@ -4,6 +4,7 @@ import type {
   ConnectionState,
   Control,
   ControlGroup,
+  DeviceConflict,
   EqBand,
   EqBandType,
   InputState,
@@ -13,6 +14,7 @@ import type {
   MidiState,
   MidiTarget,
   PresetState,
+  SaveState,
 } from '../types';
 import type {
   ConnectionInfo,
@@ -443,6 +445,273 @@ export const mapLists = (snapshot: RustSnapshot): LibraryList[] =>
 
 const sameStrings = (left: string[], right: string[]): boolean =>
   left.length === right.length && left.every((value, index) => value === right[index]);
+
+const sameOptionalStrings = (left?: string[], right?: string[]): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return sameStrings(left, right);
+};
+
+const sameOptionalNumbers = (left?: number[], right?: number[]): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
+
+/**
+ * Structural comparators for the raw-mapped store slices. `applyDeviceSnapshot`
+ * polls on a fixed cadence; most polls carry fresh objects whose content is
+ * identical to the previous mapping. Keeping the previous reference when a
+ * comparator says equal avoids re-rendering subscribers that select the slice.
+ *
+ * Every field the UI reads is compared (floats and arrays by strict value and
+ * order), so a reused reference is indistinguishable from a fresh mapping.
+ */
+export const sameControl = (left: Control | null, right: Control | null): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.label === right.label &&
+    left.kind === right.kind &&
+    left.value === right.value &&
+    left.min === right.min &&
+    left.max === right.max &&
+    left.step === right.step &&
+    left.defaultValue === right.defaultValue &&
+    left.unit === right.unit &&
+    sameOptionalStrings(left.options, right.options) &&
+    left.visible === right.visible &&
+    left.decimals === right.decimals &&
+    left.pfloat === right.pfloat &&
+    left.displayMin === right.displayMin &&
+    left.displayMax === right.displayMax &&
+    left.conflict === right.conflict
+  );
+};
+
+export const sameMaster = (left: MasterState, right: MasterState): boolean =>
+  left.volume === right.volume &&
+  left.volumeMin === right.volumeMin &&
+  left.volumeMax === right.volumeMax &&
+  left.presetLevel === right.presetLevel &&
+  left.presetLevelAvailable === right.presetLevelAvailable &&
+  left.presetLevelMin === right.presetLevelMin &&
+  left.presetLevelMax === right.presetLevelMax &&
+  left.presetLevelStep === right.presetLevelStep &&
+  left.presetColor === right.presetColor &&
+  left.presetColorId === right.presetColorId &&
+  left.tempo === right.tempo &&
+  left.tempoMin === right.tempoMin &&
+  left.tempoMax === right.tempoMax;
+
+export const sameInput = (left: InputState, right: InputState): boolean =>
+  left.connected1 === right.connected1 &&
+  left.connected2 === right.connected2 &&
+  sameControl(left.gain1, right.gain1) &&
+  sameControl(left.gain2, right.gain2);
+
+const sameEqBand = (left: EqBand, right: EqBand): boolean =>
+  left.index === right.index &&
+  left.deviceIndex === right.deviceIndex &&
+  left.enabled === right.enabled &&
+  left.type === right.type &&
+  left.frequency === right.frequency &&
+  left.gain === right.gain &&
+  left.q === right.q;
+
+export const sameEq = (left: EqBand[], right: EqBand[]): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every((band, index) => sameEqBand(band, right[index])));
+
+const sameLibrarySlot = (
+  left: LibraryList['slots'][number],
+  right: LibraryList['slots'][number],
+): boolean =>
+  left.index === right.index &&
+  left.name === right.name &&
+  left.used === right.used &&
+  left.active === right.active &&
+  sameOptionalNumbers(left.usedBy, right.usedBy);
+
+const sameLibraryList = (left: LibraryList, right: LibraryList): boolean =>
+  left.id === right.id &&
+  left.label === right.label &&
+  left.kind === right.kind &&
+  left.slotSize === right.slotSize &&
+  left.activeSlot === right.activeSlot &&
+  left.slots.length === right.slots.length &&
+  left.slots.every((slot, index) => sameLibrarySlot(slot, right.slots[index]));
+
+export const sameLists = (left: LibraryList[], right: LibraryList[]): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every((list, index) => sameLibraryList(list, right[index])));
+
+const sameMidiTarget = (left: MidiTarget | null, right: MidiTarget | null): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.path === right.path &&
+    left.block === right.block &&
+    left.label === right.label &&
+    left.kind === right.kind &&
+    left.unit === right.unit &&
+    left.min === right.min &&
+    left.max === right.max &&
+    left.active === right.active &&
+    left.linkable === right.linkable
+  );
+};
+
+const sameMidiLink = (
+  left: MidiState['controllers'][number]['links'][number],
+  right: MidiState['controllers'][number]['links'][number],
+): boolean =>
+  left.slot === right.slot &&
+  left.path === right.path &&
+  sameMidiTarget(left.target, right.target) &&
+  left.min === right.min &&
+  left.max === right.max &&
+  left.state === right.state &&
+  left.detail === right.detail;
+
+const sameMidiController = (
+  left: MidiState['controllers'][number],
+  right: MidiState['controllers'][number],
+): boolean =>
+  left.path === right.path &&
+  left.label === right.label &&
+  left.scope === right.scope &&
+  left.index === right.index &&
+  left.source === right.source &&
+  sameStrings(left.sourceOptions, right.sourceOptions) &&
+  sameControl(left.address, right.address) &&
+  left.addressSet === right.addressSet &&
+  left.learn === right.learn &&
+  left.position === right.position &&
+  left.links.length === right.links.length &&
+  left.links.every((link, index) => sameMidiLink(link, right.links[index]));
+
+export const sameMidi = (left: MidiState, right: MidiState): boolean => {
+  if (left === right) return true;
+  const sameChannel =
+    left.channel === right.channel ||
+    (left.channel != null &&
+      right.channel != null &&
+      left.channel.path === right.channel.path &&
+      left.channel.value === right.channel.value &&
+      left.channel.min === right.channel.min &&
+      left.channel.max === right.channel.max);
+  const samePcMap =
+    left.pcMap === right.pcMap ||
+    (left.pcMap != null &&
+      right.pcMap != null &&
+      left.pcMap.path === right.pcMap.path &&
+      sameOptionalNumbers(left.pcMap.entries, right.pcMap.entries) &&
+      left.pcMap.presetCount === right.pcMap.presetCount);
+  const sameClock =
+    left.clock === right.clock ||
+    (left.clock != null &&
+      right.clock != null &&
+      left.clock.path === right.clock.path &&
+      left.clock.value === right.clock.value &&
+      left.clock.active === right.clock.active);
+  return (
+    sameChannel &&
+    samePcMap &&
+    sameClock &&
+    left.controllers.length === right.controllers.length &&
+    left.controllers.every((controller, index) =>
+      sameMidiController(controller, right.controllers[index]),
+    ) &&
+    left.linkTargets.length === right.linkTargets.length &&
+    left.linkTargets.every((target, index) =>
+      sameMidiTarget(target, right.linkTargets[index]),
+    ) &&
+    left.fixedCc.length === right.fixedCc.length &&
+    left.fixedCc.every(
+      (entry, index) =>
+        entry.cc === right.fixedCc[index].cc &&
+        entry.path === right.fixedCc[index].path &&
+        entry.label === right.fixedCc[index].label &&
+        entry.behavior === right.fixedCc[index].behavior &&
+        entry.targetPath === right.fixedCc[index].targetPath &&
+        entry.available === right.fixedCc[index].available,
+    )
+  );
+};
+
+export const sameAvailableBlocks = (
+  left: Array<{ id: string; label: string; desc: string }>,
+  right: Array<{ id: string; label: string; desc: string }>,
+): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every(
+      (block, index) =>
+        block.id === right[index].id &&
+        block.label === right[index].label &&
+        block.desc === right[index].desc,
+    ));
+
+export const sameSlots = (
+  left: Array<{ row: number; col: number }>,
+  right: Array<{ row: number; col: number }>,
+): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every(
+      (slot, index) => slot.row === right[index].row && slot.col === right[index].col,
+    ));
+
+export const sameMeters = (left: MeterState, right: MeterState): boolean =>
+  left.input[0] === right.input[0] &&
+  left.input[1] === right.input[1] &&
+  left.output[0] === right.output[0] &&
+  left.output[1] === right.output[1];
+
+export const sameConnection = (left: ConnectionState, right: ConnectionState): boolean =>
+  left.connected === right.connected &&
+  left.connecting === right.connecting &&
+  left.mode === right.mode &&
+  left.autoSearch === right.autoSearch &&
+  left.autoSearchMessage === right.autoSearchMessage &&
+  left.error === right.error &&
+  left.transport === right.transport &&
+  left.deviceName === right.deviceName &&
+  left.firmware === right.firmware &&
+  left.pollMs === right.pollMs &&
+  left.lastPollMs === right.lastPollMs &&
+  left.address === right.address &&
+  left.requiresPassword === right.requiresPassword &&
+  left.authenticated === right.authenticated &&
+  left.authError === right.authError;
+
+const sameConflict = (left: DeviceConflict, right: DeviceConflict): boolean =>
+  left.id === right.id &&
+  left.kind === right.kind &&
+  left.label === right.label &&
+  left.localValue === right.localValue &&
+  left.deviceValue === right.deviceValue &&
+  left.blockId === right.blockId &&
+  left.controlId === right.controlId &&
+  left.lane === right.lane &&
+  left.field === right.field &&
+  left.index === right.index;
+
+export const sameConflicts = (left: DeviceConflict[], right: DeviceConflict[]): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every((conflict, index) => sameConflict(conflict, right[index])));
+
+export const sameSave = (left: SaveState, right: SaveState): boolean =>
+  left.edited === right.edited &&
+  left.saving === right.saving &&
+  left.lastSaved === right.lastSaved &&
+  left.revision === right.revision;
 
 export const mapPreset = (
   snapshot: RustSnapshot,

@@ -76,6 +76,17 @@ import {
   mapMidi,
   mapPreset,
   mapSnapshot,
+  sameAvailableBlocks,
+  sameConflicts,
+  sameConnection,
+  sameEq,
+  sameInput,
+  sameLists,
+  sameMaster,
+  sameMeters,
+  sameMidi,
+  sameSave,
+  sameSlots,
 } from '../ipc/mapSnapshot';
 import type {
   ActivityEntry,
@@ -4540,30 +4551,52 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       }
     }
 
-    set((current) => ({
-      blocks: chainChanged || changedPaths.length ? blocks : current.blocks,
-      master: nextMaster,
-      input: nextInput,
-      eq: nextEq,
-      eqEnabled: nextEqEnabled,
-      conflicts: [...conflicts.values()],
-      lists: mapLists(snapshot),
-      preset: mapPreset(snapshot, current.preset),
-      meters: mapMeters(snapshot),
-      midi: mapMidi(snapshot),
-      availableBlocks: mapAvailableBlocks(snapshot),
-      emptySlots: snapshot.chain.slots
-        .filter((slot) => !slot.path && !slot.fixed)
-        .map((slot) => ({ row: slot.row, col: slot.col })),
-      connection: {
+    // Map each uncoupled slice once, then keep the previous reference when the
+    // content is equal. A poll that only moved one control must not hand every
+    // subscriber a fresh object.
+    const nextLists = mapLists(snapshot);
+    const nextMidi = mapMidi(snapshot);
+    const nextAvailableBlocks = mapAvailableBlocks(snapshot);
+    const nextMeters = mapMeters(snapshot);
+    const nextEmptySlots = snapshot.chain.slots
+      .filter((slot) => !slot.path && !slot.fixed)
+      .map((slot) => ({ row: slot.row, col: slot.col }));
+    const nextConflictList = [...conflicts.values()];
+
+    set((current) => {
+      const nextConnection = {
         ...current.connection,
         connected: snapshot.connected,
         deviceName: snapshot.device_name || current.connection.deviceName,
         firmware: snapshot.firmware || current.connection.firmware,
-      },
-      lastAppliedRevision: snapshot.revision,
-      save: { ...current.save, revision: snapshot.revision },
-    }));
+      };
+      const nextSave = { ...current.save, revision: snapshot.revision };
+      return {
+        blocks: chainChanged || changedPaths.length ? blocks : current.blocks,
+        master: sameMaster(current.master, nextMaster) ? current.master : nextMaster,
+        input: sameInput(current.input, nextInput) ? current.input : nextInput,
+        eq: sameEq(current.eq, nextEq) ? current.eq : nextEq,
+        eqEnabled: nextEqEnabled,
+        conflicts: sameConflicts(current.conflicts, nextConflictList)
+          ? current.conflicts
+          : nextConflictList,
+        lists: sameLists(current.lists, nextLists) ? current.lists : nextLists,
+        preset: mapPreset(snapshot, current.preset),
+        meters: sameMeters(current.meters, nextMeters) ? current.meters : nextMeters,
+        midi: sameMidi(current.midi, nextMidi) ? current.midi : nextMidi,
+        availableBlocks: sameAvailableBlocks(current.availableBlocks, nextAvailableBlocks)
+          ? current.availableBlocks
+          : nextAvailableBlocks,
+        emptySlots: sameSlots(current.emptySlots, nextEmptySlots)
+          ? current.emptySlots
+          : nextEmptySlots,
+        connection: sameConnection(current.connection, nextConnection)
+          ? current.connection
+          : nextConnection,
+        lastAppliedRevision: snapshot.revision,
+        save: sameSave(current.save, nextSave) ? current.save : nextSave,
+      };
+    });
 
     if (changedPaths.length) {
       void refreshChangedBlocks(snapshot, changedPaths);

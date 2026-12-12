@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mapSnapshot } from '../ipc/mapSnapshot';
+import { tauriClient } from '../ipc/client';
+import { useAppStore } from './useAppStore';
+
+const fixture = JSON.parse(
+  readFileSync(
+    resolve(process.cwd(), '../../../fixtures/snapshots/simulator-2.4.4.json'),
+    'utf8',
+  ),
+) as { snapshot: any; editors: Record<string, any> };
+
+const info = {
+  address: 'test:fixture',
+  transport: 'TEST · fixture replay',
+  device_name: fixture.snapshot.device_name,
+  firmware: fixture.snapshot.firmware,
+  node_count: 0,
+};
+
+/**
+ * The fixture at a new revision with one block's control revision changed.
+ * The captured revisions exceed Number.MAX_SAFE_INTEGER, so a `+ 1` bump is
+ * lost in double precision; use a small distinct value instead.
+ */
+const withChangedBlock = (revision: number, blockIndex: number): any => ({
+  ...fixture.snapshot,
+  revision,
+  chain: {
+    ...fixture.snapshot.chain,
+    blocks: fixture.snapshot.chain.blocks.map((block: any, index: number) =>
+      index === blockIndex ? { ...block, control_revision: 1 } : block,
+    ),
+  },
+});
+
+beforeEach(() => {
+  useAppStore.setState(useAppStore.getInitialState(), true);
+  const state = useAppStore.getState();
+  const mapped = mapSnapshot(fixture.snapshot, fixture.editors, info, {
+    preset: state.preset,
+    connection: state.connection,
+    eq: state.eq,
+  });
+  useAppStore.setState({
+    ...mapped,
+    connection: { ...mapped.connection, mode: 'device', connected: true, connecting: false },
+    save: { ...state.save, revision: 0 },
+  });
+  // A changed block schedules an editor refresh; this test only asserts the
+  // synchronous slice identities, so keep the refresh from writing back.
+  vi.spyOn(tauriClient, 'selectBlock').mockRejectedValue(
+    new Error('block refresh is not under test'),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('unchanged snapshot slices keep their references', () => {
+  it('reuses every unchanged slice when one block control revision changes', () => {
+    const base = 5000;
+    useAppStore.getState().applyDeviceSnapshot({ ...fixture.snapshot, revision: base });
+    const before = useAppStore.getState();
+
+    useAppStore.getState().applyDeviceSnapshot(withChangedBlock(base + 1, 0));
+    const after = useAppStore.getState();
+
+    expect(after.lists).toBe(before.lists);
+    expect(after.availableBlocks).toBe(before.availableBlocks);
+    expect(after.master).toBe(before.master);
+    expect(after.input).toBe(before.input);
+    expect(after.eq).toBe(before.eq);
+    expect(after.midi).toBe(before.midi);
+    expect(after.emptySlots).toBe(before.emptySlots);
+    expect(after.meters).toBe(before.meters);
+    expect(after.connection).toBe(before.connection);
+    expect(after.conflicts).toBe(before.conflicts);
+    expect(after.preset).toBe(before.preset);
+
+    // A control revision change still produces a new block array; Task 12
+    // narrows that to the affected block.
+    expect(after.blocks).not.toBe(before.blocks);
+    expect(after.blocks[0].controlRevision).toBe(1);
+
+    expect(after.save).not.toBe(before.save);
+    expect(after.save.revision).toBe(base + 1);
+  });
+
+  it('replaces only save on a changed revision with identical content', () => {
+    const base = 6000;
+    useAppStore.getState().applyDeviceSnapshot({ ...fixture.snapshot, revision: base });
+    const before = useAppStore.getState();
+
+    useAppStore.getState().applyDeviceSnapshot({ ...fixture.snapshot, revision: base + 1 });
+    const after = useAppStore.getState();
+
+    expect(after.blocks).toBe(before.blocks);
+    expect(after.lists).toBe(before.lists);
+    expect(after.availableBlocks).toBe(before.availableBlocks);
+    expect(after.master).toBe(before.master);
+    expect(after.input).toBe(before.input);
+    expect(after.eq).toBe(before.eq);
+    expect(after.midi).toBe(before.midi);
+    expect(after.emptySlots).toBe(before.emptySlots);
+    expect(after.meters).toBe(before.meters);
+    expect(after.connection).toBe(before.connection);
+    expect(after.conflicts).toBe(before.conflicts);
+    expect(after.preset).toBe(before.preset);
+
+    expect(after.save).not.toBe(before.save);
+    expect(after.save.revision).toBe(base + 1);
+  });
+
+  it('still replaces every slice whose content changed', () => {
+    const base = 7000;
+    useAppStore.getState().applyDeviceSnapshot({ ...fixture.snapshot, revision: base });
+    const before = useAppStore.getState();
+
+    const changed = structuredClone(fixture.snapshot);
+    changed.revision = base + 1;
+    changed.master.volume.value += 3;
+    changed.input.gain1.value = 2;
+    changed.eq.bands[0].gain_db = 9;
+    changed.lists[0].slots[0].name = 'Renamed capture';
+    changed.midi.channel.value = (changed.midi.channel.value ?? 0) + 1;
+
+    useAppStore.getState().applyDeviceSnapshot(changed);
+    const after = useAppStore.getState();
+
+    expect(after.master).not.toBe(before.master);
+    expect(after.master.volume).toBe(before.master.volume + 3);
+    expect(after.input).not.toBe(before.input);
+    expect(after.input.gain1?.value).toBe(2);
+    expect(after.eq).not.toBe(before.eq);
+    expect(after.eq[0].gain).toBe(9);
+    expect(after.lists).not.toBe(before.lists);
+    expect(after.lists[0].slots[0].name).toBe('Renamed capture');
+    expect(after.midi).not.toBe(before.midi);
+    expect(after.midi.channel?.value).toBe((before.midi.channel?.value ?? 0) + 1);
+
+    // The untouched slices stay stable.
+    expect(after.blocks).toBe(before.blocks);
+    expect(after.availableBlocks).toBe(before.availableBlocks);
+    expect(after.emptySlots).toBe(before.emptySlots);
+    expect(after.meters).toBe(before.meters);
+    expect(after.connection).toBe(before.connection);
+    expect(after.conflicts).toBe(before.conflicts);
+  });
+});
