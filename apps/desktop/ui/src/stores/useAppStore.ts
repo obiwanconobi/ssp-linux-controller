@@ -5125,6 +5125,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
 const scheduledBlockRefreshes = new Set<string>();
 
+/**
+ * Latest editor-fetch request per block path. `control_revision` is an
+ * unordered hash, so overlapping polls cannot be ordered by comparing it.
+ * Each fetch records a monotonically increasing id; a result is applied only
+ * while its id is still the newest request for that path.
+ */
+const latestBlockRefresh = new Map<string, number>();
+let nextBlockRefreshId = 0;
+
 /** Clear transient learn tracking without writing to the device. */
 function resetMidiLearnTracking(): void {
   for (const timer of midiLearnTimers.values()) clearTimeout(timer);
@@ -5293,6 +5302,12 @@ async function refreshChangedBlocks(
   }
   if (!eligible.length) return;
 
+  const requestIds = eligible.map((path) => {
+    const id = ++nextBlockRefreshId;
+    latestBlockRefresh.set(path, id);
+    return id;
+  });
+
   const editors = await Promise.allSettled(
     eligible.map((path) => tauriClient.selectBlock(path)),
   );
@@ -5310,16 +5325,11 @@ async function refreshChangedBlocks(
   editors.forEach((result, index) => {
     if (result.status !== 'fulfilled') return;
     const path = eligible[index];
+    // Drop a result whose request was superseded while it was in flight.
+    // Hashes are unordered, so only the token can decide which fetch is newer.
+    if (latestBlockRefresh.get(path) !== requestIds[index]) return;
     const blockIndex = latest.blocks.findIndex((block) => block.id === path);
     if (blockIndex < 0) return;
-    const incomingBlock = snapshot.chain.blocks.find((block) => block.path === path);
-    if (
-      incomingBlock &&
-      (incomingBlock.control_revision ?? 0) <
-        (latest.blocks[blockIndex].controlRevision ?? 0)
-    ) {
-      return;
-    }
     const deviceMapped = mapBlock(snapshot, result.value, blockIndex);
     let mapped = deviceMapped;
     const pendingForBlock = [...pendingDeviceWrites.values()].filter(

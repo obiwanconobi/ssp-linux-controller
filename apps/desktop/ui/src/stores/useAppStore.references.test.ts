@@ -53,6 +53,29 @@ const withBlockRevision = (
   },
 });
 
+/** A fixture editor for `path` with the gate threshold changed. */
+const editorWithThreshold = (path: string, value: number): any => {
+  const editor = structuredClone(fixture.editors[path]);
+  const thresh = editor.parameters.find((node: any) => node.name === 'thresh');
+  if (!thresh) throw new Error(`fixture editor ${path} has no threshold`);
+  thresh.value = value;
+  return editor;
+};
+
+const controlValue = (block: any, name: string): unknown =>
+  block.controls.find((control: any) => control.name === name)?.value;
+
+const deferred = <T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+} => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
 beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState(), true);
   const state = useAppStore.getState();
@@ -244,5 +267,59 @@ describe('unchanged snapshot slices keep their references', () => {
     expect(after.blocks[0].controlRevision).toBe(low);
     expect(after.blocks[0].controlRevision).not.toBe(high);
     expect(after.blocks[0]).not.toBe(before.blocks[0]);
+  });
+
+  it('applies a fetched editor when its revision hash sorts below the old one', async () => {
+    const base = 8300;
+    useAppStore.getState().applyDeviceSnapshot({ ...fixture.snapshot, revision: base });
+    const path = useAppStore.getState().blocks[0].id;
+
+    const older = deferred<any>();
+    const newer = deferred<any>();
+    vi.mocked(tauriClient.selectBlock)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newer.promise);
+
+    // The older snapshot carries the numerically higher hash; the newer one is
+    // lower. Hashes are unordered, so the newer editor must still apply.
+    useAppStore.getState().applyDeviceSnapshot(withBlockRevision(base + 1, 0, 9000));
+    useAppStore.getState().applyDeviceSnapshot(withBlockRevision(base + 2, 0, 2));
+
+    // The older fetch resolves first. It must not be applied, because a newer
+    // request for the same path is already in flight.
+    older.resolve(editorWithThreshold(path, -30));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    newer.resolve(editorWithThreshold(path, -20));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(controlValue(useAppStore.getState().blocks[0], 'thresh')).toBe(-20);
+  });
+
+  it('applies only the later of two overlapping fetches for one path', async () => {
+    const base = 8400;
+    useAppStore.getState().applyDeviceSnapshot({ ...fixture.snapshot, revision: base });
+    const path = useAppStore.getState().blocks[0].id;
+
+    const first = deferred<any>();
+    const second = deferred<any>();
+    vi.mocked(tauriClient.selectBlock)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    // The first fetch's snapshot has the numerically higher hash; the second
+    // (later) fetch has the lower one, so a hash comparison cannot order them.
+    useAppStore.getState().applyDeviceSnapshot(withBlockRevision(base + 1, 0, 9000));
+    useAppStore.getState().applyDeviceSnapshot(withBlockRevision(base + 2, 0, 2));
+
+    second.resolve(editorWithThreshold(path, -20));
+    await vi.waitFor(() => {
+      expect(controlValue(useAppStore.getState().blocks[0], 'thresh')).toBe(-20);
+    });
+
+    // The older fetch resolves last and must not overwrite the newer editor.
+    first.resolve(editorWithThreshold(path, -30));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(controlValue(useAppStore.getState().blocks[0], 'thresh')).toBe(-20);
   });
 });
