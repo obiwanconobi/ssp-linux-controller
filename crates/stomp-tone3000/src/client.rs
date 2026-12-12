@@ -11,6 +11,7 @@ const PALETTES: [&str; 6] = ["orange", "blue", "amber", "red", "green", "violet"
 
 pub struct Tone3000Client {
     http: reqwest::Client,
+    download_http: reqwest::Client,
     api_base: String,
     web_base: String,
 }
@@ -34,8 +35,18 @@ impl Tone3000Client {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| Tone3000Error::Http(error.to_string()))?;
+        let download_http = reqwest::Client::builder()
+            .user_agent(format!(
+                "StompStation/{} (+https://github.com/obiwanconobi/ssp-linux-controller)",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| Tone3000Error::Http(error.to_string()))?;
         Ok(Self {
             http,
+            download_http,
             api_base: api_base.into().trim_end_matches('/').to_string(),
             web_base: web_base.into().trim_end_matches('/').to_string(),
         })
@@ -105,15 +116,9 @@ impl Tone3000Client {
             Tone3000Error::InvalidResponse("tone payload is missing an id".into())
         })?;
 
-        let mut models = self
-            .list_models(token, tone_id, &tone.format, "2")
-            .await
-            .unwrap_or_default();
+        let mut models = self.list_models(token, tone_id, &tone.format, "2").await?;
         if models.is_empty() {
-            models = self
-                .list_models(token, tone_id, &tone.format, "1")
-                .await
-                .unwrap_or_default();
+            models = self.list_models(token, tone_id, &tone.format, "1").await?;
         }
         if models.is_empty() {
             if let Some(embedded) = tone_value.get("models").and_then(Value::as_array) {
@@ -236,7 +241,7 @@ impl Tone3000Client {
 
         for _ in 0..6 {
             let mut request = self
-                .http
+                .download_http
                 .get(current.clone())
                 .header(ACCEPT, "application/octet-stream");
             if send_auth {
@@ -281,14 +286,27 @@ impl Tone3000Client {
                     return Err(Tone3000Error::TooLarge);
                 }
             }
-            let bytes = response
-                .bytes()
-                .await
-                .map_err(|error| Tone3000Error::Http(error.to_string()))?;
-            if bytes.len() > max_bytes {
-                return Err(Tone3000Error::TooLarge);
+            let mut bytes = Vec::with_capacity(
+                response
+                    .content_length()
+                    .map(|length| length as usize)
+                    .unwrap_or(0)
+                    .min(max_bytes),
+            );
+            let mut response = response;
+            loop {
+                let chunk =
+                    tokio::time::timeout(std::time::Duration::from_secs(30), response.chunk())
+                        .await
+                        .map_err(|_| Tone3000Error::Http("model download stalled".to_string()))?
+                        .map_err(|error| Tone3000Error::Http(error.to_string()))?;
+                let Some(chunk) = chunk else { break };
+                if bytes.len().saturating_add(chunk.len()) > max_bytes {
+                    return Err(Tone3000Error::TooLarge);
+                }
+                bytes.extend_from_slice(&chunk);
             }
-            return Ok(bytes.to_vec());
+            return Ok(bytes);
         }
         Err(Tone3000Error::Api("too many download redirects".into()))
     }
@@ -798,6 +816,26 @@ mod tests {
         let tone = client.get_tone("token", "42").await.unwrap();
         assert_eq!(tone.models.len(), 1);
         assert_eq!(tone.models[0].architecture.as_deref(), Some("A1"));
+    }
+
+    #[tokio::test]
+    async fn does_not_fall_back_to_a1_when_a2_errors() {
+        let (base, server) = mock_server(vec![
+            (
+                200,
+                "application/json",
+                br#"{"id":42,"title":"Broken","format":"nam","user":{"username":"nightowl"}}"#
+                    .to_vec(),
+            ),
+            (500, "application/json", br#"{"error":"boom"}"#.to_vec()),
+        ])
+        .await;
+        let client = Tone3000Client::with_bases(&base, &base).unwrap();
+        let error = client.get_tone("token", "42").await.unwrap_err();
+        assert!(matches!(error, Tone3000Error::Api(_)), "{error}");
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(!requests[1].contains("architecture=1"));
     }
 
     #[tokio::test]
