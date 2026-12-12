@@ -32,6 +32,12 @@ use crate::commands::{
 use crate::error::{IpcError, IpcResult};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// A hidden window still polls so a dropped link is detected and a remote
+/// change is not missed, but no event it would ignore is emitted. The poll
+/// slows from twice a second to once every five seconds, and a full browse
+/// from every two seconds to every thirty.
+const HIDDEN_POLL_INTERVAL: Duration = Duration::from_secs(5);
+const HIDDEN_BROWSE_INTERVAL: Duration = Duration::from_secs(30);
 /// Meter-only updates ride this event so the 500 ms poll never has to ship a
 /// whole snapshot just to move the bars.
 const METERS_EVENT: &str = "device://meters";
@@ -109,6 +115,11 @@ pub enum ActorCommand {
     },
     Refresh {
         reply: Reply<DeviceSnapshot>,
+    },
+    /// The window was shown or hidden. Read-only: it only changes the polling
+    /// cadence and never reaches the device.
+    SetForeground {
+        foreground: bool,
     },
     BlockEditor {
         path: String,
@@ -309,6 +320,7 @@ impl ActorCommand {
                 | Self::Snapshot { .. }
                 | Self::Diagnostics { .. }
                 | Self::Refresh { .. }
+                | Self::SetForeground { .. }
                 | Self::BlockEditor { .. }
                 | Self::WifiStatus { .. }
                 | Self::PreflightUpload { .. }
@@ -391,6 +403,8 @@ impl ActorHandle {
             tuner_close_due: None,
             tuner_close_attempts: 0,
             last_error: None,
+            foreground: true,
+            full_refresh_pending: false,
             perf_first_snapshot_logged: !crate::perf_log_enabled(),
         };
 
@@ -420,6 +434,17 @@ impl ActorHandle {
 
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::SeqCst)
+    }
+
+    /// Tell the actor whether the window is visible. This is a read-only
+    /// cadence hint: it never counts as a pending write and has no reply, so a
+    /// resize/focus burst cannot leave the UI waiting on the queue.
+    pub fn set_foreground(&self, foreground: bool) {
+        let request = ActorRequest {
+            generation: self.generation.load(Ordering::SeqCst),
+            command: ActorCommand::SetForeground { foreground },
+        };
+        let _ = self.tx.send(request);
     }
 
     pub fn cancel_upload(&self) -> bool {
@@ -570,6 +595,26 @@ fn is_meter_path(path: &str) -> bool {
     path.starts_with(r"root\sys\_meters\")
 }
 
+/// Poll cadence for the current window state. Visible windows keep the fast
+/// 500 ms feedback; hidden windows drop to 5 s.
+fn poll_interval(foreground: bool) -> Duration {
+    if foreground {
+        POLL_INTERVAL
+    } else {
+        HIDDEN_POLL_INTERVAL
+    }
+}
+
+/// Full-browse cadence for the current window state. Visible network sessions
+/// browse every 2 s; hidden ones every 30 s.
+fn browse_interval(foreground: bool) -> Duration {
+    if foreground {
+        NETWORK_BROWSE_INTERVAL
+    } else {
+        HIDDEN_BROWSE_INTERVAL
+    }
+}
+
 /// Write the tuner OFF and read the flag back once.
 ///
 /// Returns `true` when the pedal reports the tuner off. A read-back that fails
@@ -686,6 +731,13 @@ struct Actor {
     /// Scheduled tuner-off retries already made for the current close.
     tuner_close_attempts: u8,
     last_error: Option<String>,
+    /// Whether the window is visible enough to feed events. Hidden windows
+    /// keep polling for link loss and remote changes but emit nothing.
+    foreground: bool,
+    /// A hidden window may have advanced the store without sending an event,
+    /// so showing it asks the next tick for a full snapshot even when the
+    /// change-only path would say nothing happened.
+    full_refresh_pending: bool,
     /// Set once the perf startup marker has been emitted. Starts as `true`
     /// when `STOMPSTATION_PERF_LOG` is unset, so the hook is inert.
     perf_first_snapshot_logged: bool,
@@ -704,24 +756,50 @@ impl Actor {
         }
     }
 
+    /// Apply a window visibility change.
+    ///
+    /// Hiding only slows the cadence; the timestamps are left alone so hiding
+    /// never triggers an extra poll of its own. Showing the window marks the
+    /// next tick as a forced full refresh: hidden polls may have advanced the
+    /// store while no event was emitted, so the change-only path cannot be
+    /// trusted to catch the UI up.
+    fn set_foreground(&mut self, foreground: bool) {
+        if self.foreground == foreground {
+            return;
+        }
+        self.foreground = foreground;
+        crate::perf_log(if foreground {
+            "foreground"
+        } else {
+            "background"
+        });
+        if foreground {
+            let now = Instant::now();
+            self.last_poll = now.checked_sub(poll_interval(true)).unwrap_or(now);
+            self.last_browse = now.checked_sub(browse_interval(true)).unwrap_or(now);
+            self.full_refresh_pending = true;
+        }
+    }
+
     fn wait_duration(&self) -> Duration {
         let now = Instant::now();
-        let mut next = now + POLL_INTERVAL;
+        let interval = poll_interval(self.foreground);
+        let mut next = now + interval;
         if let Some(at) = self.reconnect_at {
             if at < next {
                 next = at;
             }
         }
         if self.device.is_some() {
-            let poll_at = self.last_poll + POLL_INTERVAL;
+            // The earliest poll must satisfy both the cadence and any write
+            // cooldown. Folding the cooldown into the poll deadline avoids
+            // waking every 10 ms while a passed cooldown sits in the past.
+            let poll_at = (self.last_poll + interval).max(self.poll_resume_at);
             if poll_at < next {
                 next = poll_at;
             }
-            if self.poll_resume_at < next {
-                next = self.poll_resume_at;
-            }
             if self.is_network() {
-                let browse_at = self.last_browse + NETWORK_BROWSE_INTERVAL;
+                let browse_at = self.last_browse + browse_interval(self.foreground);
                 if browse_at < next {
                     next = browse_at;
                 }
@@ -752,17 +830,20 @@ impl Actor {
         if now < self.poll_resume_at {
             return;
         }
-        if now.duration_since(self.last_poll) < POLL_INTERVAL {
+        let interval = poll_interval(self.foreground);
+        if now.duration_since(self.last_poll) < interval {
             return;
         }
         let network = self.is_network();
         // A full browse can block for BROWSE_TIMEOUT. While the link is
         // already failing, keep probing with the short `read root` poll so
         // the strike counter can reach a decision instead of spending the
-        // whole budget inside browse timeouts.
+        // whole budget inside browse timeouts. Showing the window is the
+        // exception: one browse is the fastest way to resynchronise it.
         let browse = network
-            && self.consecutive_errors == 0
-            && now.duration_since(self.last_browse) >= NETWORK_BROWSE_INTERVAL;
+            && (self.full_refresh_pending
+                || (self.consecutive_errors == 0
+                    && now.duration_since(self.last_browse) >= browse_interval(self.foreground)));
 
         // A browse already builds the full snapshot; keep it so the emission
         // below can reuse it instead of calling `state()` a second time. A
@@ -802,16 +883,35 @@ impl Actor {
                     (changed, store_revision, meters, auth_changed)
                 };
                 let (changed, store_revision, meters, auth_changed) = polled;
-                let emission = if auth_changed {
+                if !self.foreground {
+                    // Hidden windows keep polling so link loss and remote
+                    // changes are noticed, but the UI cannot use an event. The
+                    // forced refresh on show reads the state again.
+                    self.last_store_revision = store_revision;
+                    if let Some(last) = self.last_snapshot.as_mut() {
+                        last.meters = meters;
+                    }
+                    return;
+                }
+                let emission = if self.full_refresh_pending || auth_changed {
                     PollEmission::Full
                 } else {
                     poll_emission(&changed, store_revision, self.last_store_revision)
                 };
                 match emission {
                     PollEmission::Full => {
+                        let forced = self.full_refresh_pending;
                         let snapshot =
                             refreshed.or_else(|| self.device.as_ref().map(Device::state));
                         if let Some(snapshot) = snapshot {
+                            // A show refresh may be the first snapshot since
+                            // the window was hidden. Stamp it as changed so its
+                            // revision is one the UI has not applied yet; the
+                            // unchanged-revision early-out would drop it.
+                            self.full_refresh_pending = false;
+                            if forced {
+                                crate::perf_log("foreground-refresh");
+                            }
                             self.emit_snapshot(snapshot, store_revision, true);
                         }
                     }
@@ -873,6 +973,9 @@ impl Actor {
             }
             ActorCommand::Refresh { reply } => {
                 let _ = reply.send(self.refresh());
+            }
+            ActorCommand::SetForeground { foreground } => {
+                self.set_foreground(foreground);
             }
             ActorCommand::BlockEditor { path, reply } => {
                 let result = self.with_device(|device| Ok(device.block_editor(&path)));
@@ -1404,6 +1507,9 @@ impl Actor {
         self.last_poll = Instant::now();
         self.last_browse = Instant::now();
         self.poll_resume_at = Instant::now();
+        // A (re)connect always emits a full snapshot below, so any pending
+        // show refresh is satisfied.
+        self.full_refresh_pending = false;
         if let Some(device) = self.device.as_ref() {
             // A (re)connect always starts a new full snapshot, even when the
             // new store happens to share the old revision.
@@ -1433,6 +1539,7 @@ impl Actor {
         // The next connection must emit a full snapshot and a fresh revision
         // even if it rebuilds an identical store.
         self.last_store_revision = FORCE_REVISION;
+        self.full_refresh_pending = false;
         self.last_connected = false;
     }
 
@@ -2302,6 +2409,7 @@ mod write_classification_tests {
             ActorCommand::Snapshot { reply: reply() },
             ActorCommand::Diagnostics { reply: reply() },
             ActorCommand::Refresh { reply: reply() },
+            ActorCommand::SetForeground { foreground: false },
             ActorCommand::BlockEditor {
                 path: "root\\app\\amp".into(),
                 reply: reply(),
@@ -2321,7 +2429,7 @@ mod write_classification_tests {
             },
             ActorCommand::TunerPoll { reply: reply() },
         ];
-        assert_eq!(commands.len(), 13, "read-only command list is out of date");
+        assert_eq!(commands.len(), 14, "read-only command list is out of date");
         for command in commands {
             assert!(!command.is_write(), "read command classified as a write");
         }
@@ -2705,6 +2813,194 @@ mod tests {
     #[test]
     fn unchanged_store_revision_emits_nothing_but_meters() {
         assert_eq!(poll_emission(&[], 5, 5), PollEmission::NoChange);
+    }
+
+    #[test]
+    fn interval_helpers_follow_the_window_state() {
+        assert_eq!(poll_interval(true), POLL_INTERVAL);
+        assert_eq!(poll_interval(true), Duration::from_millis(500));
+        assert_eq!(poll_interval(false), HIDDEN_POLL_INTERVAL);
+        assert_eq!(poll_interval(false), Duration::from_secs(5));
+        assert_eq!(browse_interval(true), NETWORK_BROWSE_INTERVAL);
+        assert_eq!(browse_interval(true), Duration::from_secs(2));
+        assert_eq!(browse_interval(false), HIDDEN_BROWSE_INTERVAL);
+        assert_eq!(browse_interval(false), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn hidden_waits_use_the_slow_interval() {
+        let mut actor = test_actor();
+        actor.device = Some(Device::scripted(Vec::new()));
+        actor.foreground = false;
+        actor.last_poll = Instant::now();
+        actor.last_browse = Instant::now();
+        actor.poll_resume_at = Instant::now();
+
+        let wait = actor.wait_duration();
+
+        assert!(
+            wait >= Duration::from_secs(4),
+            "a hidden window must not poll at the visible cadence (waited {wait:?})"
+        );
+        assert!(
+            wait <= HIDDEN_POLL_INTERVAL,
+            "a hidden window should wake for its 5 s poll (waited {wait:?})"
+        );
+    }
+
+    #[test]
+    fn visible_waits_keep_the_fast_interval() {
+        let mut actor = test_actor();
+        actor.device = Some(Device::scripted(Vec::new()));
+        actor.foreground = true;
+        actor.last_poll = Instant::now();
+        actor.last_browse = Instant::now();
+        actor.poll_resume_at = Instant::now();
+
+        let wait = actor.wait_duration();
+
+        assert!(
+            wait >= Duration::from_millis(250),
+            "a visible window must keep its 500 ms poll (waited {wait:?})"
+        );
+        assert!(
+            wait <= POLL_INTERVAL,
+            "a visible window should wake for its 500 ms poll (waited {wait:?})"
+        );
+    }
+
+    #[test]
+    fn foreground_transition_requests_an_immediate_refresh() {
+        let mut actor = test_actor();
+        actor.device = Some(Device::scripted(Vec::new()));
+        actor.foreground = false;
+
+        actor.set_foreground(true);
+
+        assert!(actor.foreground);
+        assert!(
+            actor.last_poll <= Instant::now() - POLL_INTERVAL,
+            "showing the window must make the next poll immediately due"
+        );
+        assert!(
+            actor.last_browse <= Instant::now() - NETWORK_BROWSE_INTERVAL,
+            "showing the window must make a full browse immediately due"
+        );
+        assert!(actor.full_refresh_pending);
+    }
+
+    #[test]
+    fn a_hidden_poll_does_not_emit_or_advance_the_revision() {
+        let mut actor = test_actor();
+        actor.foreground = false;
+        actor.device = Some(scripted_device(vec![Step::new(
+            command::read("root"),
+            root_reply(&[(r"root\app\amp\gain", 5.0)]),
+        )]));
+        actor.last_poll = Instant::now() - HIDDEN_POLL_INTERVAL;
+
+        actor.tick();
+
+        assert!(
+            actor.last_snapshot.is_none(),
+            "a hidden poll must not emit a snapshot"
+        );
+        assert_eq!(
+            actor.revision, 0,
+            "a hidden poll must not bump the revision"
+        );
+        assert_ne!(
+            actor.last_store_revision, FORCE_REVISION,
+            "the hidden poll should still acknowledge the store it read"
+        );
+    }
+
+    #[test]
+    fn showing_the_window_emits_a_full_snapshot_without_a_store_change() {
+        let mut actor = test_actor();
+        actor.foreground = false;
+        // Both polls deliver the same board value, so the store revision does
+        // not move between hiding and showing. Without a forced refresh the
+        // change-only path would emit nothing.
+        actor.device = Some(scripted_device(vec![
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\app\amp\gain", 5.0)]),
+            ),
+            Step::new(
+                command::read("root"),
+                root_reply(&[(r"root\app\amp\gain", 5.0)]),
+            ),
+        ]));
+        actor.last_poll = Instant::now() - HIDDEN_POLL_INTERVAL;
+
+        actor.tick();
+        assert!(actor.last_snapshot.is_none());
+
+        actor.set_foreground(true);
+        actor.tick();
+
+        let snapshot = actor
+            .last_snapshot
+            .as_ref()
+            .expect("showing the window must emit a snapshot even when nothing changed");
+        assert_eq!(
+            snapshot.revision, 1,
+            "the forced snapshot must carry a revision the UI has not applied"
+        );
+        assert!(!actor.full_refresh_pending);
+    }
+
+    #[test]
+    fn a_hidden_poll_still_detects_connection_loss() {
+        let mut actor = test_actor();
+        actor.foreground = false;
+        actor.device = Some(Device::new(OffTransport));
+        actor.last_info = Some(test_info());
+        actor.connected.store(true, Ordering::SeqCst);
+        actor.last_poll = Instant::now() - HIDDEN_POLL_INTERVAL;
+        actor.last_browse = actor.last_poll;
+
+        actor.tick();
+
+        assert!(
+            actor.device.is_none(),
+            "a hidden poll must still notice the link is gone"
+        );
+        assert!(!actor.connected.load(Ordering::SeqCst));
+        assert!(actor.reconnect_at.is_some());
+    }
+
+    #[test]
+    fn set_foreground_does_not_count_as_a_pending_write() {
+        let (tx, rx) = mpsc::channel();
+        let handle = ActorHandle {
+            tx,
+            generation: Arc::new(AtomicU64::new(7)),
+            connected: Arc::new(AtomicBool::new(false)),
+            pending_writes: Arc::new(AtomicUsize::new(0)),
+            upload_active: Arc::new(AtomicBool::new(false)),
+            upload_cancel: Arc::new(AtomicBool::new(false)),
+            download_active: Arc::new(AtomicBool::new(false)),
+            download_cancel: Arc::new(AtomicBool::new(false)),
+            app: Arc::new(Mutex::new(None)),
+        };
+
+        handle.set_foreground(false);
+
+        assert_eq!(
+            handle.pending_writes.load(Ordering::SeqCst),
+            0,
+            "a visibility hint must not count as a device write"
+        );
+        let request = rx
+            .try_recv()
+            .expect("a foreground command should be queued");
+        assert_eq!(request.generation, 7);
+        assert!(matches!(
+            request.command,
+            ActorCommand::SetForeground { foreground: false }
+        ));
     }
 
     #[test]
@@ -3660,6 +3956,8 @@ mod tests {
             tuner_close_due: None,
             tuner_close_attempts: 0,
             last_error: None,
+            foreground: true,
+            full_refresh_pending: false,
             perf_first_snapshot_logged: true,
         }
     }

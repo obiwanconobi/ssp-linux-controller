@@ -64,6 +64,64 @@ pub(crate) fn perf_log(marker: &str) {
     }
 }
 
+/// How long a resize/focus burst is allowed to settle before the actor hears
+/// about the window state.
+const FOREGROUND_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Keep the actor's polling cadence in step with the window.
+///
+/// The window event callback runs on the event loop thread, and querying
+/// `is_visible`/`is_minimized` there would block on a message only the event
+/// loop can answer. The callback therefore just wakes a debounce thread, which
+/// reads the window once the burst is over and sends the transition to the
+/// actor. A resize storm thus becomes one update, not hundreds.
+fn track_window_foreground(window: tauri::WebviewWindow, actor: crate::actor::ActorHandle) {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    window.on_window_event(move |event| {
+        if matches!(
+            event,
+            tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::Focused(_)
+                | tauri::WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            let _ = tx.send(());
+        }
+    });
+
+    let thread_window = window.clone();
+    let spawned = std::thread::Builder::new()
+        .name("stomp-foreground".to_string())
+        .spawn(move || {
+            // The actor starts foreground. Nothing is sent until the first
+            // real transition, so a startup focus blip is harmless.
+            let mut applied = true;
+            while rx.recv().is_ok() {
+                // Coalesce the burst: wait for it to go quiet, then read the
+                // window once.
+                let deadline = std::time::Instant::now() + FOREGROUND_DEBOUNCE;
+                loop {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match rx.recv_timeout(remaining) {
+                        Ok(()) => continue,
+                        Err(_) => break,
+                    }
+                }
+                let visible = thread_window.is_visible().unwrap_or(true)
+                    && !thread_window.is_minimized().unwrap_or(false);
+                if visible != applied {
+                    applied = visible;
+                    actor.set_foreground(visible);
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("StompStation foreground tracker unavailable: {error}");
+    }
+}
+
 #[cfg(target_os = "android")]
 fn init_android_certificate_verifier() {
     use jni::{objects::JObject, JavaVM};
@@ -126,6 +184,7 @@ pub fn run() {
                     Ok(url) => eprintln!("StompStation window URL: {url}"),
                     Err(error) => eprintln!("StompStation window URL unavailable: {error}"),
                 }
+                track_window_foreground(window, state.actor.clone());
             }
             // Startup timing marker: the window exists and the webview is being
             // loaded. Emitted before the perf connect so the marker order is
