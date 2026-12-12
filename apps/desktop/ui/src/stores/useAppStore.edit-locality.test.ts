@@ -14,6 +14,7 @@ vi.mock('../ipc/client', () => ({
     void call();
   },
   flushCoalesced: async () => undefined,
+  cancelCoalesced: () => undefined,
 }));
 
 vi.mock('../data/demoDevice', async (importOriginal) => {

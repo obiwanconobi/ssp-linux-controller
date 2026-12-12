@@ -60,6 +60,7 @@ vi.mock('../ipc/client', () => ({
     );
   },
   flushCoalesced: async () => undefined,
+  cancelCoalesced: () => undefined,
 }));
 
 const { useAppStore } = await import('./useAppStore');

@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Eye, EyeOff, Wifi, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { ipcErrorMessage, tauriClient } from '../../ipc/client';
 import type { WifiStatus } from '../../ipc/client';
@@ -58,6 +58,7 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
   const [applying, setApplying] = useState(false);
+  const loadingRef = useRef(false);
 
   const enabled = connection.connected && connection.mode === 'device';
   const wifiSession =
@@ -76,6 +77,8 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
     }
     let active = true;
     const load = async () => {
+      if (loadingRef.current) return;
+      loadingRef.current = true;
       try {
         const next = await client.getWifiStatus();
         if (!active) return;
@@ -83,10 +86,12 @@ export const WifiSettingsCard = ({ client = tauriClient }: { client?: WifiClient
         setReadError('');
       } catch (error) {
         if (active) setReadError(ipcErrorMessage(error));
+      } finally {
+        loadingRef.current = false;
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 1_500);
+    const timer = window.setInterval(() => void load(), 10_000);
     return () => {
       active = false;
       window.clearInterval(timer);

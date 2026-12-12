@@ -549,6 +549,13 @@ export function coalesce(
   activeTimers.set(key, timer);
 }
 
+/** Drop pending coalesced writes, e.g. when the connection is closing. */
+export function cancelCoalesced(): void {
+  for (const timer of activeTimers.values()) clearTimeout(timer);
+  activeTimers.clear();
+  latestCall.clear();
+}
+
 /** Run every coalesced write now, so a save cannot overtake a pending edit. */
 export async function flushCoalesced(
   onError?: (message: string) => void,

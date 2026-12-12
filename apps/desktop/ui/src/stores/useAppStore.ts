@@ -47,6 +47,7 @@ import {
   uploadTargetPath,
 } from '../lib/uploads';
 import {
+  cancelCoalesced,
   coalesce,
   flushCoalesced,
   ipcErrorCode,
@@ -3849,6 +3850,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   connectDemo: () => {
     userDisconnected = false;
     invalidateDeviceSession();
+    cancelCoalesced();
     if (get().connection.mode === 'device') {
       tauriClient.disconnect().catch(() => undefined);
     }
@@ -3895,6 +3897,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     if (get().connection.connecting) return;
     userDisconnected = false;
     invalidateDeviceSession();
+    cancelCoalesced();
     pendingBlockWrites.clear();
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
@@ -4009,6 +4012,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   connectReal: async (address, password, rememberPassword) => {
     userDisconnected = false;
     invalidateDeviceSession();
+    cancelCoalesced();
     pendingBlockWrites.clear();
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
@@ -4255,6 +4259,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
     // Session adopted: discard any refresh still running under the old identity.
     invalidateDeviceSession();
+    cancelCoalesced();
     set((state) => ({
       connection: {
         ...state.connection,
@@ -4795,6 +4800,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   disconnect: () => {
     userDisconnected = true;
     invalidateDeviceSession();
+    cancelCoalesced();
     const state = get();
     const learning = midiLearningPaths();
     pendingBlockWrites.clear();

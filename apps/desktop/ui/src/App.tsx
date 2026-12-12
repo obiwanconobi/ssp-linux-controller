@@ -118,6 +118,7 @@ export const App = () => {
   const tunerOpen = useAppStore((state) => state.tunerOpen);
   const presetCurrent = useAppStore((state) => state.preset.current);
   const blockCount = useAppStore((state) => state.blocks.length);
+  const hasUploads = useAppStore((state) => state.uploads.length > 0);
 
   useEffect(() => {
     document.title = `${presetCurrent || 'StompStation'} — StompStation`;
@@ -180,15 +181,20 @@ export const App = () => {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void startDeviceEvents()
       .then((stop) => {
-        unlisten = stop;
+        if (disposed) stop();
+        else unlisten = stop;
       })
       .catch((error) => {
         console.error('Could not subscribe to device events', error);
       });
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   // Page Visibility is the platform-independent foreground signal. The
@@ -200,13 +206,17 @@ export const App = () => {
   }, []);
 
   useEffect(() => {
+    if (!hasUploads) return;
     const uploadTimer = window.setInterval(() => useAppStore.getState().tickUploads(), 850);
+    return () => window.clearInterval(uploadTimer);
+  }, [hasUploads]);
+
+  useEffect(() => {
+    const tunerActive = tunerOpen || view === 'stage';
+    if (!tunerActive) return;
     const tunerTimer = window.setInterval(() => useAppStore.getState().tickTuner(), 190);
-    return () => {
-      window.clearInterval(uploadTimer);
-      window.clearInterval(tunerTimer);
-    };
-  }, []);
+    return () => window.clearInterval(tunerTimer);
+  }, [tunerOpen, view]);
 
   // Android's hardware Back is handled by MainActivity, which calls this before
   // finishing the activity. Close the topmost web overlay first. Radix handles
