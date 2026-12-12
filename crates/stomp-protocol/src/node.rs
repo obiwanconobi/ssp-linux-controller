@@ -411,13 +411,23 @@ mod tests {
             &json!({"value": 1}).as_object().unwrap().clone(),
         );
         store.take_changed();
+        let revision = store.revision();
         store.merge(
             r"root\app\amp",
             &json!({"value": 2}).as_object().unwrap().clone(),
         );
+        assert!(
+            store.revision() > revision,
+            "a real value change must increment the revision"
+        );
+        let after_first = store.revision();
         store.merge(
             r"root\app\amp",
             &json!({"value": 3}).as_object().unwrap().clone(),
+        );
+        assert!(
+            store.revision() > after_first,
+            "a second real change must increment the revision again"
         );
         assert_eq!(store.take_changed(), vec![r"root\app\amp".to_string()]);
         assert!(store.take_changed().is_empty());
@@ -428,14 +438,148 @@ mod tests {
         let mut store = NodeStore::new();
         store.merge(r"root\a", &json!({"value": 1}).as_object().unwrap().clone());
         store.take_changed();
+        let revision = store.revision();
         store
             .replace_from_pairs(vec![(r"root\a".into(), json!({"value": 1}))])
             .unwrap();
+        assert_eq!(store.revision(), revision);
         assert!(store.take_changed().is_empty());
         store
             .replace_from_pairs(vec![(r"root\a".into(), json!({"value": 2}))])
             .unwrap();
+        assert!(store.revision() > revision);
         assert_eq!(store.take_changed(), vec![r"root\a".to_string()]);
+    }
+
+    #[test]
+    fn set_value_only_records_real_value_changes() {
+        let mut store = NodeStore::new();
+        store.merge(r"root\a", &json!({"value": 1}).as_object().unwrap().clone());
+        store.take_changed();
+        let revision = store.revision();
+
+        store.set_value(r"root\a", json!(1));
+        assert_eq!(
+            store.revision(),
+            revision,
+            "an identical value must not bump the revision"
+        );
+        assert!(store.take_changed().is_empty());
+
+        store.set_value(r"root\a", json!(2));
+        assert!(
+            store.revision() > revision,
+            "a real value change must increment the revision"
+        );
+        assert_eq!(store.take_changed(), vec![r"root\a".to_string()]);
+        assert!(store.take_changed().is_empty());
+    }
+
+    #[test]
+    fn insert_only_records_real_node_changes() {
+        let mut store = NodeStore::new();
+        let node = Node::new(json!({"value": 1}).as_object().unwrap().clone());
+
+        store.insert(r"root\a", node.clone());
+        assert!(
+            store.revision() > 0,
+            "inserting a new node must increment the revision"
+        );
+        assert_eq!(store.take_changed(), vec![r"root\a".to_string()]);
+
+        let revision = store.revision();
+        store.insert(r"root\a", node);
+        assert_eq!(
+            store.revision(),
+            revision,
+            "re-inserting an identical node must not bump the revision"
+        );
+        assert!(store.take_changed().is_empty());
+    }
+
+    #[test]
+    fn remove_only_records_existing_nodes() {
+        let mut store = NodeStore::new();
+        store.insert(
+            r"root\a",
+            Node::new(json!({"value": 1}).as_object().unwrap().clone()),
+        );
+        store.take_changed();
+        let revision = store.revision();
+
+        assert!(store.remove(r"root\missing").is_none());
+        assert_eq!(
+            store.revision(),
+            revision,
+            "removing a missing path must not bump the revision"
+        );
+        assert!(store.take_changed().is_empty());
+
+        assert!(store.remove(r"root\a").is_some());
+        assert!(
+            store.revision() > revision,
+            "removing an existing node must increment the revision"
+        );
+        assert_eq!(store.take_changed(), vec![r"root\a".to_string()]);
+        assert!(store.take_changed().is_empty());
+    }
+
+    #[test]
+    fn replace_from_pairs_records_removals_and_ignores_reordering() {
+        let mut store = NodeStore::new();
+        store
+            .replace_from_pairs(vec![
+                (r"root\a".into(), json!({"value": 1})),
+                (r"root\b".into(), json!({"value": 2})),
+            ])
+            .unwrap();
+        store.take_changed();
+        let revision = store.revision();
+
+        // The same nodes in a different order are not a value change.
+        store
+            .replace_from_pairs(vec![
+                (r"root\b".into(), json!({"value": 2})),
+                (r"root\a".into(), json!({"value": 1})),
+            ])
+            .unwrap();
+        assert_eq!(
+            store.revision(),
+            revision,
+            "reordering unchanged nodes must not bump the revision"
+        );
+        assert!(store.take_changed().is_empty());
+
+        // Dropping a node is a real change and must be recorded.
+        store
+            .replace_from_pairs(vec![(r"root\a".into(), json!({"value": 1}))])
+            .unwrap();
+        assert!(
+            store.revision() > revision,
+            "removing a node must increment the revision"
+        );
+        assert_eq!(store.take_changed(), vec![r"root\b".to_string()]);
+        assert!(store.take_changed().is_empty());
+    }
+
+    #[test]
+    fn take_changed_returns_sorted_paths_then_clears() {
+        let mut store = NodeStore::new();
+        store.set_value(r"root\b", json!(1));
+        store.set_value(r"root\a", json!(1));
+        store.set_value(r"root\c", json!(1));
+
+        assert_eq!(store.revision(), 3);
+        assert_eq!(
+            store.take_changed(),
+            vec![
+                r"root\a".to_string(),
+                r"root\b".to_string(),
+                r"root\c".to_string(),
+            ],
+            "changed paths must be returned in sorted order"
+        );
+        assert!(store.take_changed().is_empty());
     }
 
     #[test]
