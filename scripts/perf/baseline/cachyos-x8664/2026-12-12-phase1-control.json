@@ -1,0 +1,107 @@
+{
+  "schema": "stompstation.perf.baseline/1",
+  "host": {
+    "hostname": "cachyos-x8664",
+    "tag": "cachyos-x8664/live-desktop/linux",
+    "os": "Linux-7.3.8-1-cachyos-x86_64-with-glibc2.44",
+    "kernel": "7.3.8-1-cachyos",
+    "cpu_model": "AMD Ryzen 9 7900X 12-Core Processor",
+    "logical_cpus": 24,
+    "ram_bytes": 66968293376,
+    "display": {
+      "mode": "existing",
+      "value": ":0",
+      "shared_desktop": true,
+      "noisy": true
+    }
+  },
+  "os": "Linux-7.3.8-1-cachyos-x86_64-with-glibc2.44",
+  "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+  "commit": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+  "dirty": false,
+  "appVersion": "0.9.6",
+  "firmware": "2.4.4 (simulator)",
+  "capturedAt": "2026-12-12T20:35:23.204Z",
+  "scenarios": {
+    "s2": {
+      "label": "s2",
+      "schema": "stompstation.perf.desktop/1",
+      "status": "ok",
+      "description": "cold start, simulator auto-connect over TCP",
+      "source": "s2-20261212T202200Z.json",
+      "samples": 60,
+      "metrics": {
+        "rss_kb": {
+          "median": 689186,
+          "n": 60
+        },
+        "pss_kb": {
+          "median": 414905.5,
+          "n": 60
+        },
+        "fds": {
+          "median": 173,
+          "n": 60
+        },
+        "threads": {
+          "median": 83,
+          "n": 60
+        },
+        "ctx_switches": {
+          "median": 25022.5,
+          "n": 60
+        },
+        "net_rx_bytes": {
+          "median": 576161.5,
+          "n": 60
+        },
+        "net_tx_bytes": {
+          "median": 1490,
+          "n": 60
+        },
+        "cpu_percent_one_core": {
+          "median": 30.75,
+          "n": 60
+        },
+        "cpu_percent_of_machine": {
+          "median": 1.28,
+          "n": 60
+        },
+        "startup_window_ready_ms": {
+          "median": 211,
+          "n": 1
+        },
+        "startup_first_snapshot_ms": {
+          "median": 568,
+          "n": 1
+        },
+        "startup_bootstrap_complete_ms": {
+          "median": 935,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 60000,
+        "display": {
+          "mode": "existing",
+          "value": ":0",
+          "shared_desktop": true,
+          "noisy": true
+        },
+        "target": "tcp:127.0.0.1:45678",
+        "firmware": "2.4.4"
+      },
+      "build": {
+        "binary": "/home/conner/.local/share/opencode/worktree/269a52/perf-improvements/target/release/stompstation-desktop",
+        "binary_size": 12545304,
+        "git_sha": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+        "git_dirty": false
+      },
+      "device": null
+    }
+  },
+  "notes": [
+    "Same-session control for the Phase 1 checkpoint: 6695ae5 rebuilt and run after the committed baseline drifted. Compare s2 here against s2 in 2026-12-12-phase1.json.",
+    "Event counts for the 6695ae5 control are recorded in docs/PERFORMANCE.md; the event instrumentation was a copy outside the repository."
+  ]
+}

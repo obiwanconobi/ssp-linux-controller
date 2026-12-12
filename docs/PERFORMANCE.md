@@ -26,6 +26,11 @@ cargo bench -p stomp-protocol --bench nodes -- --sample-size 10
 - Commit: benches added on top of `e3fa63a` (task 1 head). This file and the
   benches land in the same commit, so use `git log -- crates/*/benches` to
   resolve the SHA of any given baseline row.
+- **Fixture drift:** `6695ae5` regenerated the snapshot fixture and changed the
+  bench to read it directly. The serialized fixture snapshot grew from 6,136 B
+  to 21,818 B, so `serialize_snapshot` (and the chain-dependent `midi_view`)
+  from the rows below are not comparable to runs on current `HEAD`. See the
+  Phase 1 checkpoint for a same-fixture A/B.
 
 ### Snapshot views (`stomp-device`)
 
@@ -391,3 +396,188 @@ should fail the comparison; treat everything else as directional.
   required for release evidence.
 - **Microbench caveat carries over:** single host, sample size 10, ±5% is
   noise; the hardware-shaped 694-node fixture is still not benched.
+
+## Phase 1 checkpoint (2026-12-12, `58d0db9`)
+
+Plan 2 Phase 1 (Tasks 1-9) is the first measured checkpoint after the baseline
+above. It covers the change-only snapshot/meters split, the unchanged-revision
+UI early-out, single-pass state/view/browse work, the poll and tuner timing
+fixes, and hidden-window pacing. No production code changed for this
+checkpoint. Results are in the committed
+[`scripts/perf/baseline/cachyos-x8664/2026-12-12-phase1.json`](../scripts/perf/baseline/cachyos-x8664/2026-12-12-phase1.json);
+the raw files are git-ignored.
+
+### Method
+
+```bash
+scripts/perf/run-desktop.sh --scenario s2 --duration-ms 60000
+scripts/perf/run-desktop.sh --scenario s3 --duration-ms 60000 --short
+node scripts/perf/run-ui.mjs --scenario idle --duration-ms 5000
+node scripts/perf/run-ui.mjs --scenario knob-drag --duration-ms 5000
+node scripts/perf/run-ui.mjs --scenario eq-drag --duration-ms 5000
+node scripts/perf/run-ui.mjs --scenario views --duration-ms 5000
+node scripts/perf/run-ui.mjs --scenario library-large --duration-ms 5000
+node scripts/perf/run-ui.mjs --scenario idle --duration-ms 10000   # supplementary
+scripts/perf/run-external.sh --scenario update
+node scripts/perf/compare.mjs \
+  --before scripts/perf/baseline/cachyos-x8664/2026-12-12.json \
+  --after  scripts/perf/baseline/cachyos-x8664/2026-12-12-phase1.json \
+  --allow-mismatch
+```
+
+UI scenarios use 5 s to match the committed baseline; the 10 s idle run is
+reported separately and is not compared. `--allow-mismatch` is used only
+because the committed baseline's top-level firmware string also names the
+hardware run (`2.4.4 (simulator); 2.5.3 (usb)`); the s2/s3 target, display and
+duration identities match.
+
+Event counts came from two runs through a loopback counting proxy and an
+instrumented *copy* of each commit built outside the repository. The only
+change was an env-gated line in `Actor::emit` that prints the event name and
+serialized payload length; the measured tree is otherwise identical. The
+control is `6695ae5` (pre-Phase-1) built and run on the same day as the Phase 1
+build.
+
+### Event cadence and payload (`s3`, 60 s idle, simulator)
+
+| Metric | `6695ae5` control | `58d0db9` | Delta |
+| --- | ---: | ---: | ---: |
+| Poll ticks per minute | 120 | 120 | 0% |
+| `device://snapshot` per minute | 120 | 0 (one at connect) | −100% |
+| `device://meters` per minute | 0 | 120 | new |
+| Snapshot payload | 22,152 B | 22,152 B (connect only) | — |
+| Meter payload | — | 44 B | — |
+| Steady-state event payload per minute | 2,658,240 B | 5,280 B | −99.8% |
+| Device-link TCP (60.7 s) | 1,111,768 B RX / 1,882 B TX | same | 0% |
+
+The proxy counted 30 `browse root` and 120 `read root` commands; a browse tick
+also issues a read, so that is 120 poll ticks. The control logged 120 full
+snapshots (the install event plus 119 poll snapshots); Phase 1 logged one
+install snapshot, one install meters mirror and 119 poll meters events. The
+event counts cover the whole app lifetime, so the install event and the final
+tick can differ from the proxy window by one. Both builds also emit one
+`device://status` at connect (213 B), which the table omits. Device-link bytes
+are unchanged because the poll/browse cadence and reads are unchanged: the
+saving is local IPC, not wire traffic. These are payload lengths, not Tauri IPC
+framing overhead.
+
+### Same-session desktop A/B (`s2`, 60 s)
+
+Because the absolute desktop numbers drifted between the baseline capture and
+this checkpoint (see the next table), the primary CPU/RSS comparison is a
+rebuild of the pre-Phase-1 commit run under the same desktop state. Its result
+is committed as
+[`scripts/perf/baseline/cachyos-x8664/2026-12-12-phase1-control.json`](../scripts/perf/baseline/cachyos-x8664/2026-12-12-phase1-control.json):
+
+| Metric | `6695ae5` today | `58d0db9` | Delta |
+| --- | ---: | ---: | ---: |
+| CPU (% one core) | 30.75% | 26.84% | −12.7% |
+| CPU (% machine) | 1.28% | 1.12% | −12.5% |
+| RSS median | 689,186 KiB | 669,146 KiB | −2.9% |
+| PSS median | 414,906 KiB | 393,414 KiB | −5.2% |
+| Context switches | 25,023 | 22,062 | −11.8% |
+| FDs / threads | 173 / 83 | 173 / 83 | 0% |
+| TCP RX / TX medians | 576,162 / 1,490 B | 576,162 / 1,490 B | 0% |
+| Startup `window-ready` / `first-snapshot` / `bootstrap` | 211 / 568 / 935 ms | 202 / 557 / 890 ms | n=1, noise |
+
+Both runs used `DISPLAY=:0` with the shared desktop tagged noisy. The `s3`
+Phase 1 run is consistent (27.25% CPU, 668,408 KiB RSS, 20,790 context
+switches, identical TCP bytes).
+
+### Committed baseline vs Phase 1 (directional only)
+
+| Metric | 2026-12-12 baseline | Phase 1 | Delta |
+| --- | ---: | ---: | ---: |
+| CPU (% one core), s2 | 4.35% | 26.84% | +517% |
+| CPU (% one core), s3 | 4.23% | 27.25% | +544% |
+| RSS median, s2 | 627,468 KiB | 669,146 KiB | +6.6% |
+| Context switches, s2 | 2,371 | 22,062 | +830% |
+| TCP RX median, s2 | 574,143 B | 576,162 B | +0.4% |
+
+This is **not** a Phase 1 regression and must not be read as one. Rebuilding
+`6695ae5` today and running the identical scenario produced 30.75% CPU,
+689,186 KiB RSS and 25,023 context switches, i.e. the pre-Phase-1 commit is
+already at today's level. The committed baseline's 4.35%/627 MiB were captured
+under a different shared-desktop state (the difference is dominated by the
+WebKit web process, not the Rust actor; minimizing the window did not remove
+it). `compare.mjs` exits 1 on those rows; they are recorded here as a
+reproducibility warning, not as a delta. Wire bytes do match (+0.4%), and the
+A/B above is the valid CPU/RSS comparison.
+
+### UI interaction (5 s scenarios, n=1)
+
+| Scenario | Commits | Commit time | Long tasks (max) |
+| --- | ---: | ---: | ---: |
+| `ui:idle` | 11 → 11 | 308.3 → 50.0 ms (−83.8%) | 0 → 0 |
+| `ui:knob-drag` | 227 → 229 (+0.9%) | 1,558.5 → 1,650.5 ms (+5.9%) | 0 → 1 (126 ms) |
+| `ui:eq-drag` | 101 → 101 | 600.7 → 601.4 ms (+0.1%) | 0 → 0 |
+| `ui:views` | 23 → 23 | 472.9 → 495.0 ms (+4.7%) | 6 → 6 (119 → 123 ms) |
+| `ui:library-large` | 126 → 126 | 528.2 → 528.1 ms (0%) | 0 → 0 |
+
+Idle commits stay at 11 because the harness deliberately bumps the revision
+every tenth tick; the win is the commit time: meter-only ticks now early-out
+instead of reverse-mapping a full snapshot. The supplemental 10 s idle run
+reported 21 commits, 99.9 ms and no long tasks. The drag, view-switch and
+large-library scenarios are unchanged in Phase 1, and the single 126 ms knob
+long task is a one-run observation on an unchanged path, so it is not
+attributed to this phase. JS heap moved 27.6 → 24.5 MB (−11.2%), but that is
+one coarse post-scenario reading, not a leak measurement.
+
+The external update check is unchanged: one `CONNECT` to `api.github.com`, 200,
+1,107 B request and 7,658 B response (baseline 1,107 / 7,659 B). It does not
+touch the snapshot path.
+
+### View-build benches (same fixture, criterion sample size 10)
+
+| Benchmark | `6695ae5` | `58d0db9` | Delta |
+| --- | ---: | ---: | ---: |
+| `library_lists` | 41.284 µs | 22.271 µs | −46.1% |
+| `midi_view` | 297.18 µs | 175.62 µs | −40.9% |
+| `capabilities` | 2.0594 µs | 2.0928 µs | +1.6% (noise) |
+| `serialize_snapshot` | 39.819 µs | 40.943 µs | +2.8% (noise) |
+
+These replace the pre-regeneration microbench rows above: 6,136 B → 21,818 B
+of fixture snapshot explains the old 12.2 µs `serialize_snapshot` and the old
+201.4 µs `midi_view`. Serialisation itself is unchanged, and `capabilities` is
+within noise. The two view builds are the Phase 1 win: one MIDI-target index
+and one-pass library lists.
+
+### Hidden-window pacing
+
+Hidden windows poll every 5 s with a 30 s browse and emit no snapshot or meters
+event; showing the window forces one browse and one full snapshot. This was
+verified manually on X11 in Task 9 (`perf:background`, then `perf:foreground`
+and `perf:foreground-refresh` 1–2 ms apart). It is **not** measured by this
+harness: there is no hidden scenario and no consolidated hidden result.
+
+**Accepted Wayland limitation.** On this host's Wayland session, KWin
+minimizes the window compositor-side while GTK/tao and WebKitGTK keep reporting
+it visible; the WebView `visibilitychange` bridge is deployed but never fires,
+so hidden pacing does not engage under Wayland. The contract works on X11. A
+future fix needs a Wayland-specific signal (for example KWin's
+active/suspended state) rather than GTK/tao visibility. Do not claim Wayland
+coverage.
+
+### Interpretation
+
+- **Material wins:** idle event payload falls from 2.66 MB/min to 5.3 KB/min
+  (−99.8%) with the poll cadence unchanged; the same-session desktop A/B shows
+  −12.7% CPU, −5.2% PSS and −11.8% context switches; `library_lists` and
+  `midi_view` fall 46% and 41%; idle UI commit time falls 84%.
+- **No material change:** wire TCP bytes, FDs and threads; knob/eq/views/
+  library interactions. Those paths are untouched in Phase 1.
+- **Not attributable:** the absolute CPU/RSS/context-switch change against the
+  committed baseline, because a rebuild of the baseline commit reproduces the
+  shifted numbers; startup markers (n=1); the single knob long task.
+- **CI budgets are unchanged.** Keep the 25% / three-sample gate. A future
+  checkpoint must run a same-session control when the shared desktop drifts,
+  or the tool will report the environment as a regression.
+
+### Limitations
+
+- Shared `:0` desktop, one run per scenario; UI and startup rows are n=1.
+- Event counts and payload bytes come from an instrumented build outside the
+  repository; they measure payload length, not IPC framing.
+- No hidden-window measurement; Wayland hidden pacing is inert (above).
+- The desktop binary was rebuilt at `58d0db9` with the committed UI dist; the
+  simulator is the deterministic 2.4.4 fixture.
