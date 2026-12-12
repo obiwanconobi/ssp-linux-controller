@@ -336,14 +336,27 @@ pub fn chain_blocks_with_layout(store: &NodeStore, slots: &[ChainSlot]) -> Vec<C
         .collect()
 }
 
-/// Stable-within-a-session hash of the editor values the UI consumes.
-fn editor_revision(store: &NodeStore, path: &str) -> u64 {
+/// `editor_revision` travels to the UI as a JSON number, and JavaScript
+/// numbers only carry 53 bits of integer precision. A raw `u64` hash is
+/// usually above 2^53, so it would be rounded on arrival and two distinct
+/// revisions could compare equal. Masking keeps the value exactly
+/// representable; the collision probability stays negligible.
+const EDITOR_REVISION_BITS: u32 = 53;
+const EDITOR_REVISION_MASK: u64 = (1 << EDITOR_REVISION_BITS) - 1;
+
+fn editor_revision_hash(store: &NodeStore, path: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let editor = crate::editor::block_editor(store, path);
     let bytes = serde_json::to_vec(&editor).unwrap_or_default();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Stable-within-a-session hash of the editor values the UI consumes, masked
+/// to the JavaScript safe-integer range.
+fn editor_revision(store: &NodeStore, path: &str) -> u64 {
+    editor_revision_hash(store, path) & EDITOR_REVISION_MASK
 }
 
 /// Return block items in the router's parent that are not currently in the chain.
@@ -671,5 +684,41 @@ mod tests {
         assert!(layout.move_block(0, 0, 0, 1).is_err());
         assert!(layout.set_slot(0, 0, None).is_err());
         layout.move_block(0, 1, 0, 1).unwrap();
+    }
+
+    #[test]
+    fn editor_revision_is_masked_to_the_javascript_safe_integer_range() {
+        let limit = 1u64 << 53;
+        let store = base_store();
+        for block in chain_blocks(&store) {
+            assert!(
+                block.control_revision < limit,
+                "{} revision {} must fit exactly in a JS number",
+                block.path,
+                block.control_revision
+            );
+        }
+
+        // A raw hash above 2^53 is reduced to its low 53 bits, which is exact.
+        let raw_above = (1u64 << 63) | (1u64 << 53) | 0x2A;
+        assert!(raw_above > limit);
+        assert_eq!(raw_above & EDITOR_REVISION_MASK, 0x2A);
+        assert!((raw_above & EDITOR_REVISION_MASK) < limit);
+
+        // The derived revision is the raw hash masked, and changing an editor
+        // value changes the (still exact) revision.
+        let path = r"root\app\gate";
+        assert_eq!(
+            editor_revision(&store, path),
+            editor_revision_hash(&store, path) & EDITOR_REVISION_MASK
+        );
+        let mut changed = base_store();
+        changed.set_value(r"root\app\gate\on_off", json!("OFF"));
+        assert_ne!(
+            editor_revision(&changed, path),
+            editor_revision(&store, path),
+            "a changed editor must change the 53-bit revision"
+        );
+        assert!(editor_revision(&changed, path) < limit);
     }
 }

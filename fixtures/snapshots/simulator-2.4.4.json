@@ -178,7 +178,7 @@
           "on": false,
           "on_path": "root\\app\\gate\\on_off",
           "in_chain": true,
-          "control_revision": 7878338677354845367
+          "control_revision": 6046528711218359
         },
         {
           "path": "root\\app\\pitch",
@@ -187,7 +187,7 @@
           "on": false,
           "on_path": "root\\app\\pitch\\on_off",
           "in_chain": true,
-          "control_revision": 4167312133552604021
+          "control_revision": 5986077862265717
         },
         {
           "path": "root\\app\\comp",
@@ -196,7 +196,7 @@
           "on": true,
           "on_path": "root\\app\\comp\\on_off",
           "in_chain": true,
-          "control_revision": 5256666066131142639
+          "control_revision": 5468900617144303
         },
         {
           "path": "root\\app\\drive",
@@ -205,7 +205,7 @@
           "on": true,
           "on_path": "root\\app\\drive\\on_off",
           "in_chain": true,
-          "control_revision": 12001503745412518272
+          "control_revision": 3914338097516928
         },
         {
           "path": "root\\app\\amp",
@@ -214,7 +214,7 @@
           "on": true,
           "on_path": "root\\app\\amp\\on_off",
           "in_chain": true,
-          "control_revision": 4711982265117569151
+          "control_revision": 1217054888030335
         },
         {
           "path": "root\\app\\ir",
@@ -223,7 +223,7 @@
           "on": true,
           "on_path": "root\\app\\ir\\on_off",
           "in_chain": true,
-          "control_revision": 5384758274783625289
+          "control_revision": 7460319703253065
         },
         {
           "path": "root\\app\\mod",
@@ -232,7 +232,7 @@
           "on": true,
           "on_path": "root\\app\\mod\\on_off",
           "in_chain": true,
-          "control_revision": 7729705876452948129
+          "control_revision": 1528915885176993
         },
         {
           "path": "root\\app\\delay",
@@ -241,7 +241,7 @@
           "on": false,
           "on_path": "root\\app\\delay\\on_off",
           "in_chain": true,
-          "control_revision": 17471892879594693998
+          "control_revision": 6933524651910510
         },
         {
           "path": "root\\app\\reverb",
@@ -250,7 +250,7 @@
           "on": false,
           "on_path": "root\\app\\reverb\\on_off",
           "in_chain": true,
-          "control_revision": 12104996513198475900
+          "control_revision": 8327914081323644
         }
       ],
       "available_blocks": [

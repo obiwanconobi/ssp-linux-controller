@@ -4,7 +4,7 @@ The files here are deterministic captures used by the Rust and TypeScript tests.
 
 | File | Contents |
 | --- | --- |
-| `snapshots/simulator-2.4.4.json` | A full snapshot plus every block editor from the deterministic simulator, captured alongside `nodes/simulator-2.4.4.json` in the same run. It mirrors the firmware-2.4.4 surface: nine blocks, a fixed router, dual NAM/IR groups, four EQ bands, six capture lists (NAM, parametric NAM, NAM drive, parametric NAM drive, IR, and VXAMP), 52 presets, and the input/MIDI/auth view state. |
+| `snapshots/simulator-2.4.4.json` | A full snapshot plus every block editor from the deterministic simulator, captured alongside `nodes/simulator-2.4.4.json` in the same run. It mirrors the firmware-2.4.4 surface: nine blocks, a fixed router, dual NAM/IR groups, four EQ bands, six capture lists (NAM, parametric NAM, NAM drive, parametric NAM drive, IR, and VXAMP), 52 presets, and the input/MIDI/auth view state. `chain.blocks[].control_revision` is the editor hash masked to 53 bits so it stays exact as a JavaScript number. |
 | `nodes/simulator-2.4.4.json` | The raw `NodeStore` (`{"nodes": ...}`, 294 nodes) from the deterministic simulator, used by the performance benchmarks. Simulator-only; not a hardware capture. |
 | `snapshots/hardware-2.4.4.json` | A real StompStation PRO capture over USB: 688 nodes, 12 blocks, 14 router slots, 60 presets, five capture lists, real group/tempo metadata, and 0-based EQ bands. |
 

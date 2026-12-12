@@ -4356,6 +4356,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
 
     let chainChanged = false;
+    let blockChanged = false;
     const changedPaths: string[] = [];
     const blocks = state.blocks.map((block, index) => {
       const next = incoming[index];
@@ -4371,10 +4372,26 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       }
       const fixed = slot?.fixed ?? false;
       const link = slot?.link ?? 'series';
+      const slotRow = slot?.row;
+      const slotCol = slot?.col;
       const controlRevision = next.control_revision ?? 0;
+      // Block identity covers every field this merge owns. Keeping the
+      // existing object when none of them changed lets memoised block views
+      // skip work on a poll that touched one control. Slot rows/cols are part
+      // of identity so a pure chain reorder still moves the block.
+      const unchanged =
+        block.on === on &&
+        block.fixed === fixed &&
+        block.link === link &&
+        block.label === next.label &&
+        block.controlRevision === controlRevision &&
+        block.slotRow === slotRow &&
+        block.slotCol === slotCol;
+      if (!unchanged) blockChanged = true;
       if (block.controlRevision !== controlRevision) {
         changedPaths.push(next.path);
       }
+      if (unchanged) return block;
       if (
         block.on !== on ||
         block.fixed !== fixed ||
@@ -4390,6 +4407,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         link,
         label: next.label,
         controlRevision: controlRevision,
+        slotRow,
+        slotCol,
       };
     });
 
@@ -4572,7 +4591,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       };
       const nextSave = { ...current.save, revision: snapshot.revision };
       return {
-        blocks: chainChanged || changedPaths.length ? blocks : current.blocks,
+        blocks: blockChanged ? blocks : current.blocks,
         master: sameMaster(current.master, nextMaster) ? current.master : nextMaster,
         input: sameInput(current.input, nextInput) ? current.input : nextInput,
         eq: sameEq(current.eq, nextEq) ? current.eq : nextEq,
@@ -5282,20 +5301,22 @@ async function refreshChangedBlocks(
   const nextConflicts = new Map(
     latest.conflicts.map((conflict) => [conflict.id, conflict]),
   );
-  let blocks = latest.blocks;
-  let changed = false;
+  // Only the blocks whose editor was fetched are replaced. Every other array
+  // slot keeps its existing object reference.
+  const replacements = new Map<number, Block>();
   let externalChanged = false;
   let addedConflicts = 0;
 
   editors.forEach((result, index) => {
     if (result.status !== 'fulfilled') return;
     const path = eligible[index];
-    const blockIndex = blocks.findIndex((block) => block.id === path);
+    const blockIndex = latest.blocks.findIndex((block) => block.id === path);
     if (blockIndex < 0) return;
     const incomingBlock = snapshot.chain.blocks.find((block) => block.path === path);
     if (
       incomingBlock &&
-      (incomingBlock.control_revision ?? 0) < (blocks[blockIndex].controlRevision ?? 0)
+      (incomingBlock.control_revision ?? 0) <
+        (latest.blocks[blockIndex].controlRevision ?? 0)
     ) {
       return;
     }
@@ -5377,14 +5398,16 @@ async function refreshChangedBlocks(
 
     const recentLocal =
       Date.now() - (recentLocalBlockWrites.get(path) ?? 0) <= 1500;
-    if (!recentLocal && blockValuesDiffer(blocks[blockIndex], mapped)) {
+    if (!recentLocal && blockValuesDiffer(latest.blocks[blockIndex], mapped)) {
       externalChanged = true;
     }
-    blocks = blocks.map((block, item) => (item === blockIndex ? mapped : block));
-    changed = true;
+    replacements.set(blockIndex, mapped);
   });
 
-  if (!changed) return;
+  if (replacements.size === 0) return;
+  const blocks = latest.blocks.map(
+    (block, index) => replacements.get(index) ?? block,
+  );
   useAppStore.setState({ blocks, conflicts: [...nextConflicts.values()] });
   if (addedConflicts > 0) {
     latest.addActivity('Changed on device', 'review the control conflict', 'warn');
