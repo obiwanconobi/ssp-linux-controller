@@ -1,16 +1,9 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { CommandPalette } from './components/app/CommandPalette';
-import { ConnectionSheet } from './components/app/ConnectionSheet';
 import { DeviceConflictBar } from './components/app/DeviceConflictBar';
-import { ActivityDrawer } from './components/app/ActivityDrawer';
-import { MidiControllersDrawer } from './components/app/MidiControllersDrawer';
-import { MidiPcDialog } from './components/app/MidiPcDialog';
 import { NavTabs } from './components/app/NavTabs';
-import { ShortcutsDialog } from './components/app/ShortcutsDialog';
 import { TitleBar } from './components/app/TitleBar';
 import { Toasts } from './components/app/Toasts';
 import { MasterStrip } from './components/kit/MasterStrip';
-import { PresetDrawer } from './components/app/PresetDrawer';
 import { StatusBar } from './components/kit/StatusBar';
 import { BoardView } from './features/board/BoardView';
 import { TunerDeck } from './features/tuner/TunerDeck';
@@ -20,6 +13,42 @@ import { startForegroundTracking } from './ipc/foreground';
 import { announceLaunchUpdate } from './lib/updates';
 import { useAppStore } from './stores/useAppStore';
 import type { ViewId } from './types';
+
+const CommandPalette = lazy(() =>
+  import('./components/app/CommandPalette').then((module) => ({
+    default: module.CommandPalette,
+  })),
+);
+const ConnectionSheet = lazy(() =>
+  import('./components/app/ConnectionSheet').then((module) => ({
+    default: module.ConnectionSheet,
+  })),
+);
+const ActivityDrawer = lazy(() =>
+  import('./components/app/ActivityDrawer').then((module) => ({
+    default: module.ActivityDrawer,
+  })),
+);
+const MidiControllersDrawer = lazy(() =>
+  import('./components/app/MidiControllersDrawer').then((module) => ({
+    default: module.MidiControllersDrawer,
+  })),
+);
+const MidiPcDialog = lazy(() =>
+  import('./components/app/MidiPcDialog').then((module) => ({
+    default: module.MidiPcDialog,
+  })),
+);
+const ShortcutsDialog = lazy(() =>
+  import('./components/app/ShortcutsDialog').then((module) => ({
+    default: module.ShortcutsDialog,
+  })),
+);
+const PresetDrawer = lazy(() =>
+  import('./components/app/PresetDrawer').then((module) => ({
+    default: module.PresetDrawer,
+  })),
+);
 
 const AmpRoomView = lazy(() =>
   import('./features/amp-room/AmpRoomView').then((module) => ({ default: module.AmpRoomView })),
@@ -440,13 +469,15 @@ export const App = () => {
       {view !== 'stage' && <StatusBar />}
 
       <TunerDeck />
-      <PresetDrawer />
-      <CommandPalette />
-      <ConnectionSheet />
-      <ActivityDrawer />
-      <MidiControllersDrawer />
-      <MidiPcDialog />
-      <ShortcutsDialog />
+      <Suspense fallback={null}>
+        <PresetDrawer />
+        <CommandPalette />
+        <ConnectionSheet />
+        <ActivityDrawer />
+        <MidiControllersDrawer />
+        <MidiPcDialog />
+        <ShortcutsDialog />
+      </Suspense>
       <Toasts />
 
       <div className="sr-only" aria-live="polite">

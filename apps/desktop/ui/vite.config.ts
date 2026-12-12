@@ -27,7 +27,6 @@ export default defineConfig({
         manualChunks: {
           dnd: ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
           radix: ['@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu'],
-          icons: ['lucide-react'],
         },
       },
     },
