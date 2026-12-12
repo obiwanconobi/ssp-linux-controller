@@ -12,10 +12,25 @@ const loadFixture = (name: string) =>
 
 const fixture = loadFixture('simulator-2.4.4.json');
 
+const info = {
+  address: 'tcp:127.0.0.1:45678',
+  transport: 'network 127.0.0.1:45678',
+  device_name: 'StompStation PRO',
+  firmware: '2.4.4',
+  node_count: 132,
+  auth: { required: false, authenticated: true },
+};
+
 const client = {
+  connect: vi.fn(async () => info),
+  disconnect: vi.fn(async () => undefined),
   getSnapshot: vi.fn(async () => fixture.snapshot),
   refresh: vi.fn(async () => fixture.snapshot),
   selectBlock: vi.fn(async (path: string) => fixture.editors[path]),
+  setControl: vi.fn(async () => fixture.snapshot),
+  setMaster: vi.fn(async () => fixture.snapshot),
+  setEqBand: vi.fn(async () => fixture.snapshot),
+  setEqEnabled: vi.fn(async () => fixture.snapshot),
 };
 
 vi.mock('../ipc/client', () => ({
@@ -100,5 +115,78 @@ describe('refreshDevice block editor fetches', () => {
     for (const block of state.blocks) {
       expect(block.controls.length).toBeGreaterThan(0);
     }
+  });
+
+  it('overlays pending control, master, and EQ values onto the refresh', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const controlWrite = deferred<RustSnapshot>();
+    const masterWrite = deferred<RustSnapshot>();
+    const eqWrite = deferred<RustSnapshot>();
+    client.setControl.mockImplementationOnce(() => controlWrite.promise);
+    client.setMaster.mockImplementationOnce(() => masterWrite.promise);
+    client.setEqBand.mockImplementationOnce(() => eqWrite.promise);
+
+    const gain = useAppStore
+      .getState()
+      .blocks.find((block) => block.id === 'root\\app\\drive')
+      ?.controls.find((control) => control.id === 'root\\app\\drive\\gain');
+    expect(gain).toBeDefined();
+    const nextGain = Number(gain!.value) - 1.2;
+    const band = useAppStore.getState().eq.find((item) => item.index === 2);
+    expect(band).toBeDefined();
+    const nextEqGain = band!.gain + 1.5;
+
+    useAppStore.getState().setControl('root\\app\\drive\\gain', nextGain);
+    useAppStore.getState().setMaster('volume', 55);
+    useAppStore.getState().setEqBand(2, { gain: nextEqGain });
+
+    await useAppStore.getState().refreshDevice();
+
+    const state = useAppStore.getState();
+    const refreshed = state.blocks
+      .find((block) => block.id === 'root\\app\\drive')
+      ?.controls.find((control) => control.id === 'root\\app\\drive\\gain');
+    expect(refreshed?.value).toBe(nextGain);
+    expect(state.master.volume).toBe(55);
+    expect(state.eq.find((item) => item.index === 2)?.gain).toBe(nextEqGain);
+
+    // Settle the writes so their pending entries do not leak into later tests.
+    controlWrite.resolve(fixture.snapshot);
+    masterWrite.resolve(fixture.snapshot);
+    eqWrite.resolve(fixture.snapshot);
+    await vi.waitFor(() => expect(useAppStore.getState().pending).toHaveLength(0));
+  });
+
+  it('runs a full refresh after the normal refresh already in flight', async () => {
+    const snapshotGate = deferred<RustSnapshot>();
+    client.getSnapshot.mockReturnValueOnce(snapshotGate.promise);
+
+    const normal = useAppStore.getState().refreshDevice();
+    const full = useAppStore.getState().refreshDevice(true);
+    const secondFull = useAppStore.getState().refreshDevice(true);
+
+    // A full request never joins a normal refresh: it needs a fresh browse.
+    expect(client.getSnapshot).toHaveBeenCalledTimes(1);
+    expect(client.refresh).not.toHaveBeenCalled();
+
+    snapshotGate.resolve(fixture.snapshot);
+    await Promise.all([normal, full, secondFull]);
+
+    // Both queued full requests collapse into the single full refresh.
+    expect(client.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not share a refresh started before the connection changed', async () => {
+    const snapshotGate = deferred<RustSnapshot>();
+    client.getSnapshot.mockReturnValueOnce(snapshotGate.promise);
+    const stale = useAppStore.getState().refreshDevice();
+    expect(client.getSnapshot).toHaveBeenCalledTimes(1);
+
+    useAppStore.getState().disconnect();
+    const fresh = useAppStore.getState().refreshDevice();
+    await vi.waitFor(() => expect(client.getSnapshot).toHaveBeenCalledTimes(2));
+
+    snapshotGate.resolve(fixture.snapshot);
+    await Promise.all([stale, fresh]);
   });
 });

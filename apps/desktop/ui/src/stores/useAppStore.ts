@@ -265,6 +265,12 @@ interface AppStore {
   forgetSavedPassword: () => Promise<void>;
   setDemoAllowed: (allowed: boolean) => void;
   setAppVersion: (version: string) => void;
+  /**
+   * Re-read the board. Concurrent calls share a single in-flight read; pass
+   * `fullRefresh` to force a fresh device browse, which queues behind any
+   * normal read instead of joining it. A read that resolves after the
+   * connection identity changed is discarded.
+   */
   refreshDevice: (fullRefresh?: boolean) => Promise<void>;
   refreshSnapshot: () => void;
   applyMeters: (meters: RustMeters) => void;
@@ -687,6 +693,7 @@ async function collectDevice(
       editor: await tauriClient.selectBlock(block.path),
     })),
   );
+  let failed = false;
   let failure: unknown;
   for (const result of results) {
     if (result.status === 'fulfilled') {
@@ -695,9 +702,10 @@ async function collectDevice(
     }
     // A board map is only usable when every block has an editor. Keep the
     // previous all-or-nothing behaviour instead of silently dropping blocks.
-    failure ??= result.reason;
+    if (!failed) failure = result.reason;
+    failed = true;
   }
-  if (failure !== undefined) throw failure;
+  if (failed) throw failure;
   return { snapshot, editors, info };
 }
 
@@ -713,6 +721,19 @@ let connectionGeneration = 0;
 /** Coalesces concurrent refreshes; full requests wait for a normal one. */
 let refreshInFlight: Promise<void> | null = null;
 let refreshInFlightFull = false;
+
+/**
+ * Start a new connection identity. Any refresh already running belongs to the
+ * previous session: its generation check will discard the result, and clearing
+ * the in-flight promise stops a fresh session from joining (and being
+ * satisfied by) that stale read.
+ */
+function invalidateDeviceSession(): void {
+  connectionGeneration += 1;
+  refreshInFlight = null;
+  refreshInFlightFull = false;
+}
+
 const pendingBlockWrites = new Map<string, { on: boolean; until: number }>();
 /// Global input gains are not preset data, so they are kept out of the
 /// conflict system. Track the optimistic value briefly so a poll cannot
@@ -3827,7 +3848,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   connectDemo: () => {
     userDisconnected = false;
-    connectionGeneration += 1;
+    invalidateDeviceSession();
     if (get().connection.mode === 'device') {
       tauriClient.disconnect().catch(() => undefined);
     }
@@ -3873,7 +3894,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   connectAuto: async (password, rememberPassword) => {
     if (get().connection.connecting) return;
     userDisconnected = false;
-    connectionGeneration += 1;
+    invalidateDeviceSession();
     pendingBlockWrites.clear();
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
@@ -3987,7 +4008,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   connectReal: async (address, password, rememberPassword) => {
     userDisconnected = false;
-    connectionGeneration += 1;
+    invalidateDeviceSession();
     pendingBlockWrites.clear();
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
@@ -4232,6 +4253,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     } catch {
       return false;
     }
+    // Session adopted: discard any refresh still running under the old identity.
+    invalidateDeviceSession();
     set((state) => ({
       connection: {
         ...state.connection,
@@ -4311,12 +4334,16 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   },
 
   refreshDevice: async (fullRefresh = false) => {
+    // Policy: a normal refresh shares whatever is already running. A full
+    // refresh needs a fresh browse, so it never joins a normal one; it waits
+    // for the running read and then re-evaluates so two full requests queued
+    // behind the same normal read still collapse into one full refresh.
     if (refreshInFlight) {
       if (!fullRefresh || refreshInFlightFull) {
         return refreshInFlight;
       }
       await refreshInFlight;
-      if (get().connection.mode !== 'device') return;
+      return get().refreshDevice(true);
     }
     const generation = connectionGeneration;
     const run = (async () => {
@@ -4377,32 +4404,28 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           });
         }
         const now = Date.now();
-        const pendingControls = [...pendingDeviceWrites.values()].filter(
-          (entry) => entry.kind === 'control' && entry.blockId && now < entry.until,
-        );
+        // Controls and models are coalesced writes; keep showing the local
+        // value until they settle, exactly as the per-block refresh does. A
+        // refresh that lands mid-write would otherwise rewind the knob.
         for (const entry of pendingDeviceWrites.values()) {
-          if (now >= entry.until) continue;
-          if (entry.kind === 'master' && entry.field) {
-            (mapped.master as unknown as Record<string, ConflictValue>)[entry.field] =
-              Number(entry.localValue);
-          } else if (entry.kind === 'preset-color') {
-            mapped.master.presetColor = String(entry.localValue);
-          } else if (entry.kind === 'eq') {
-            if (entry.id === 'eq.enabled') {
-              mapped.eqEnabled = Boolean(entry.localValue);
-            } else if (entry.index != null && entry.field) {
-              const band = mapped.eq.find((item) => item.index === entry.index);
-              if (band) {
-                if (entry.field === 'type') {
-                  band.type = String(entry.localValue) as EqBand['type'];
-                } else {
-                  (band as unknown as Record<string, ConflictValue>)[entry.field] =
-                    Number(entry.localValue);
-                }
-              }
-            }
+          if (entry.kind === 'control' && entry.blockId && entry.controlId) {
+            blocks = blocks.map((block) =>
+              block.id === entry.blockId
+                ? withControlState(block, entry.controlId!, entry.localValue)
+                : block,
+            );
+          } else if (entry.kind === 'model' && entry.blockId) {
+            blocks = blocks.map((block) =>
+              block.id === entry.blockId
+                ? withModelState(block, entry.localValue, Boolean(entry.lane))
+                : block,
+            );
           }
         }
+        blocks = blocks.map((block) => {
+          const pending = pendingBlockWrites.get(block.id);
+          return pending && now < pending.until ? { ...block, on: pending.on } : block;
+        });
         for (const [key, pending] of pendingInputWrites) {
           if (now >= pending.until) continue;
           const control = mapped.input[key as 'gain1' | 'gain2'];
@@ -4410,24 +4433,16 @@ export const useAppStore = create<AppStore>()((set, get) => ({
             mapped.input[key as 'gain1' | 'gain2'] = { ...control, value: pending.value };
           }
         }
-        blocks = blocks.map((block) => {
-          let next = block;
-          const blockPending = pendingBlockWrites.get(block.id);
-          if (blockPending && now < blockPending.until) {
-            next = { ...next, on: blockPending.on };
-          }
-          for (const entry of pendingControls) {
-            if (entry.blockId === block.id && entry.controlId) {
-              next = withControlState(next, entry.controlId, entry.localValue);
-            }
-          }
-          for (const entry of pendingDeviceWrites.values()) {
-            if (now < entry.until && entry.kind === 'model' && entry.blockId === block.id) {
-              next = withModelState(next, entry.localValue, Boolean(entry.lane));
-            }
-          }
-          return next;
-        });
+        // Master and global EQ use the reconciler shared with
+        // `applyDeviceSnapshot`, so a mid-write refresh keeps the local value
+        // and raises the same conflict once the write has had time to land.
+        const conflictMap = new Map(latest.conflicts.map((conflict) => [conflict.id, conflict]));
+        const pendingOverlay = overlayPendingMasterEq(
+          mapped.master,
+          mapped.eq,
+          mapped.eqEnabled,
+          conflictMap,
+        );
         const selected =
           mapped.blocks.find((block) => block.id === latest.selectedBlockId)?.id ??
           mapped.blocks[0]?.id ??
@@ -4435,6 +4450,8 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         set((state) => ({
           ...mapped,
           blocks,
+          eqEnabled: pendingOverlay.eqEnabled,
+          conflicts: [...pendingOverlay.conflicts.values()],
           emptySlots: snapshot.chain.slots
             .filter((slot) => !slot.path && !slot.fixed)
             .map((slot) => ({ row: slot.row, col: slot.col })),
@@ -4777,7 +4794,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   disconnect: () => {
     userDisconnected = true;
-    connectionGeneration += 1;
+    invalidateDeviceSession();
     const state = get();
     const learning = midiLearningPaths();
     pendingBlockWrites.clear();
