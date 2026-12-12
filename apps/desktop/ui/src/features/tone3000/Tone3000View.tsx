@@ -441,6 +441,26 @@ const Tone3000Connect = ({
   </section>
 );
 
+const FLOW_MARKER_KEY = 'stomp.tone3000.flowPending';
+
+/** Survives a WebView remount, so a real in-flight flow can be polled. */
+const hasFlowMarker = (): boolean => {
+  try {
+    return window.sessionStorage.getItem(FLOW_MARKER_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+const setFlowMarker = (pending: boolean): void => {
+  try {
+    if (pending) window.sessionStorage.setItem(FLOW_MARKER_KEY, '1');
+    else window.sessionStorage.removeItem(FLOW_MARKER_KEY);
+  } catch {
+    // Storage can be unavailable in a locked-down WebView; polling still
+    // works through the local ref for the current document.
+  }
+};
+
 const catalogRequests = new Map<string, Promise<Tone3000Tone[]>>();
 
 export const Tone3000View = () => {
@@ -543,6 +563,7 @@ export const Tone3000View = () => {
   const handleFlowEvent = useCallback(
     (payload: Tone3000FlowEvent) => {
       flowPendingRef.current = false;
+      setFlowMarker(false);
       if (payload.status === 'complete') {
         flowKindRef.current = null;
         setFlow('idle');
@@ -594,6 +615,7 @@ export const Tone3000View = () => {
       } catch {
         // Keep polling; the event listener is still the primary path.
       }
+      if (!flowPendingRef.current && !hasFlowMarker()) return;
       if (attempt < 11) {
         timer = window.setTimeout(() => void check(attempt + 1), 500);
       }
@@ -633,6 +655,7 @@ export const Tone3000View = () => {
     const finish = () => {
       resumeSyncRef.current = false;
       flowPendingRef.current = false;
+      setFlowMarker(false);
     };
 
     const sync = async (attempt: number) => {
@@ -649,7 +672,7 @@ export const Tone3000View = () => {
           // A reloaded WebView loses the local pending flag. The callback and
           // token exchange may still be finishing, so keep checking for a
           // saved result for a short window instead of giving up immediately.
-          if (attempt < 11) {
+          if (hasFlowMarker() && attempt < 11) {
             timer = window.setTimeout(() => void sync(attempt + 1), 500);
           } else {
             finish();
@@ -925,6 +948,7 @@ export const Tone3000View = () => {
   ) => {
     if (!tauri || !status?.configured) return;
     flowPendingRef.current = true;
+    setFlowMarker(true);
     flowKindRef.current = prompt === 'select_tone' ? 'select_tone' : 'sign_in';
     setFlow('waiting');
     setFlowMessage('');
@@ -933,6 +957,7 @@ export const Tone3000View = () => {
       await tauriClient.tone3000BeginSelect(null, null, prompt);
     } catch (error) {
       flowPendingRef.current = false;
+      setFlowMarker(false);
       flowKindRef.current = null;
       const nextMessage = ipcErrorMessage(error);
       setFlow('error');
