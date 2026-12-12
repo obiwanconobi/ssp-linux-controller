@@ -17,7 +17,7 @@ use stomp_device::snapshot::{
 };
 use stomp_device::{ChainEdit, Device};
 use stomp_protocol::router::chain_blocks;
-use stomp_protocol::{NodeStore, ProtocolError};
+use stomp_protocol::{Node, NodeStore, ProtocolError, IR_PATH, NAM_PATH};
 use stomp_transport::Transport;
 
 #[derive(Deserialize)]
@@ -55,6 +55,113 @@ fn derived_views_match_the_committed_simulator_snapshot() {
         "capabilities"
     );
     assert_eq!(chain_blocks(&store), expected.chain.blocks, "chain blocks");
+}
+
+/// Two capture lists that both contain a capture named `Shared`, with presets
+/// referencing that name under each list. `used_by` must stay keyed by
+/// `(list_path, capture)`, not by capture name alone.
+fn library_store() -> NodeStore {
+    let mut store = NodeStore::new();
+    let mut put = |path: &str, value: serde_json::Value| {
+        store.insert(path, Node::new(value.as_object().unwrap().clone()));
+    };
+    put(
+        NAM_PATH,
+        json!({"type":"list","item_type":"nam","value":["Shared","Amp B"],"size":1048576}),
+    );
+    put(
+        IR_PATH,
+        json!({"type":"list","item_type":"ir","value":["Shared","Cab B"],"size":4096}),
+    );
+    put(
+        r"root\app\amp\type",
+        json!({"type":"enum","value":"NAM","options":["NAM","Parametric NAM"]}),
+    );
+    // Preset A selects the shared amp capture and the other cab; preset B does
+    // the reverse, so each list's `used_by` points at a different preset index.
+    put(
+        r"root\presets",
+        json!({
+            "type":"list",
+            "item_type":"pst_pst",
+            "value":["Preset A","Preset B"],
+            "used":{
+                "root\\app\\amp\\model":["Shared","Amp B"],
+                "root\\app\\ir\\ir":["Cab B","Shared"]
+            },
+            "size":32768
+        }),
+    );
+    put(
+        r"root\app\preset",
+        json!({"type":"plist","value":"Preset A","ref":"root\\presets"}),
+    );
+    // Both selectors point at the capture named `Shared`; only those slots are
+    // live.
+    put(
+        r"root\app\amp\model",
+        json!({"type":"plist","value":"Shared","ref":r"root\nam_amp"}),
+    );
+    put(
+        r"root\app\ir\ir",
+        json!({"type":"plist","value":"Shared","ref":r"root\ir_list"}),
+    );
+    store
+}
+
+#[test]
+fn library_lists_keys_used_by_per_capture_list_and_marks_only_selected_slots() {
+    let lists = library_lists(&library_store());
+
+    let nam = lists
+        .iter()
+        .find(|list| list.path == NAM_PATH)
+        .expect("NAM list");
+    assert_eq!(nam.active_slot, Some(0));
+    assert_eq!(
+        nam.slots,
+        vec![
+            stomp_device::LibrarySlot {
+                index: 0,
+                name: "Shared".to_string(),
+                used: true,
+                active: true,
+                used_by: vec![0],
+            },
+            stomp_device::LibrarySlot {
+                index: 1,
+                name: "Amp B".to_string(),
+                used: true,
+                active: false,
+                used_by: vec![1],
+            },
+        ]
+    );
+
+    let ir = lists
+        .iter()
+        .find(|list| list.path == IR_PATH)
+        .expect("IR list");
+    assert_eq!(ir.active_slot, Some(0));
+    assert_eq!(
+        ir.slots,
+        vec![
+            stomp_device::LibrarySlot {
+                index: 0,
+                name: "Shared".to_string(),
+                used: true,
+                active: true,
+                used_by: vec![1],
+            },
+            stomp_device::LibrarySlot {
+                index: 1,
+                name: "Cab B".to_string(),
+                used: true,
+                active: false,
+                used_by: vec![0],
+            },
+        ]
+    );
 }
 
 // ---- write-byte characterisation -------------------------------------------

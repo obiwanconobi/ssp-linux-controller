@@ -150,7 +150,7 @@ pub fn midi_view(store: &NodeStore, chain: &ChainView) -> MidiView {
         channel: channel_view(store),
         pc_map: pc_map_view(store),
         controllers,
-        link_targets: link_targets(store, chain),
+        link_targets: link_targets_with_index(&target_index),
         fixed_cc: fixed_cc_views(store, chain, &target_index),
         clock: clock_view(store),
     }
@@ -207,7 +207,12 @@ pub fn controller_by_path(store: &NodeStore, path: &str) -> Option<String> {
 /// Linkable picker targets for the current chain: visible `float`/`pfloat`/
 /// `number` controls that are not option switches and not parametric-EQ bands.
 pub(crate) fn link_targets(store: &NodeStore, chain: &ChainView) -> Vec<MidiTargetView> {
-    let index = build_target_index(store, chain);
+    link_targets_with_index(&build_target_index(store, chain))
+}
+
+/// Picker targets from an already-built index. `midi_view` builds the index
+/// once for controllers, links, fixed CC labels, and this list.
+fn link_targets_with_index(index: &HashMap<String, TargetEntry>) -> Vec<MidiTargetView> {
     let mut targets: Vec<MidiTargetView> = index
         .values()
         .filter(|entry| entry.linkable())

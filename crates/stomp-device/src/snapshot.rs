@@ -1,6 +1,8 @@
 //! UI-facing view models. These are the only values the React layer sees:
 //! opaque IDs (currently device paths), typed controls, no sockets.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use stomp_eq::{BandType, EqBand};
 
@@ -11,8 +13,8 @@ use stomp_protocol::preset::preset_references;
 use stomp_protocol::router::{ChainBlock, ChainSlot};
 use stomp_protocol::NodeStore;
 use stomp_protocol::{
-    path_name, path_parent, GLOBAL_EQ_PATH, IR_PATH, NAM_DRIVE_PATH, NAM_PATH, PNAM_DRIVE_PATH,
-    PNAM_PATH, VXAMP_PATH, VXAMP_SLOT_SIZE,
+    normalize_path, path_name, path_parent, GLOBAL_EQ_PATH, IR_PATH, NAM_DRIVE_PATH, NAM_PATH,
+    PNAM_DRIVE_PATH, PNAM_PATH, VXAMP_PATH, VXAMP_SLOT_SIZE,
 };
 
 pub const INPUT_GAIN_1_PATH: &str = r"root\settings\input\gain1";
@@ -374,33 +376,43 @@ pub fn library_lists(store: &NodeStore) -> Vec<LibraryList> {
         }
     }
 
+    // Index preset references by (capture list, capture) in one pass so each
+    // slot is an O(1) lookup instead of a full reference scan.
     let references = preset_references(store);
+    let mut used_by_capture: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+    for reference in &references {
+        if reference.list_path.is_empty() || reference.capture.is_empty() {
+            continue;
+        }
+        used_by_capture
+            .entry((reference.list_path.as_str(), reference.capture.as_str()))
+            .or_default()
+            .push(reference.preset_index);
+    }
+    for presets in used_by_capture.values_mut() {
+        presets.sort_unstable();
+        presets.dedup();
+    }
+
+    let kinds: HashMap<String, String> = paths
+        .iter()
+        .filter_map(|path| {
+            let node = store.get(path)?;
+            Some((path.clone(), list_kind(path, node.item_type())))
+        })
+        .collect();
+    // All live selectors are grouped by list in one store pass, then resolved
+    // per list (the model-type check still walks that selector's block).
+    let active_slots_by_list = active_slots_by_list(store, &kinds);
+
     let mut out = Vec::new();
     for path in paths {
         let Some(node) = store.get(&path) else {
             continue;
         };
-        let kind = if path == NAM_PATH || path == NAM_DRIVE_PATH {
-            "nam"
-        } else if path == PNAM_PATH || path == PNAM_DRIVE_PATH {
-            "pnam"
-        } else if path == IR_PATH {
-            "ir"
-        } else if path == VXAMP_PATH {
-            "vxamp"
-        } else {
-            let item_type = node.item_type().to_ascii_lowercase();
-            match item_type.as_str() {
-                "pnam" => "pnam",
-                "ir" => "ir",
-                "vxamp" => "vxamp",
-                value if value.starts_with("pnam") => "pnam",
-                value if value.starts_with("ir") || value.starts_with("wav") => "ir",
-                value if value.starts_with("vxamp") => "vxamp",
-                _ => "nam",
-            }
-        }
-        .to_string();
+        let Some(kind) = kinds.get(&path).cloned() else {
+            continue;
+        };
         let names: Vec<String> = node
             .value()
             .and_then(|value| value.as_array())
@@ -411,21 +423,19 @@ pub fn library_lists(store: &NodeStore) -> Vec<LibraryList> {
                     .collect()
             })
             .unwrap_or_default();
-        let active_slots = find_active_slots(store, &path, &kind);
+        let active_slots: &[usize] = active_slots_by_list
+            .get(&path)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let active_slot = active_slots.first().copied();
         let slots = names
             .into_iter()
             .enumerate()
             .map(|(index, name)| {
-                let mut used_by: Vec<usize> = references
-                    .iter()
-                    .filter(|reference| {
-                        reference.list_path == path && reference.capture == name && !name.is_empty()
-                    })
-                    .map(|reference| reference.preset_index)
-                    .collect();
-                used_by.sort_unstable();
-                used_by.dedup();
+                let used_by = used_by_capture
+                    .get(&(path.as_str(), name.as_str()))
+                    .cloned()
+                    .unwrap_or_default();
                 LibrarySlot {
                     index,
                     used: !name.is_empty(),
@@ -456,7 +466,70 @@ pub fn library_lists(store: &NodeStore) -> Vec<LibraryList> {
     out
 }
 
-fn find_active_slots(store: &NodeStore, list_path: &str, list_kind: &str) -> Vec<usize> {
+fn list_kind(path: &str, item_type: &str) -> String {
+    if path == NAM_PATH || path == NAM_DRIVE_PATH {
+        "nam"
+    } else if path == PNAM_PATH || path == PNAM_DRIVE_PATH {
+        "pnam"
+    } else if path == IR_PATH {
+        "ir"
+    } else if path == VXAMP_PATH {
+        "vxamp"
+    } else {
+        let item_type = item_type.to_ascii_lowercase();
+        match item_type.as_str() {
+            "pnam" => "pnam",
+            "ir" => "ir",
+            "vxamp" => "vxamp",
+            value if value.starts_with("pnam") => "pnam",
+            value if value.starts_with("ir") || value.starts_with("wav") => "ir",
+            value if value.starts_with("vxamp") => "vxamp",
+            _ => "nam",
+        }
+    }
+    .to_string()
+}
+
+/// Group every `plist` selector by the capture list it references, in store
+/// order, so each list resolves its own selectors without rescanning the store.
+fn active_slots_by_list(
+    store: &NodeStore,
+    kinds: &HashMap<String, String>,
+) -> HashMap<String, Vec<usize>> {
+    let mut selectors: HashMap<String, Vec<&String>> = HashMap::new();
+    for (plist_path, node) in store.iter() {
+        if node.node_type() != "plist" {
+            continue;
+        }
+        let Some(list_path) = node.reference() else {
+            continue;
+        };
+        let list_path = normalize_path(list_path);
+        if !kinds.contains_key(&list_path) {
+            continue;
+        }
+        selectors.entry(list_path).or_default().push(plist_path);
+    }
+
+    let mut active = HashMap::new();
+    for (list_path, kind) in kinds {
+        let Some(plist_paths) = selectors.get(list_path) else {
+            continue;
+        };
+        let slots = resolve_active_slots(store, list_path, kind, plist_paths);
+        if !slots.is_empty() {
+            active.insert(list_path.clone(), slots);
+        }
+    }
+    active
+}
+
+fn resolve_active_slots(
+    store: &NodeStore,
+    list_path: &str,
+    list_kind: &str,
+    plist_paths: &[&String],
+) -> Vec<usize> {
     let names = store
         .get(list_path)
         .and_then(|list| list.value())
@@ -470,7 +543,10 @@ fn find_active_slots(store: &NodeStore, list_path: &str, list_kind: &str) -> Vec
     // marked. A dual amp/IR chain can use two entries from the same list.
     let mut primary = Vec::new();
     let mut secondary = Vec::new();
-    for (plist_path, node) in store.iter() {
+    for plist_path in plist_paths {
+        let Some(node) = store.get(plist_path.as_str()) else {
+            continue;
+        };
         if node.node_type() != "plist" || node.reference() != Some(list_path) {
             continue;
         }
