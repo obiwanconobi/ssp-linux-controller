@@ -44,6 +44,11 @@ const WRITE_COOLDOWN: Duration = Duration::from_millis(250);
 const DESTRUCTIVE_COOLDOWN: Duration = Duration::from_millis(750);
 const UPLOAD_COOLDOWN: Duration = Duration::from_millis(900);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// Non-fatal device event. The UI keeps the connection state on this channel;
+/// `device://error` stays reserved for a real link loss.
+const WARNING_EVENT: &str = "device://warning";
+/// Link-loss event. The UI marks the device offline when it arrives.
+const ERROR_EVENT: &str = "device://error";
 /// How long to wait before retrying a tuner-off write the pedal ignored.
 const TUNER_CLOSE_RETRY_DELAY: Duration = Duration::from_millis(80);
 /// Tuner-off writes before the close is reported as stuck: the immediate write
@@ -578,6 +583,48 @@ fn write_tuner_off(device: &mut Device) -> Result<bool, ProtocolError> {
         .and_then(|_| device.nodes().value_str(TUNER_ON_PATH))
         .is_some_and(|value| value.eq_ignore_ascii_case("ON"));
     Ok(!still_on)
+}
+
+/// What a tuner-off write means for the connection and the user.
+#[derive(Debug, PartialEq, Eq)]
+enum TunerCloseEvent {
+    /// The pedal acknowledged the OFF write.
+    Closed,
+    /// It is still on; one scheduled retry remains.
+    Retry,
+    /// The link is gone: close the session on `device://error`.
+    Lost(String),
+    /// A non-fatal failure (timeout, or a pedal that will not close): warn
+    /// without touching the connection state.
+    Warn(String),
+}
+
+impl TunerCloseEvent {
+    /// Event channel this outcome travels on. `None` for outcomes that stay
+    /// inside the actor.
+    #[cfg(test)]
+    fn channel(&self) -> Option<&'static str> {
+        match self {
+            Self::Closed | Self::Retry => None,
+            Self::Lost(_) => Some(ERROR_EVENT),
+            Self::Warn(_) => Some(WARNING_EVENT),
+        }
+    }
+}
+
+/// Classify a tuner-off outcome. Only a real connection loss may reach
+/// `device://error`: the UI drops the device to offline on that event, which
+/// would be a lie for a timeout or a pedal that refuses to close.
+fn tuner_close_event(outcome: &Result<bool, ProtocolError>, attempts: u8) -> TunerCloseEvent {
+    match outcome {
+        Ok(true) => TunerCloseEvent::Closed,
+        Ok(false) if attempts + 1 >= TUNER_CLOSE_MAX_ATTEMPTS => {
+            TunerCloseEvent::Warn(TUNER_CLOSE_STUCK.to_string())
+        }
+        Ok(false) => TunerCloseEvent::Retry,
+        Err(error) if is_connection_loss(error) => TunerCloseEvent::Lost(error.to_string()),
+        Err(error) => TunerCloseEvent::Warn(error.to_string()),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1403,7 +1450,7 @@ impl Actor {
     fn connection_lost(&mut self, message: &str) {
         self.close_current();
         self.last_error = Some(message.to_string());
-        self.emit("device://error", message.to_string());
+        self.emit(ERROR_EVENT, message.to_string());
         self.schedule_reconnect();
         self.emit_status();
     }
@@ -1886,7 +1933,10 @@ impl Actor {
             // scheduler: sleeping here parked every queued command behind a
             // pedal that may take a while to honour the write.
             Ok(Some(false)) => {
-                self.schedule_tuner_close_retry();
+                self.apply_tuner_close_event(tuner_close_event(
+                    &Ok(false),
+                    self.tuner_close_attempts,
+                ));
                 Ok(())
             }
             Err(error) => {
@@ -1911,28 +1961,27 @@ impl Actor {
             Some(device) if device.nodes().contains(TUNER_ON_PATH) => write_tuner_off(device),
             _ => Ok(true),
         };
-        match outcome {
-            Ok(true) => self.tuner_close_attempts = 0,
-            Ok(false) => self.schedule_tuner_close_retry(),
-            Err(error) => {
-                self.tuner_close_attempts = 0;
-                if is_connection_loss(&error) {
-                    self.connection_lost(&error.to_string());
-                } else {
-                    self.emit("device://error", error.to_string());
-                }
-            }
-        }
+        self.apply_tuner_close_event(tuner_close_event(&outcome, self.tuner_close_attempts));
     }
 
-    fn schedule_tuner_close_retry(&mut self) {
-        if self.tuner_close_attempts + 1 >= TUNER_CLOSE_MAX_ATTEMPTS {
-            self.tuner_close_attempts = 0;
-            self.emit("device://error", TUNER_CLOSE_STUCK.to_string());
-            return;
+    fn apply_tuner_close_event(&mut self, event: TunerCloseEvent) {
+        match event {
+            TunerCloseEvent::Closed => self.tuner_close_attempts = 0,
+            TunerCloseEvent::Retry => {
+                self.tuner_close_attempts += 1;
+                self.tuner_close_due = Some(Instant::now() + TUNER_CLOSE_RETRY_DELAY);
+            }
+            TunerCloseEvent::Lost(message) => {
+                self.tuner_close_attempts = 0;
+                self.connection_lost(&message);
+            }
+            TunerCloseEvent::Warn(message) => {
+                self.tuner_close_attempts = 0;
+                // Never `device://error`: the UI would report a lost link and
+                // stay offline until it reconnected for real.
+                self.emit(WARNING_EVENT, message);
+            }
         }
-        self.tuner_close_attempts += 1;
-        self.tuner_close_due = Some(Instant::now() + TUNER_CLOSE_RETRY_DELAY);
     }
 
     fn write_snapshot<F>(
@@ -3027,6 +3076,119 @@ mod tests {
         );
         assert!(actor.tuner_close_due.is_none());
         assert_eq!(actor.tuner_close_attempts, 0);
+    }
+
+    fn tuner_off_write_count(transport: &TestTransport) -> usize {
+        transport
+            .writes()
+            .iter()
+            .filter(|write| write.starts_with("write "))
+            .count()
+    }
+
+    #[test]
+    fn tuner_close_failures_warn_unless_the_link_is_gone() {
+        // A timeout is not a lost link: the UI keeps the session and shows a
+        // warning, or it would sit offline until a real reconnect.
+        assert_eq!(
+            tuner_close_event(&Err(ProtocolError::Timeout), 0).channel(),
+            Some(WARNING_EVENT)
+        );
+        assert_eq!(
+            tuner_close_event(&Err(ProtocolError::InvalidRequest("busy".into())), 0).channel(),
+            Some(WARNING_EVENT)
+        );
+        // A pedal that keeps reporting ON is stuck, not disconnected.
+        assert_eq!(
+            tuner_close_event(&Ok(false), TUNER_CLOSE_MAX_ATTEMPTS - 1).channel(),
+            Some(WARNING_EVENT)
+        );
+        // Only a genuine connection loss may reach the error channel.
+        assert_eq!(
+            tuner_close_event(&Err(ProtocolError::ConnectionClosed), 0).channel(),
+            Some(ERROR_EVENT)
+        );
+        assert_eq!(
+            tuner_close_event(&Err(ProtocolError::Io("gone".into())), 0).channel(),
+            Some(ERROR_EVENT)
+        );
+    }
+
+    #[test]
+    fn tuner_close_retry_bounds_the_scheduler_wait() {
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+        ]);
+        let mut actor = test_actor();
+        actor.device = Some(linked_device(transport.clone()));
+        seed_tuner_on(actor.device.as_mut().unwrap(), &transport);
+
+        actor.tuner_close(0).unwrap();
+        assert!(actor.tuner_close_due.is_some());
+
+        let wait = actor.wait_duration();
+        assert!(
+            wait <= TUNER_CLOSE_RETRY_DELAY,
+            "the scheduler must wake for the tuner retry, not the next poll (waited {wait:?})"
+        );
+    }
+
+    #[test]
+    fn tuner_close_stuck_reports_once_and_never_writes_again() {
+        let transport = TestTransport::new(vec![
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+            Step::new(
+                command::write_value(TUNER_ON_PATH, &serde_json::json!("OFF")).unwrap(),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("OFF")),
+            ),
+            Step::new(
+                command::read(TUNER_ON_PATH),
+                tuner_reply(TUNER_ON_PATH, serde_json::json!("ON")),
+            ),
+        ]);
+        let mut actor = test_actor();
+        actor.device = Some(linked_device(transport.clone()));
+        seed_tuner_on(actor.device.as_mut().unwrap(), &transport);
+
+        actor.tuner_close(0).unwrap();
+        assert_eq!(tuner_off_write_count(&transport), 1);
+
+        // Scheduled retry: the pedal still refuses, so the budget is spent and
+        // the stuck outcome warns instead of writing again.
+        actor.tuner_close_due = Some(Instant::now());
+        actor.tick();
+        assert_eq!(tuner_off_write_count(&transport), 2);
+        assert!(actor.tuner_close_due.is_none());
+        assert_eq!(actor.tuner_close_attempts, 0);
+
+        actor.retry_tuner_close();
+        assert_eq!(
+            tuner_off_write_count(&transport),
+            2,
+            "a stuck close must not keep writing at every tick"
+        );
     }
 
     #[test]

@@ -65,6 +65,15 @@ export async function startDeviceEvents(): Promise<UnlistenFn> {
     }));
   });
 
+  // Non-fatal device trouble (e.g. a tuner close the pedal ignored). Unlike
+  // `device://error`, the link is still up, so the connection state and the
+  // undo/redo gates must not change.
+  const unlistenWarning = await listen<string>('device://warning', (event) => {
+    const state = useAppStore.getState();
+    state.addActivity('Device warning', event.payload, 'warn');
+    state.notify(event.payload, 'warn');
+  });
+
   return () => {
     unlistenSnapshot();
     unlistenMeters();
@@ -72,5 +81,6 @@ export async function startDeviceEvents(): Promise<UnlistenFn> {
     unlistenStatus();
     unlistenReconnected();
     unlistenError();
+    unlistenWarning();
   };
 }
