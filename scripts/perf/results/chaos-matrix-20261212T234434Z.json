@@ -1,0 +1,7 @@
+[
+{"mode":"pass","expected_connected":true,"connected":true,"exit":0,"ok":true,"proxy":{"listen": "127.0.0.1:46000", "target": "127.0.0.1:45678", "mode": "pass", "client_to_target": 358, "target_to_client": 216340}},
+{"mode":"latency","expected_connected":true,"connected":true,"exit":0,"ok":true,"proxy":{"listen": "127.0.0.1:46000", "target": "127.0.0.1:45678", "mode": "latency", "client_to_target": 246, "target_to_client": 144246}},
+{"mode":"loss","expected_connected":true,"connected":true,"exit":0,"ok":true,"proxy":{"listen": "127.0.0.1:46000", "target": "127.0.0.1:45678", "mode": "loss", "client_to_target": 358, "target_to_client": 216340}},
+{"mode":"blackhole","expected_connected":false,"connected":false,"exit":1,"ok":true,"proxy":{"listen": "127.0.0.1:46000", "target": "127.0.0.1:45678", "mode": "blackhole", "client_to_target": 0, "target_to_client": 0}},
+{"mode":"half-open","expected_connected":false,"connected":false,"exit":1,"ok":true,"proxy":{"listen": "127.0.0.1:46000", "target": "127.0.0.1:45678", "mode": "half-open", "client_to_target": 0, "target_to_client": 0}}
+]

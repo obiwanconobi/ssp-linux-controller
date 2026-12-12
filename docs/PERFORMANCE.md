@@ -620,28 +620,62 @@ Implemented and test-covered:
   request timeout in a busy loop. Keepalive is 15 s idle / 5 s interval, and
   socket writes have a 3 s deadline.
 - Serial writes no longer flush on every command; read timeouts are cached.
-- Auto-connect probes candidates by name (no full browse) under a 20 s budget;
-  reconnect backoff has jitter.
-- One mDNS daemon is reused, scans exit after the first valid pedal plus a
-  250 ms grace window, and results are deduped.
+- Auto-connect probes candidates by name (no full browse) under a 20 s budget,
+  restores a remembered password after the probe, and reports the fully
+  refreshed node count. A probe that gets no name answer is rejected instead of
+  running a full refresh. Reconnect backoff has jitter, and after three failed
+  attempts it rediscovers (DHCP/address change) before restoring the old target
+  if discovery fails.
+- One mDNS daemon is reused, a failed start is retried, scans exit after the
+  first valid pedal plus a 250 ms grace window, and results are deduped. The
+  Tauri exit hook awaits `shutdown_discovery`.
 - BLE chunk size never exceeds the negotiated payload (MTU 21–22 fixed), and
   scanning is one pass with client-side filtering.
-- Android pause stops actor polling and releases the multicast lock; resume
-  reacquires and refreshes.
-- TONE3000 downloads use a no-total-timeout client with a 30 s per-chunk idle
-  timeout and a streaming size cap. A2 model errors no longer silently fall
-  back to A1. Token refresh is no longer cancelled at 5 s, and transient 5xx
-  responses no longer report an expired session.
-- The frame buffer is capped at 8 MiB, gzip model decode is capped to the slot,
-  IR decode stops after 2048 samples, and upload progress is coalesced to
-  ~10 Hz. The padded upload buffer is dropped before chunking.
+- Android pause fully suspends actor polling, browsing, and reconnects and
+  releases the multicast lock; resume reacquires the lock and refreshes.
+  Desktop hide keeps the lower-cadence 5 s/30 s policy.
+- TONE3000 downloads stream into the destination `.part` file with a 30 s
+  idle/response deadline and a streaming size cap. A2 model errors no longer
+  silently fall back to A1, and model pages are fetched until a short page.
+  Catalog requests are deduped in flight, `5xx` is retryable while `403` is not,
+  and flow polling stops when no flow is pending.
+- Token refresh is single-flight: only the token that actually failed is
+  cleared, a 401/403 from the token endpoint marks the session for reconnect,
+  and a transient 5xx keeps the refresh token and the session.
+- A failed manual connect leaves the current session running instead of
+  tearing it down first.
+- The frame buffer is capped at 8 MiB and clears its overflow state so one bad
+  frame cannot poison later reads; gzip model decode is capped to the slot; IR
+  decode stops after 2048 samples; preset-bundle dependencies are moved rather
+  than cloned.
+- Upload chunks hold raw bytes, not a second hex copy; hex is produced per
+  chunk at send time. The padded upload buffer is dropped before chunking and
+  progress is coalesced to ~10 Hz. A 2 MiB PNAM measured 22,252 KiB peak RSS
+  (`scripts/perf/results/upload-pnam-2mib-20261212T234740Z.json`).
 
-TONE3000 catalog requests are also deduped in flight, and the chaos proxy has a
-self-test plus `scripts/perf/run-chaos.sh` for pass/latency/loss/blackhole/
-half-open modes against the simulator.
+Chaos and stability results (simulator only, release build, 2026-12-12):
 
-Still open: full upload-file preparation off the actor, a prepared-upload cache,
-preset-bundle streaming, an end-to-end chaos measurement run, and physical
-Android/phone validation. Hardware remains read-only. The nightly workflow
-(`.github/workflows/perf.yml`) records UI replay and desktop simulator artifacts;
-it is trend data, not a hard absolute gate.
+| Check | Result |
+|---|---|
+| Matrix `pass` / `latency` / `loss` | connected and sampled |
+| Matrix `blackhole` / `half-open` | refused as expected, no hang |
+| Proxy byte accounting | 216,340 bytes target→client in pass mode |
+| Reconnect cycles | 10/10 within 30 s bound |
+| Reconnect latency | 168–527 ms, median 338 ms |
+| FD / thread max during cycles | 241 / 88 |
+| Process RSS during cycles | 401–748 MB |
+
+`scripts/perf/chaos-proxy.py --self-test` covers all five modes plus SIGTERM.
+`scripts/perf/run-chaos.sh --duration-ms N` runs the whole matrix and the
+reconnect check. `scripts/perf/run-upload.sh --size-mib 2 --kind pnam` generates
+a simulator-only fixture and records peak RSS.
+
+Still open (documented, not claimed): upload preparation and the one-entry
+prepared cache are still on the actor thread; preset-upload/streaming-copy work
+for preset bundles is not implemented; TONE3000 external traffic was not
+re-measured through the recording proxy because it needs an interactive
+account; physical Android/phone validation and the full S1–S7 matrix were not
+run here. Hardware remains read-only: no write/upload/save/delete/Wi-Fi
+scenario was sent to a pedal. The nightly workflow
+(`.github/workflows/perf.yml`) records UI replay and desktop simulator
+artifacts; it is trend data, not a hard absolute gate.

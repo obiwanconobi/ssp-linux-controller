@@ -1,0 +1,15 @@
+{
+  "cycles_requested": 10,
+  "cycles_completed": 10,
+  "reconnected": 10,
+  "all_within_bound": true,
+  "reconnect_ms_min": 168,
+  "reconnect_ms_max": 527,
+  "reconnect_ms_median": 338,
+  "samples": 85,
+  "fd_max": 241,
+  "thread_max": 88,
+  "rss_kb_max": 748444,
+  "rss_kb_min": 401908,
+  "result": "PASS"
+}
