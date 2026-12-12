@@ -27,6 +27,12 @@ Usage::
 
     sample-proc.py --pid 1234 --duration-ms 60000 --interval-ms 1000 --out run.jsonl
     sample-proc.py --self-test
+
+Exit codes: ``0`` completed the requested window, ``1`` the root pid was never
+found or no sample could be written, ``3`` the root pid (or tree) disappeared
+before the requested window finished. Exit code ``3`` is deliberate: a partial
+sample set is not a successful measurement and the runner must not report it
+as ``ok``.
 """
 
 from __future__ import annotations
@@ -90,6 +96,7 @@ def read_stat(pid: int) -> dict | None:
         return None
     try:
         return {
+            "state": fields[0].decode("ascii", "replace"),
             "ppid": int(fields[1]),
             "utime": int(fields[11]),
             "stime": int(fields[12]),
@@ -226,7 +233,9 @@ def sample_network(pids: set[int], ss_path: str | None) -> tuple[int | None, int
 
 def sample(root: int, ss_path: str | None, started: float) -> dict | None:
     table = process_table()
-    if root not in table:
+    # A crashed app is usually a zombie until its parent reaps it. Treat it as
+    # gone so a truncated window is never reported as a complete measurement.
+    if root not in table or table[root]["state"] == "Z":
         return None
     pids = process_tree(root, table)
     rss_kb = 0
@@ -266,15 +275,23 @@ def collect(
     interval_ms: int,
     out_path: str,
     ss_path: str | None,
-) -> list[dict]:
+) -> tuple[list[dict], bool]:
+    """Sample until the deadline or the root disappears.
+
+    Returns ``(records, complete)``. ``complete`` is false when the process
+    tree vanished before the requested window finished, even if some records
+    were already written.
+    """
     started = time.monotonic()
     deadline = started + duration_ms / 1000.0
     records: list[dict] = []
+    complete = True
     with open(out_path, "w", encoding="utf-8") as handle:
         while True:
             now = time.monotonic()
             record = sample(pid, ss_path, started)
             if record is None:
+                complete = False
                 break
             records.append(record)
             handle.write(json.dumps(record, separators=(",", ":")) + "\n")
@@ -284,7 +301,7 @@ def collect(
             sleep_for = min(interval_ms / 1000.0, deadline - now)
             if sleep_for > 0:
                 time.sleep(sleep_for)
-    return records
+    return records, complete
 
 
 def _validate_records(records: list[dict], expected_children: str) -> None:
@@ -322,8 +339,10 @@ def self_test() -> int:
 
     direct = subprocess.Popen([python, "-c", "import time; time.sleep(0.3)"])
     try:
-        direct_records = collect(direct.pid, 250, 50, direct_out, ss_path)
+        direct_records, direct_complete = collect(direct.pid, 250, 50, direct_out, ss_path)
         _validate_records(direct_records, "none")
+        if not direct_complete:
+            raise AssertionError("direct child did not complete its sampling window")
     except AssertionError as error:
         failures.append(f"direct child: {error}")
     finally:
@@ -335,14 +354,31 @@ def self_test() -> int:
         ["/bin/sh", "-c", f'{shlex.quote(python)} -c "import time; time.sleep(0.3)"; :']
     )
     try:
-        wrapper_records = collect(wrapper.pid, 250, 50, wrapper_out, ss_path)
+        wrapper_records, wrapper_complete = collect(wrapper.pid, 250, 50, wrapper_out, ss_path)
         _validate_records(wrapper_records, "some")
+        if not wrapper_complete:
+            raise AssertionError("wrapper shell did not complete its sampling window")
     except AssertionError as error:
         failures.append(f"wrapper shell: {error}")
     finally:
         wrapper.wait(timeout=5)
 
-    for path in (direct_out, wrapper_out):
+    # A process that exits inside the requested window must be reported as
+    # incomplete, even though it produced records.
+    early_out = os.path.join(tmpdir, "early.jsonl")
+    early = subprocess.Popen([python, "-c", "import time; time.sleep(0.1)"])
+    try:
+        early_records, early_complete = collect(early.pid, 600, 50, early_out, ss_path)
+        if early_complete:
+            raise AssertionError("early exit was reported as a complete window")
+        if not early_records:
+            raise AssertionError("early exit produced no records to mark incomplete")
+    except AssertionError as error:
+        failures.append(f"early exit: {error}")
+    finally:
+        early.wait(timeout=5)
+
+    for path in (direct_out, wrapper_out, early_out):
         try:
             os.unlink(path)
         except OSError:
@@ -386,7 +422,7 @@ def main(argv: list[str]) -> int:
     if args.self_test:
         return self_test()
     ss_path = shutil.which("ss")
-    records = collect(args.pid, args.duration_ms, args.interval_ms, args.out, ss_path)
+    records, complete = collect(args.pid, args.duration_ms, args.interval_ms, args.out, ss_path)
     if not records:
         sys.stderr.write(f"sample-proc: pid {args.pid} was not found; no samples written\n")
         return 1
@@ -394,6 +430,14 @@ def main(argv: list[str]) -> int:
         f"sample-proc: wrote {len(records)} samples to {args.out} "
         f"(interval {args.interval_ms} ms, ss {'available' if ss_path else 'unavailable'})\n"
     )
+    if not complete:
+        last_ts = records[-1]["ts_ms"]
+        sys.stderr.write(
+            f"sample-proc: pid {args.pid} disappeared before the requested "
+            f"{args.duration_ms} ms; {len(records)} partial samples written "
+            f"(last at {last_ts} ms)\n"
+        )
+        return 3
     return 0
 
 

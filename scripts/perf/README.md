@@ -5,7 +5,7 @@ Two complementary harnesses measure the frontend and the packaged desktop app:
 | Script | Measures |
 | --- | --- |
 | `run-ui.mjs` (+ `prepare-ui-fixture.mjs`) | Browser-side React/store work against replayed snapshots (long tasks, commits, DOM nodes, heap). |
-| `run-desktop.sh` (+ `sample-proc.py`) | The real Tauri/WebKitGTK release process: startup markers, RSS/PSS, CPU, FDs, threads, context switches, TCP bytes. |
+| `run-desktop.sh` (+ `sample-proc.py`, `summarize-run.py`) | The real Tauri/WebKitGTK release process: startup markers, RSS/PSS, CPU, FDs, threads, context switches, TCP bytes, and the pass/fail gates. |
 
 Both are development tools. The test hooks they rely on are inert unless their
 environment variable is set; shipping behaviour does not change.
@@ -19,6 +19,7 @@ cargo build --release --features custom-protocol -p stompstation-desktop
 cargo build --release -p stomp-sim
 
 python3 scripts/perf/sample-proc.py --self-test
+scripts/perf/run-desktop.sh --self-test
 scripts/perf/run-desktop.sh --scenario s1 --duration-ms 10000
 scripts/perf/run-desktop.sh --scenario s2 --duration-ms 60000
 scripts/perf/run-desktop.sh --scenario s3 --short        # 60 s instead of 600 s
@@ -69,10 +70,12 @@ mistaken for isolated baselines.
 | `STOMPSTATION_PERF_LOG=1` | Logs `perf:window-ready`, `perf:first-snapshot`, `perf:bootstrap-complete`, `perf:connect-ok`/`perf:connect-error` with epoch-ms timestamps to stderr. | No marker output. |
 | `STOMPSTATION_CONNECT=<address>` | The Rust setup hook connects once, before the webview bootstraps. `get_bootstrap` returns `perf_connection: true`; the UI adopts the session with `restoreDevice()` and skips its own auto-connect, so there is exactly one device session. | The UI auto-connects as before. |
 | `STOMPSTATION_NO_DEVICE=1` | Auto-connect fails immediately instead of probing mDNS/USB/BLE. S1 sets it so a pedal attached to the measurement host is never touched (discovery timing is therefore not part of S1; the cold start and connection sheet still are). | Auto-connect searches as before. |
-| `STOMPSTATION_READONLY=1` | Every actor write command is rejected before reaching the device and `perf:readonly-blocked` is logged. | Writes behave normally. |
+| `STOMPSTATION_READONLY=1` | Every actor write command is rejected before reaching the device. The actor logs `perf:readonly-on` at startup (even without `STOMPSTATION_PERF_LOG`) and `perf:readonly-blocked` if a write was attempted. | Writes behave normally. |
 
 `STOMPSTATION_READONLY` is only used by `run-hardware-readonly.sh`. The wrapper
-also verifies the release binary contains that guard string before launching.
+verifies the release binary contains that guard string, then fails closed
+unless the run's app log contains `perf:readonly-on`; it also fails on
+`perf:readonly-blocked`.
 
 ## `sample-proc.py`
 
@@ -83,8 +86,11 @@ python3 scripts/perf/sample-proc.py --self-test
 ```
 
 The sampler follows the root pid and all descendants (walking `/proc` for
-`PPid`), so shells and `xvfb-run` wrappers are measured as a whole. One JSON
-object is written per sample with exactly these keys:
+`PPid`), so shells and `xvfb-run` wrappers are measured as a whole. A crashed
+app that is a zombie (still present until its parent reaps it) is treated as
+gone. Exit code `3` means the tree disappeared before the requested window;
+the JSONL is partial and the summary gate must reject it. One JSON object is
+written per sample with exactly these keys:
 
 ```json
 {"ts_ms":0,"rss_kb":0,"pss_kb":null,"cpu_ticks":0,"children":0,"fds":0,"threads":0,"ctx_switches":0,"net_rx_bytes":0,"net_tx_bytes":0}
@@ -117,7 +123,8 @@ when sockets close; use them for direction/volume, not as a monotonic counter.
   "scenario": "s2",
   "description": "cold start, simulator auto-connect over TCP",
   "status": "ok",
-  "duration_ms": 60000,
+  "duration_ms": 60028,
+  "requested_duration_ms": 60000,
   "target": "tcp:127.0.0.1:45678",
   "simulator": true,
   "device_search": "enabled",
@@ -133,7 +140,7 @@ when sockets close; use them for direction/volume, not as a monotonic counter.
     },
     "connect": {"address": "tcp:127.0.0.1:45678", "firmware": "2.4.4"}
   },
-  "samples": {"count": 61, "jsonl": "s2-....jsonl", "start_ts_ms": 0, "end_ts_ms": 60000},
+  "samples": {"count": 61, "jsonl": "s2-....jsonl", "start_ts_ms": 22, "end_ts_ms": 60050, "complete": true},
   "summary": {
     "rss_kb": {"min": 0, "max": 0, "median": 0, "mean": 0, "first": 0, "last": 0},
     "cpu_ticks": {"min": 0, "max": 0, "median": 0, "mean": 0, "first": 0, "last": 0},
@@ -147,9 +154,24 @@ when sockets close; use them for direction/volume, not as a monotonic counter.
 ```
 
 The same `summary` block carries `pss_kb`, `children`, `fds`, `threads`,
-`ctx_switches`, `net_rx_bytes`, and `net_tx_bytes`. `status` is `failed` and
-the script exits non-zero when a readiness marker never appears, the app dies,
-no samples are written, or (for `s11`) a write is blocked.
+`ctx_switches`, `net_rx_bytes`, and `net_tx_bytes`.
+
+`duration_ms` is the **actual sampled span** (`end_ts_ms - start_ts_ms`);
+`requested_duration_ms` keeps the scenario/CLI value. `status` is `failed` and
+the script exits non-zero when:
+
+- a readiness marker never appears, or no samples are written;
+- the sampler reports the tree disappeared before the window
+  (`samples.complete: false`, sampler exit 3);
+- the sampled span is below 95% of the requested duration (no scenario uses an
+  intentional early stop; `STOMPSTATION_ALLOW_EARLY_STOP=1` is the escape hatch
+  for future use);
+- the main process did not exit via a clean SIGTERM (`SIGTERM/wait=0` or
+  `SIGTERM/wait=143`);
+- `perf:readonly-blocked` appears in an `s11` run.
+
+A crashed app is therefore recorded as `status: "failed"`, with the partial
+span in `duration_ms`, not as an `ok` run that silently met the requested time.
 
 ## Hardware read-only run
 
@@ -160,10 +182,13 @@ scripts/perf/run-hardware-readonly.sh --transport ble --target AA:BB:CC:DD:EE:FF
 ```
 
 Only connect, poll/browse (`get_snapshot`, `refresh`), discovery/scan, and the
-snapshot payload are allowed. The wrapper prints transport, firmware, and the
-policy before launch; the app runs with `STOMPSTATION_READONLY=1`, and any
-`perf:readonly-blocked` marker makes the run exit non-zero. Do not run this
-against hardware unless the engagement explicitly allows a read-only run.
+snapshot payload are performed. The wrapper prints transport, firmware, and the
+policy before launch. The app runs with `STOMPSTATION_READONLY=1`, which is the
+single runtime guard: every actor write command is refused before reaching the
+device. The wrapper fails closed unless the app log contains `perf:readonly-on`
+from startup, and it exits non-zero if `perf:readonly-blocked` appears. Do not
+run this against hardware unless the engagement explicitly allows a read-only
+run.
 
 ## Interpreting the numbers
 

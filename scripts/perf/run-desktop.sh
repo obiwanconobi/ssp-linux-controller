@@ -4,6 +4,7 @@
 # Usage:
 #   scripts/perf/run-desktop.sh --scenario s1|s2|s3 [--duration-ms N] [--short]
 #                               [--target tcp:HOST:PORT] [--interval-ms N]
+#   scripts/perf/run-desktop.sh --self-test
 #
 # Scenarios:
 #   s1  cold start with no device          default 10 s
@@ -38,9 +39,10 @@ SHORT=0
 TRANSPORT=""
 FIRMWARE=""
 LABEL=""
+SELF_TEST=0
 
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -58,10 +60,18 @@ while (($# > 0)); do
     --firmware) FIRMWARE="${2:-}"; shift 2 ;;
     --label) LABEL="${2:-}"; shift 2 ;;
     --short) SHORT=1; shift ;;
+    --self-test) SELF_TEST=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
+
+if ((SELF_TEST)); then
+  python3 "$HERE/sample-proc.py" --self-test
+  python3 "$HERE/summarize-run.py" --self-test
+  printf 'RUN-DESKTOP SELF-TEST PASSED\n'
+  exit 0
+fi
 
 case "$SCENARIO" in
   s1)
@@ -349,13 +359,23 @@ if [[ -n "$APP_PID" ]]; then
   fi
 fi
 
+SAMPLE_COMPLETE=1
 if [[ -z "$RUN_ERROR" ]]; then
   printf 'run-desktop: perf:%s seen, sampling %s ms at %s ms\n' \
     "$readiness_marker" "$DURATION_MS" "$INTERVAL_MS" >&2
-  if ! python3 "$HERE/sample-proc.py" --pid "$APP_PID" \
+  if python3 "$HERE/sample-proc.py" --pid "$APP_PID" \
       --duration-ms "$DURATION_MS" --interval-ms "$INTERVAL_MS" \
       --out "$SAMPLES_JSONL"; then
-    RUN_ERROR="sample-proc.py failed; see $SAMPLES_JSONL"
+    sample_status=0
+  else
+    sample_status=$?
+  fi
+  if ((sample_status == 3)); then
+    # The process tree disappeared before the requested window. Keep the
+    # partial JSONL so the failure gate can report the actual sampled span.
+    SAMPLE_COMPLETE=0
+  elif ((sample_status != 0)); then
+    RUN_ERROR="sample-proc.py failed (exit $sample_status); see $SAMPLES_JSONL"
   fi
 fi
 
@@ -401,202 +421,9 @@ export PERF_SIMULATOR="$needs_simulator"
 export PERF_APP_BIN="$APP_BIN"
 export PERF_APP_EXIT="$APP_EXIT"
 export PERF_RUN_ERROR="$RUN_ERROR"
-export PERF_SCENARIO_EXIT_TIMEOUT="$READINESS_TIMEOUT_S"
+export PERF_SAMPLE_COMPLETE="$SAMPLE_COMPLETE"
+export PERF_ALLOW_EARLY_STOP="${STOMPSTATION_ALLOW_EARLY_STOP:-0}"
 
-python3 - <<'PY'
-import json
-import os
-import platform
-import re
-import socket
-import statistics
-import subprocess
-import time
-
-env = os.environ
-
-
-def stat_block(values):
-    values = [value for value in values if value is not None]
-    if not values:
-        return None
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    median = (
-        ordered[middle]
-        if len(ordered) % 2
-        else round((ordered[middle - 1] + ordered[middle]) / 2, 2)
-    )
-    return {
-        "min": min(values),
-        "max": max(values),
-        "median": median,
-        "mean": round(statistics.fmean(values), 2),
-        "first": values[0],
-        "last": values[-1],
-    }
-
-
-samples_path = env["PERF_SAMPLES_JSONL"]
-records = []
-parse_error = None
-try:
-    with open(samples_path, encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if line:
-                records.append(json.loads(line))
-except OSError as error:
-    parse_error = f"could not read samples: {error}"
-except json.JSONDecodeError as error:
-    parse_error = f"invalid sample JSON: {error}"
-
-markers = {}
-connect = {}
-with open(env["PERF_LOG_FILE"], encoding="utf-8", errors="replace") as handle:
-    log_text = handle.read()
-for line in log_text.splitlines():
-    match = re.match(r"^perf:([a-z0-9-]+) ts_ms=(\d+)$", line)
-    if match:
-        markers[match.group(1)] = int(match.group(2))
-    match = re.match(r"^perf:connect-ok address=(\S+) firmware=(.*)$", line)
-    if match:
-        connect = {"address": match.group(1), "firmware": match.group(2)}
-    match = re.match(r"^perf:connect-error message=(.*)$", line)
-    if match:
-        connect = {"error": match.group(1)}
-
-start_epoch_ms = int(env["PERF_START_EPOCH_MS"])
-startup = {
-    name: {"epoch_ms": value, "offset_ms": value - start_epoch_ms}
-    for name, value in markers.items()
-}
-
-def git(*args):
-    try:
-        return subprocess.run(
-            ["git", *args], capture_output=True, text=True, check=False
-        ).stdout.strip()
-    except OSError:
-        return ""
-
-cpu_model = ""
-try:
-    with open("/proc/cpuinfo", encoding="utf-8") as handle:
-        for line in handle:
-            if line.startswith("model name"):
-                cpu_model = line.split(":", 1)[1].strip()
-                break
-except OSError:
-    pass
-
-try:
-    load_average = list(os.getloadavg())
-except OSError:
-    load_average = None
-
-failure = env.get("PERF_RUN_ERROR") or parse_error
-if not records and not failure:
-    failure = "no samples were recorded"
-if "first-snapshot" not in markers and env["PERF_SCENARIO"] in ("s2", "s3", "s11") and not failure:
-    failure = "startup marker perf:first-snapshot was not observed"
-
-cpu_stats = stat_block([record.get("cpu_ticks") for record in records])
-cpu_percent = None
-if records and cpu_stats and int(env["PERF_DURATION_MS"]) > 0:
-    ticks = cpu_stats["last"] - cpu_stats["first"]
-    try:
-        clk_tck = os.sysconf("SC_CLK_TCK")
-    except (ValueError, OSError):
-        clk_tck = 100
-    cpu_percent = round(
-        ticks / clk_tck / (int(env["PERF_DURATION_MS"]) / 1000.0) * 100.0, 2
-    )
-
-result = {
-    "schema": "stompstation.perf.desktop/1",
-    "scenario": env["PERF_SCENARIO"],
-    "label": env["PERF_LABEL"],
-    "description": env["PERF_DESCRIPTION"],
-    "status": "failed" if failure else "ok",
-    "error": failure or None,
-    "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start_epoch_ms / 1000)),
-    "duration_ms": int(env["PERF_DURATION_MS"]),
-    "interval_ms": int(env["PERF_INTERVAL_MS"]),
-    "target": env["PERF_TARGET"] or None,
-    "transport": env["PERF_TRANSPORT"] or None,
-    "simulator": env["PERF_SIMULATOR"] == "1",
-    "device_search": "disabled" if env["PERF_SCENARIO"] == "s1" else "enabled",
-    "display": {
-        "mode": env["PERF_DISPLAY_MODE"],
-        "value": env["PERF_DISPLAY_VALUE"] or None,
-        "shared_desktop": env["PERF_DISPLAY_MODE"] == "existing",
-        "noisy": env["PERF_DISPLAY_MODE"] == "existing",
-    },
-    "host": {
-        "hostname": socket.gethostname(),
-        "tag": socket.gethostname()
-        + ("/live-desktop" if env["PERF_DISPLAY_MODE"] == "existing" else "/xvfb")
-        + "/linux",
-        "os": platform.platform(),
-        "kernel": platform.release(),
-        "cpu_model": cpu_model,
-        "load_average_1m_5m_15m": load_average,
-    },
-    "build": {
-        "binary": os.path.realpath(env["PERF_APP_BIN"]),
-        "binary_size": os.path.getsize(env["PERF_APP_BIN"])
-        if os.path.exists(env["PERF_APP_BIN"])
-        else None,
-        "git_sha": git("rev-parse", "HEAD"),
-        "git_dirty": bool(git("status", "--porcelain")),
-    },
-    "startup": {
-        "spawn_epoch_ms": start_epoch_ms,
-        "markers": startup,
-        "connect": connect or None,
-        "firmware": env.get("PERF_FIRMWARE_ARG") or connect.get("firmware") or None,
-    },
-    "samples": {
-        "count": len(records),
-        "jsonl": os.path.basename(samples_path),
-        "start_ts_ms": records[0]["ts_ms"] if records else None,
-        "end_ts_ms": records[-1]["ts_ms"] if records else None,
-    },
-    "summary": {
-        key: stat_block([record.get(key) for record in records])
-        for key in (
-            "rss_kb",
-            "pss_kb",
-            "cpu_ticks",
-            "children",
-            "fds",
-            "threads",
-            "ctx_switches",
-            "net_rx_bytes",
-            "net_tx_bytes",
-        )
-    }
-    | {
-        "cpu_percent_one_core": cpu_percent,
-        "cpu_percent_of_machine": round(cpu_percent / (os.cpu_count() or 1), 2)
-        if cpu_percent is not None
-        else None,
-        "sample_duration_ms": records[-1]["ts_ms"] - records[0]["ts_ms"]
-        if records
-        else 0,
-    },
-    "app_log": os.path.basename(env["PERF_LOG_FILE"]),
-    "exit": env["PERF_APP_EXIT"],
-}
-
-with open(env["PERF_RESULT_JSON"], "w", encoding="utf-8") as handle:
-    json.dump(result, handle, indent=2)
-    handle.write("\n")
-
-print(env["PERF_RESULT_JSON"])
-if failure:
-    raise SystemExit(1)
-PY
+python3 "$HERE/summarize-run.py"
 
 printf 'run-desktop: wrote %s\n' "$RESULT_JSON" >&2

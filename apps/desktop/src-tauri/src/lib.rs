@@ -49,15 +49,19 @@ pub(crate) fn perf_connect_target() -> Option<String> {
 }
 
 /// Write a machine-readable startup marker with a wall-clock timestamp.
-pub(crate) fn perf_log(marker: &str) {
-    if !perf_log_enabled() {
-        return;
-    }
+pub(crate) fn perf_log_always(marker: &str) {
     let ts_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
     eprintln!("perf:{marker} ts_ms={ts_ms}");
+}
+
+/// Marker helper gated by `STOMPSTATION_PERF_LOG`.
+pub(crate) fn perf_log(marker: &str) {
+    if perf_log_enabled() {
+        perf_log_always(marker);
+    }
 }
 
 #[cfg(target_os = "android")]

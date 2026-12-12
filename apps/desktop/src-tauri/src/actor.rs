@@ -340,6 +340,13 @@ pub struct ActorHandle {
 
 impl ActorHandle {
     pub fn spawn() -> Self {
+        // Read-only readiness marker: the hardware wrapper fails closed unless
+        // it sees this while STOMPSTATION_READONLY=1 is set. It is emitted
+        // independently of STOMPSTATION_PERF_LOG so the guard cannot be
+        // silently absent from the log.
+        if crate::perf_readonly_enabled() {
+            crate::perf_log_always("readonly-on");
+        }
         let (tx, rx) = mpsc::channel();
         let generation = Arc::new(AtomicU64::new(0));
         let connected = Arc::new(AtomicBool::new(false));
@@ -1999,6 +2006,7 @@ impl Actor {
 #[cfg(test)]
 mod write_classification_tests {
     use super::ActorCommand;
+    use stomp_device::ChainEdit;
     use stomp_upload::UploadKind;
     use tokio::sync::oneshot;
 
@@ -2006,14 +2014,34 @@ mod write_classification_tests {
         oneshot::channel().0
     }
 
+    /// Every non-mutating `ActorCommand`. The hardware read-only guard must
+    /// let these through.
     #[test]
-    fn read_only_commands_are_not_writes() {
+    fn every_read_only_command_is_not_a_write() {
         let commands = [
+            ActorCommand::Connect {
+                address: "tcp:127.0.0.1:45678".into(),
+                password: None,
+                reply: reply(),
+            },
+            ActorCommand::AutoConnect {
+                password: None,
+                reply: reply(),
+            },
+            ActorCommand::Reconnect { reply: reply() },
+            ActorCommand::SetPassword {
+                password: None,
+                reply: reply(),
+            },
+            ActorCommand::Disconnect { reply: reply() },
             ActorCommand::Snapshot { reply: reply() },
-            ActorCommand::Refresh { reply: reply() },
             ActorCommand::Diagnostics { reply: reply() },
+            ActorCommand::Refresh { reply: reply() },
+            ActorCommand::BlockEditor {
+                path: "root\\app\\amp".into(),
+                reply: reply(),
+            },
             ActorCommand::WifiStatus { reply: reply() },
-            ActorCommand::TunerPoll { reply: reply() },
             ActorCommand::PreflightUpload {
                 kind: UploadKind::Nam,
                 file_path: "/tmp/x.nam".into(),
@@ -2021,22 +2049,142 @@ mod write_classification_tests {
                 slot: None,
                 reply: reply(),
             },
+            ActorCommand::PreflightPresetImport {
+                bundle_path: "/tmp/x.zip".into(),
+                target_slot: None,
+                reply: reply(),
+            },
+            ActorCommand::TunerPoll { reply: reply() },
         ];
+        assert_eq!(commands.len(), 13, "read-only command list is out of date");
         for command in commands {
             assert!(!command.is_write(), "read command classified as a write");
         }
     }
 
+    /// Every mutating `ActorCommand`. `STOMPSTATION_READONLY` refuses exactly
+    /// this set before it reaches the actor, so the hardware wrapper cannot
+    /// write to a pedal even if the UI sends a command.
     #[test]
-    fn mutating_commands_are_writes() {
+    fn every_mutating_command_is_a_write() {
         let commands = [
             ActorCommand::SetValue {
                 path: "root\\app\\amp\\gain".into(),
                 value: serde_json::json!(1.0),
                 reply: reply(),
             },
+            ActorCommand::SetBlock {
+                path: "root\\app\\drive".into(),
+                on: true,
+                reply: reply(),
+            },
+            ActorCommand::SetPreset {
+                name: "Clean".into(),
+                reply: reply(),
+            },
             ActorCommand::SavePreset {
                 name: None,
+                reply: reply(),
+            },
+            ActorCommand::RenamePreset {
+                old_name: "Clean".into(),
+                new_name: "Crunch".into(),
+                reply: reply(),
+            },
+            ActorCommand::MovePreset {
+                from: 0,
+                to: 1,
+                reply: reply(),
+            },
+            ActorCommand::MoveListItem {
+                list_path: "root\\nam_amp".into(),
+                from: 0,
+                to: 1,
+                reply: reply(),
+            },
+            ActorCommand::EditChain {
+                edit: ChainEdit::Clear,
+                reply: reply(),
+            },
+            ActorCommand::SetMaster {
+                control: "level".into(),
+                value: 0.5,
+                reply: reply(),
+            },
+            ActorCommand::SetInputGain {
+                channel: 0,
+                value: 0.5,
+                reply: reply(),
+            },
+            ActorCommand::SetEqBand {
+                index: 0,
+                field: "gain".into(),
+                value: 0.5,
+                reply: reply(),
+            },
+            ActorCommand::SetEqType {
+                index: 0,
+                value: "peak".into(),
+                reply: reply(),
+            },
+            ActorCommand::SetEqEnabled {
+                enabled: true,
+                reply: reply(),
+            },
+            ActorCommand::SetAlias {
+                alias: "Studio".into(),
+                reply: reply(),
+            },
+            ActorCommand::SetMidiChannel {
+                value: 1,
+                reply: reply(),
+            },
+            ActorCommand::SetControllerSource {
+                controller_path: "root\\ctrl\\0".into(),
+                source: "midi".into(),
+                reply: reply(),
+            },
+            ActorCommand::SetControllerAddress {
+                controller_path: "root\\ctrl\\0".into(),
+                value: 1.0,
+                reply: reply(),
+            },
+            ActorCommand::SetControllerLearn {
+                controller_path: "root\\ctrl\\0".into(),
+                on: true,
+                reply: reply(),
+            },
+            ActorCommand::SetControllerLink {
+                controller_path: "root\\ctrl\\0".into(),
+                slot: 0,
+                target: None,
+                reply: reply(),
+            },
+            ActorCommand::SetControllerRange {
+                controller_path: "root\\ctrl\\0".into(),
+                slot: 0,
+                min: 0.0,
+                max: 1.0,
+                reply: reply(),
+            },
+            ActorCommand::SetMidiPcMap {
+                entries: vec![0, 1],
+                expected_base: None,
+                force: false,
+                reply: reply(),
+            },
+            ActorCommand::SetWifiCredentials {
+                ssid: "Studio".into(),
+                password: None,
+                reply: reply(),
+            },
+            ActorCommand::FactoryReset { reply: reply() },
+            ActorCommand::BeginUpload {
+                id: "x".into(),
+                kind: UploadKind::Nam,
+                file_path: "/tmp/x.nam".into(),
+                target: "root\\nam_amp".into(),
+                slot: None,
                 reply: reply(),
             },
             ActorCommand::DownloadListItem {
@@ -2060,14 +2208,21 @@ mod write_classification_tests {
                 overwrite_dependencies: false,
                 reply: reply(),
             },
+            ActorCommand::RenameListItem {
+                list_path: "root\\nam_amp".into(),
+                index: 0,
+                new_name: "Studio".into(),
+                reply: reply(),
+            },
             ActorCommand::DeleteListItem {
                 list_path: "root\\nam_amp".into(),
                 index: 0,
                 reply: reply(),
             },
             ActorCommand::TunerOpen { reply: reply() },
-            ActorCommand::FactoryReset { reply: reply() },
+            ActorCommand::TunerClose { reply: reply() },
         ];
+        assert_eq!(commands.len(), 31, "mutating command list is out of date");
         for command in commands {
             assert!(command.is_write(), "mutating command classified as read");
         }

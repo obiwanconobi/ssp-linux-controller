@@ -9,11 +9,12 @@
 #   usb target examples:  /dev/ttyACM0       serial:/dev/ttyACM0@115200
 #   ble target examples:  AA:BB:CC:DD:EE:FF  ble:AA:BB:CC:DD:EE:FF
 #
-# Read-only policy (enforced twice):
-#   1. The app is launched with STOMPSTATION_READONLY=1; every actor write
-#      command (set/save/rename/move/edit/factory-reset/upload/download/export/
-#      import/delete/tuner) is rejected before it reaches the device.
-#   2. If the app logs `perf:readonly-blocked`, this harness exits non-zero.
+# Read-only enforcement (single runtime guard):
+#   The app is launched with STOMPSTATION_READONLY=1. Every actor write command
+#   is rejected before it reaches the device; the actor emits
+#   `perf:readonly-on` at startup and `perf:readonly-blocked` if a write was
+#   attempted. This wrapper fails closed unless it sees the readiness marker,
+#   and exits non-zero if a write was blocked.
 #
 # The only operations performed are: connect, poll/browse (`get_snapshot`,
 # `refresh`), discover/scan (Wi-Fi/BLE/serial enumeration) and copying the
@@ -32,7 +33,7 @@ INTERVAL_MS="1000"
 FIRMWARE=""
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -89,31 +90,45 @@ fi
 
 firmware_display="${FIRMWARE:-unknown — reported by the app after connect}"
 
-# The harness itself issues only `connect`; the app's read path is limited to
-# these commands. Anything starting with a mutating verb is outside the policy
-# and is additionally refused by STOMPSTATION_READONLY.
-READ_ONLY_ALLOWLIST="connect auto_connect reconnect disconnect get_bootstrap get_snapshot refresh select_block get_wifi_status list_serial_ports discover_wifi get_bluetooth_status scan_bluetooth"
-WRITE_VERBS='^(set_|save|rename|move|edit_|factory|begin_upload|download|export|import|delete|tuner_)'
-harness_command="connect"
-if [[ "$harness_command" =~ $WRITE_VERBS ]]; then
-  die "read-only policy violation: '$harness_command' is a write command"
-fi
-
 cat <<EOF
 run-hardware-readonly
   transport: $TRANSPORT
   target:    $TARGET
   firmware:  $firmware_display
-  allowlist: $READ_ONLY_ALLOWLIST
   policy:    connect / poll / browse / discover / scan / get_snapshot only
-  guard:     STOMPSTATION_READONLY=1 (every actor write is refused)
-  abort:     nonzero when perf:readonly-blocked appears in the perf log
+  guard:     STOMPSTATION_READONLY=1 (single runtime actor guard)
+  ready:     fail closed unless perf:readonly-on is emitted at startup
+  abort:     nonzero on perf:readonly-blocked or a missing readiness marker
 EOF
 
-exec "$HERE/run-desktop.sh" \
-  --scenario s11 \
-  --transport "$TRANSPORT" \
-  --target "$TARGET" \
-  --duration-ms "$DURATION_MS" \
-  --interval-ms "$INTERVAL_MS" \
-  --firmware "$FIRMWARE"
+if result_path="$("$HERE/run-desktop.sh" \
+    --scenario s11 \
+    --transport "$TRANSPORT" \
+    --target "$TARGET" \
+    --duration-ms "$DURATION_MS" \
+    --interval-ms "$INTERVAL_MS" \
+    --firmware "$FIRMWARE")"; then
+  run_status=0
+else
+  run_status=$?
+fi
+
+if ((run_status != 0)); then
+  printf 'run-hardware-readonly: read-only run failed (exit %s)\n' "$run_status" >&2
+  exit "$run_status"
+fi
+[[ -n "$result_path" && -f "$result_path" ]] \
+  || die "run-desktop.sh did not produce a result JSON"
+
+log_name="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["app_log"])' "$result_path")"
+log_path="$(dirname "$result_path")/$log_name"
+
+if ! grep -q '^perf:readonly-on' "$log_path" 2>/dev/null; then
+  die "perf:readonly-on readiness marker is missing; refusing to trust this read-only run"
+fi
+if grep -q 'perf:readonly-blocked' "$log_path" 2>/dev/null; then
+  die "read-only guard blocked a device write; the run is not read-only"
+fi
+
+printf 'run-hardware-readonly: read-only run verified (%s)\n' "$result_path" >&2
+printf '%s\n' "$result_path"
