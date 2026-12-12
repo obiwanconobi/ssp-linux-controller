@@ -1,0 +1,682 @@
+{
+  "schema": "stompstation.perf.baseline/1",
+  "host": {
+    "hostname": "cachyos-x8664",
+    "tag": "cachyos-x8664/live-desktop/linux",
+    "os": "Linux-7.3.8-1-cachyos-x86_64-with-glibc2.44",
+    "kernel": "7.3.8-1-cachyos",
+    "cpu_model": "AMD Ryzen 9 7900X 12-Core Processor",
+    "logical_cpus": 24,
+    "ram_bytes": 66968293376,
+    "display": {
+      "mode": "existing",
+      "value": ":0",
+      "shared_desktop": true,
+      "noisy": true
+    }
+  },
+  "os": "Linux-7.3.8-1-cachyos-x86_64-with-glibc2.44",
+  "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+  "commit": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+  "dirty": true,
+  "appVersion": "0.9.6",
+  "firmware": "2.4.4 (simulator); 2.5.3 (usb)",
+  "capturedAt": "2026-12-12T18:31:05.607Z",
+  "scenarios": {
+    "s1": {
+      "label": "s1",
+      "schema": "stompstation.perf.desktop/1",
+      "status": "ok",
+      "description": "cold start, no device (hardware probing disabled)",
+      "source": "s1-20261212T181624Z.json",
+      "samples": 11,
+      "metrics": {
+        "rss_kb": {
+          "median": 605424,
+          "n": 11
+        },
+        "pss_kb": {
+          "median": 338133,
+          "n": 11
+        },
+        "fds": {
+          "median": 174,
+          "n": 11
+        },
+        "threads": {
+          "median": 93,
+          "n": 11
+        },
+        "ctx_switches": {
+          "median": 818,
+          "n": 11
+        },
+        "net_rx_bytes": {
+          "median": 7482,
+          "n": 11
+        },
+        "net_tx_bytes": {
+          "median": 1050,
+          "n": 11
+        },
+        "cpu_percent_one_core": {
+          "median": 0.5,
+          "n": 11
+        },
+        "cpu_percent_of_machine": {
+          "median": 0.02,
+          "n": 11
+        },
+        "startup_window_ready_ms": {
+          "median": 157,
+          "n": 1
+        },
+        "startup_bootstrap_complete_ms": {
+          "median": 505,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 10000,
+        "display": {
+          "mode": "existing",
+          "value": ":0",
+          "shared_desktop": true,
+          "noisy": true
+        },
+        "target": null,
+        "firmware": null
+      },
+      "build": {
+        "binary": "/home/conner/.local/share/opencode/worktree/269a52/perf-improvements/target/release/stompstation-desktop",
+        "binary_size": 12545304,
+        "git_sha": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+        "git_dirty": true
+      },
+      "device": null
+    },
+    "s2": {
+      "label": "s2",
+      "schema": "stompstation.perf.desktop/1",
+      "status": "ok",
+      "description": "cold start, simulator auto-connect over TCP",
+      "source": "s2-20261212T181636Z.json",
+      "samples": 60,
+      "metrics": {
+        "rss_kb": {
+          "median": 627468,
+          "n": 60
+        },
+        "pss_kb": {
+          "median": 359049,
+          "n": 60
+        },
+        "fds": {
+          "median": 171,
+          "n": 60
+        },
+        "threads": {
+          "median": 83,
+          "n": 60
+        },
+        "ctx_switches": {
+          "median": 2371,
+          "n": 60
+        },
+        "net_rx_bytes": {
+          "median": 574143,
+          "n": 60
+        },
+        "net_tx_bytes": {
+          "median": 1484,
+          "n": 60
+        },
+        "cpu_percent_one_core": {
+          "median": 4.35,
+          "n": 60
+        },
+        "cpu_percent_of_machine": {
+          "median": 0.18,
+          "n": 60
+        },
+        "startup_window_ready_ms": {
+          "median": 161,
+          "n": 1
+        },
+        "startup_first_snapshot_ms": {
+          "median": 516,
+          "n": 1
+        },
+        "startup_bootstrap_complete_ms": {
+          "median": 847,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 60000,
+        "display": {
+          "mode": "existing",
+          "value": ":0",
+          "shared_desktop": true,
+          "noisy": true
+        },
+        "target": "tcp:127.0.0.1:45678",
+        "firmware": "2.4.4"
+      },
+      "build": {
+        "binary": "/home/conner/.local/share/opencode/worktree/269a52/perf-improvements/target/release/stompstation-desktop",
+        "binary_size": 12545304,
+        "git_sha": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+        "git_dirty": true
+      },
+      "device": null
+    },
+    "s3": {
+      "label": "s3",
+      "schema": "stompstation.perf.desktop/1",
+      "status": "ok",
+      "description": "idle connected",
+      "source": "s3-20261212T181739Z.json",
+      "samples": 60,
+      "metrics": {
+        "rss_kb": {
+          "median": 637150,
+          "n": 60
+        },
+        "pss_kb": {
+          "median": 368299,
+          "n": 60
+        },
+        "fds": {
+          "median": 171,
+          "n": 60
+        },
+        "threads": {
+          "median": 83,
+          "n": 60
+        },
+        "ctx_switches": {
+          "median": 2096,
+          "n": 60
+        },
+        "net_rx_bytes": {
+          "median": 574141.5,
+          "n": 60
+        },
+        "net_tx_bytes": {
+          "median": 1484,
+          "n": 60
+        },
+        "cpu_percent_one_core": {
+          "median": 4.23,
+          "n": 60
+        },
+        "cpu_percent_of_machine": {
+          "median": 0.18,
+          "n": 60
+        },
+        "startup_window_ready_ms": {
+          "median": 155,
+          "n": 1
+        },
+        "startup_first_snapshot_ms": {
+          "median": 511,
+          "n": 1
+        },
+        "startup_bootstrap_complete_ms": {
+          "median": 842,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 60000,
+        "display": {
+          "mode": "existing",
+          "value": ":0",
+          "shared_desktop": true,
+          "noisy": true
+        },
+        "target": "tcp:127.0.0.1:45678",
+        "firmware": "2.4.4"
+      },
+      "build": {
+        "binary": "/home/conner/.local/share/opencode/worktree/269a52/perf-improvements/target/release/stompstation-desktop",
+        "binary_size": 12545304,
+        "git_sha": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+        "git_dirty": true
+      },
+      "device": null
+    },
+    "s11:usb": {
+      "label": "s11-usb",
+      "schema": "stompstation.perf.desktop/1",
+      "status": "ok",
+      "description": "hardware read-only (connect, poll, browse, scan)",
+      "source": "s11-usb-20261212T181950Z.json",
+      "samples": 588,
+      "metrics": {
+        "rss_kb": {
+          "median": 663486,
+          "n": 588
+        },
+        "pss_kb": {
+          "median": 395563,
+          "n": 588
+        },
+        "fds": {
+          "median": 173,
+          "n": 588
+        },
+        "threads": {
+          "median": 83,
+          "n": 588
+        },
+        "ctx_switches": {
+          "median": 18029,
+          "n": 588
+        },
+        "net_rx_bytes": {
+          "median": 0,
+          "n": 588
+        },
+        "net_tx_bytes": {
+          "median": 0,
+          "n": 588
+        },
+        "cpu_percent_one_core": {
+          "median": 3.53,
+          "n": 588
+        },
+        "cpu_percent_of_machine": {
+          "median": 0.15,
+          "n": 588
+        },
+        "startup_window_ready_ms": {
+          "median": 143,
+          "n": 1
+        },
+        "startup_first_snapshot_ms": {
+          "median": 589,
+          "n": 1
+        },
+        "startup_bootstrap_complete_ms": {
+          "median": 915,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 600000,
+        "display": {
+          "mode": "existing",
+          "value": ":0",
+          "shared_desktop": true,
+          "noisy": true
+        },
+        "target": "serial:/dev/ttyACM0",
+        "firmware": "2.5.3"
+      },
+      "build": {
+        "binary": "/home/conner/.local/share/opencode/worktree/269a52/perf-improvements/target/release/stompstation-desktop",
+        "binary_size": 12545304,
+        "git_sha": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+        "git_dirty": true
+      },
+      "device": null
+    },
+    "ui:idle": {
+      "label": "idle",
+      "schema": null,
+      "status": "ok",
+      "description": null,
+      "source": "idle.json",
+      "samples": 1,
+      "metrics": {
+        "commits": {
+          "median": 11,
+          "n": 1
+        },
+        "commit_ms": {
+          "median": 308.3,
+          "n": 1
+        },
+        "long_tasks": {
+          "median": 0,
+          "n": 1
+        },
+        "max_long_task_ms": {
+          "median": 0,
+          "n": 1
+        },
+        "heap_bytes": {
+          "median": 27600000,
+          "n": 1
+        },
+        "dom_nodes": {
+          "median": 1859,
+          "n": 1
+        },
+        "window_ms": {
+          "median": 5041,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 5041
+      },
+      "build": null,
+      "device": null
+    },
+    "ui:knob-drag": {
+      "label": "knob-drag",
+      "schema": null,
+      "status": "ok",
+      "description": null,
+      "source": "knob-drag.json",
+      "samples": 1,
+      "metrics": {
+        "commits": {
+          "median": 227,
+          "n": 1
+        },
+        "commit_ms": {
+          "median": 1558.5,
+          "n": 1
+        },
+        "long_tasks": {
+          "median": 0,
+          "n": 1
+        },
+        "max_long_task_ms": {
+          "median": 0,
+          "n": 1
+        },
+        "heap_bytes": {
+          "median": 27600000,
+          "n": 1
+        },
+        "dom_nodes": {
+          "median": 1871,
+          "n": 1
+        },
+        "window_ms": {
+          "median": 8412,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 8412
+      },
+      "build": null,
+      "device": null
+    },
+    "ui:eq-drag": {
+      "label": "eq-drag",
+      "schema": null,
+      "status": "ok",
+      "description": null,
+      "source": "eq-drag.json",
+      "samples": 1,
+      "metrics": {
+        "commits": {
+          "median": 101,
+          "n": 1
+        },
+        "commit_ms": {
+          "median": 600.7,
+          "n": 1
+        },
+        "long_tasks": {
+          "median": 0,
+          "n": 1
+        },
+        "max_long_task_ms": {
+          "median": 0,
+          "n": 1
+        },
+        "heap_bytes": {
+          "median": 27600000,
+          "n": 1
+        },
+        "dom_nodes": {
+          "median": 403,
+          "n": 1
+        },
+        "window_ms": {
+          "median": 6085,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 6085
+      },
+      "build": null,
+      "device": null
+    },
+    "ui:views": {
+      "label": "views",
+      "schema": null,
+      "status": "ok",
+      "description": null,
+      "source": "views.json",
+      "samples": 1,
+      "metrics": {
+        "commits": {
+          "median": 23,
+          "n": 1
+        },
+        "commit_ms": {
+          "median": 472.9,
+          "n": 1
+        },
+        "long_tasks": {
+          "median": 6,
+          "n": 1
+        },
+        "max_long_task_ms": {
+          "median": 119,
+          "n": 1
+        },
+        "heap_bytes": {
+          "median": 27600000,
+          "n": 1
+        },
+        "dom_nodes": {
+          "median": 403,
+          "n": 1
+        },
+        "window_ms": {
+          "median": 5693,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 5693
+      },
+      "build": null,
+      "device": null
+    },
+    "ui:library-large": {
+      "label": "library-large",
+      "schema": null,
+      "status": "ok",
+      "description": null,
+      "source": "library-large.json",
+      "samples": 1,
+      "metrics": {
+        "commits": {
+          "median": 126,
+          "n": 1
+        },
+        "commit_ms": {
+          "median": 528.2,
+          "n": 1
+        },
+        "long_tasks": {
+          "median": 0,
+          "n": 1
+        },
+        "max_long_task_ms": {
+          "median": 0,
+          "n": 1
+        },
+        "heap_bytes": {
+          "median": 27600000,
+          "n": 1
+        },
+        "dom_nodes": {
+          "median": 356,
+          "n": 1
+        },
+        "window_ms": {
+          "median": 5397,
+          "n": 1
+        }
+      },
+      "meta": {
+        "requested_duration_ms": 5397
+      },
+      "build": null,
+      "device": null
+    },
+    "external:update": {
+      "label": "external:update",
+      "schema": "stompstation.perf.external/1",
+      "status": "ok",
+      "description": null,
+      "source": "external-update-20261212T181929Z.json",
+      "samples": 1,
+      "metrics": {
+        "requests": {
+          "median": 1,
+          "n": 1
+        },
+        "request_bytes": {
+          "median": 1107,
+          "n": 1
+        },
+        "response_bytes": {
+          "median": 7659,
+          "n": 1
+        }
+      },
+      "meta": {},
+      "build": null,
+      "device": null
+    },
+    "android:cold": {
+      "label": "android:cold",
+      "schema": "stompstation.perf.android/1",
+      "status": "ok",
+      "description": "cold start after force-stop, then idle resource sampling",
+      "source": "android-cold-20261212T181536Z.json",
+      "samples": 11,
+      "metrics": {
+        "pss_kb": {
+          "median": 147587,
+          "n": 11
+        },
+        "rss_kb": {
+          "median": 299436,
+          "n": 11
+        },
+        "java_heap_kb": {
+          "median": 13868,
+          "n": 11
+        },
+        "native_heap_kb": {
+          "median": 18448,
+          "n": 11
+        },
+        "cpu_percent": {
+          "median": 56,
+          "n": 11
+        },
+        "cold_total_ms": {
+          "median": 317,
+          "n": 1
+        },
+        "cold_wait_ms": {
+          "median": 319,
+          "n": 1
+        },
+        "battery_wakelock_time_ms": {
+          "median": 0,
+          "n": 1
+        },
+        "battery_wakelocks": {
+          "median": 0,
+          "n": 1
+        },
+        "battery_wakeups": {
+          "median": 0,
+          "n": 1
+        },
+        "network_rx_bytes": {
+          "median": 18449,
+          "n": 1
+        },
+        "network_rx_packets": {
+          "median": 113,
+          "n": 1
+        },
+        "network_tx_bytes": {
+          "median": 6050,
+          "n": 1
+        },
+        "network_tx_packets": {
+          "median": 34,
+          "n": 1
+        }
+      },
+      "meta": {
+        "device": {
+          "android_version": "17",
+          "api_level": 37,
+          "build_fingerprint": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CP31.260623.012/16064790:user/dev-keys",
+          "build_id": "CP31.260623.012",
+          "build_incremental": "16064790",
+          "kind": "emulator",
+          "manufacturer": "Google",
+          "model": "sdk_gphone16k_x86_64",
+          "serial": "emulator-5554"
+        },
+        "app": {
+          "activity": "pro.stompstation.desktop/.MainActivity",
+          "apk_path": "/data/app/~~N8A2fSKaRLloL3qNqRK5lw==/pro.stompstation.desktop-JNWbPHOTuLaiwO2D_wBWDQ==/base.apk",
+          "apk_sha256": "4658f0561fc072d01f256c95b887cc436f61c64a4312c2b626cd5b9603403434",
+          "package": "pro.stompstation.desktop",
+          "uid": 10230,
+          "version_code": 9003,
+          "version_name": "0.9.3"
+        }
+      },
+      "build": {
+        "apk_sha256": "4658f0561fc072d01f256c95b887cc436f61c64a4312c2b626cd5b9603403434",
+        "app_version": "0.9.3",
+        "build_hash": "sha256:4658f0561fc072d01f256c95b887cc436f61c64a4312c2b626cd5b9603403434",
+        "source_git_dirty": true,
+        "source_git_sha": "6695ae5d40e5c2d84e049fa33aa6694b34e1894d",
+        "version_code": 9003
+      },
+      "device": {
+        "android_version": "17",
+        "api_level": 37,
+        "build_fingerprint": "google/sdk_gphone16k_x86_64/emu64xa16k:17/CP31.260623.012/16064790:user/dev-keys",
+        "build_id": "CP31.260623.012",
+        "build_incremental": "16064790",
+        "kind": "emulator",
+        "manufacturer": "Google",
+        "model": "sdk_gphone16k_x86_64",
+        "serial": "emulator-5554"
+      }
+    }
+  },
+  "notes": [
+    "Desktop runs used DISPLAY=:0 (Xvfb is not installed on this host); the display is shared with the live desktop, so samples are tagged noisy and shared_desktop=true.",
+    "No hardware writes were performed. The USB read-only pass ran with STOMPSTATION_READONLY=1, the app log contained perf:readonly-on, and no perf:readonly-blocked line appeared.",
+    "Hardware run: serial:/dev/ttyACM0@115200, pedal firmware 2.5.3, 588 process-tree samples over 600026 ms. USB serial traffic is not in the TCP counters, so net_* reflects only the launch update check.",
+    "Android cold ran on the Pixel_10_Pro API 37 emulator against the already-installed 0.9.3 APK; repository source is 0.9.6. See scenarios.android:cold.app/build for the APK hash.",
+    "TONE3000 scenarios (tone-list, tone-detail, download) were not run: they need STOMPSTATION_TONE3000_CLIENT_ID and a connected account.",
+    "Upload/download/import scenarios are not implemented by this harness and are recorded as not measured."
+  ]
+}

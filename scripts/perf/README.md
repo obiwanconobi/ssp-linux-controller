@@ -30,6 +30,65 @@ the raw samples next to it as `.jsonl`, plus the app's stderr as `.log`.
 `scripts/perf/results/` is git-ignored; commit a copy under `scripts/perf/baseline/`
 when a host-tagged baseline is wanted.
 
+## Baselines and comparison
+
+Consolidate the result JSONs into one host-tagged baseline:
+
+```bash
+node scripts/perf/baseline.mjs \
+  --out scripts/perf/baseline/<host>/<date>.json \
+  --scenario s1=scripts/perf/results/s1-....json \
+  --scenario s2=scripts/perf/results/s2-....json \
+  --scenario ui:idle=/tmp/idle.json \
+  --app-version 0.9.6 \
+  --note "why this host/run is what it is"
+```
+
+`--scenario NAME=PATH` accepts any single raw result (desktop, UI, external or
+Android) and copies its medians; it never invents a value. Failed runs are
+refused. Host/OS/CPU/RAM come from the result's `host` tag plus the capturing
+machine, `commit` defaults to `git rev-parse HEAD` (with `dirty` recorded), and
+`appVersion` defaults to `apps/desktop/src-tauri/tauri.conf.json`.
+
+Compare two baselines, or two raw results of the same scenario:
+
+```bash
+node scripts/perf/compare.mjs --before old.json --after new.json
+node scripts/perf/compare.mjs --self-test
+```
+
+The script prints a Markdown table with absolute and percentage deltas.
+Metrics are compared by **median**, never mean. A metric only gates the exit
+code (non-zero) when the change is **more than 25% worse** and each side has at
+least **three samples** (`--threshold` changes the percentage). Missing
+metrics, zero-valued baselines and single-sample metrics are printed but do not
+gate: a 30% move in one startup or UI run is not evidence. A failed scenario is
+refused rather than silently compared.
+
+The baseline schema is `stompstation.perf.baseline/1`:
+
+```json
+{
+  "schema": "stompstation.perf.baseline/1",
+  "host": {"hostname": "...", "tag": "...", "os": "...", "kernel": "...", "cpu_model": "...", "logical_cpus": 24, "ram_bytes": 0, "display": {}},
+  "os": "...",
+  "cpu": "...",
+  "commit": "...",
+  "dirty": false,
+  "appVersion": "0.9.6",
+  "firmware": "2.4.4 (simulator)",
+  "capturedAt": "2026-12-12T00:00:00.000Z",
+  "scenarios": {
+    "s2": {"label": "s2", "schema": "stompstation.perf.desktop/1", "status": "ok", "samples": 60, "metrics": {"rss_kb": {"median": 0, "n": 60}}}
+  },
+  "notes": []
+}
+```
+
+The worked baseline for this host is
+`scripts/perf/baseline/cachyos-x8664/2026-12-12.json`; `docs/PERFORMANCE.md`
+carries the tables and the limitations that apply to those numbers.
+
 ## Scenarios
 
 | ID | Scenario | Target | Default duration |
