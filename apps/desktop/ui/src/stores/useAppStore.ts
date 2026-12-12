@@ -2151,12 +2151,13 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   setControl: (controlId, value) => {
     const state = get();
-    const before = snapshotOf(state);
     const firstInGroup = state.lastEdit.key !== controlId ||
       Date.now() - state.lastEdit.at > 600;
+    const before = firstInGroup ? snapshotOf(state) : null;
     const target = state.blocks
       .map((block) => ({ block, control: blockControl(block, controlId) }))
       .find((entry) => entry.control);
+    const targetBlockId = target?.block.id;
     const isTypeChange = target?.control?.name === 'type';
     const isLaneTypeChange =
       isTypeChange &&
@@ -2174,55 +2175,57 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       groups: group.groups?.map(updateGroup),
     });
     set({
-      blocks: state.blocks.map((block) => {
-        const updated = {
-          ...block,
-          controls: block.controls.map(apply),
-          groups: block.groups.map(updateGroup),
-          secondLane: block.secondLane
-            ? { ...block.secondLane, controls: block.secondLane.controls.map(apply) }
-            : undefined,
-        };
-        if (
-          !isTypeChange ||
-          block.id !== target?.block.id ||
-          state.connection.mode !== 'demo'
-        ) {
-          return updated;
-        }
-        if (isLaneTypeChange && updated.secondLane) {
-          const nextLane = applyDemoLaneType(updated.secondLane, String(value));
-          return {
-            ...updated,
-            secondLane: nextLane,
-            groups: updated.groups.map((group) =>
-              group.id === nextLane.id
-                ? {
-                    ...group,
-                    controls: group.controls.map((control) => {
-                      if (control.name === 'type') {
-                        return { ...control, value };
+      blocks: targetBlockId
+        ? state.blocks.map((block) => {
+            if (block.id !== targetBlockId) return block;
+            const updated = {
+              ...block,
+              controls: block.controls.map(apply),
+              groups: block.groups.map(updateGroup),
+              secondLane: block.secondLane
+                ? { ...block.secondLane, controls: block.secondLane.controls.map(apply) }
+                : undefined,
+            };
+            if (
+              !isTypeChange ||
+              state.connection.mode !== 'demo'
+            ) {
+              return updated;
+            }
+            if (isLaneTypeChange && updated.secondLane) {
+              const nextLane = applyDemoLaneType(updated.secondLane, String(value));
+              return {
+                ...updated,
+                secondLane: nextLane,
+                groups: updated.groups.map((group) =>
+                  group.id === nextLane.id
+                    ? {
+                        ...group,
+                        controls: group.controls.map((control) => {
+                          if (control.name === 'type') {
+                            return { ...control, value };
+                          }
+                          if (control.name === 'model') {
+                            return {
+                              ...control,
+                              value: nextLane.model,
+                              options: nextLane.modelOptions,
+                            };
+                          }
+                          return control;
+                        }),
                       }
-                      if (control.name === 'model') {
-                        return {
-                          ...control,
-                          value: nextLane.model,
-                          options: nextLane.modelOptions,
-                        };
-                      }
-                      return control;
-                    }),
-                  }
-                : group,
-            ),
-          };
-        }
-        return applyDemoBlockType(updated, String(value));
-      }),
-      undoStack: firstInGroup
+                    : group,
+                ),
+              };
+            }
+            return applyDemoBlockType(updated, String(value));
+          })
+        : state.blocks,
+      undoStack: before
         ? [...state.undoStack, before].slice(-40)
         : state.undoStack,
-      redoStack: firstInGroup ? [] : state.redoStack,
+      redoStack: before ? [] : state.redoStack,
       save: { ...state.save, edited: true },
       pending: state.pending.includes(controlId)
         ? state.pending
@@ -2230,9 +2233,11 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       lastEdit: { key: controlId, at: Date.now() },
     });
     window.setTimeout(() => {
-      set((current) => ({
-        pending: current.pending.filter((item) => item !== controlId),
-      }));
+      set((current) =>
+        current.pending.includes(controlId)
+          ? { pending: current.pending.filter((item) => item !== controlId) }
+          : current,
+      );
     }, 240);
     if (get().connection.mode === 'device') {
       const targetControl = target?.control;
@@ -2839,17 +2844,17 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   setMaster: (field, value) => {
     const state = get();
-    const before = snapshotOf(state);
     const previousValue: ConflictValue =
       typeof state.master[field] === 'number' ? (state.master[field] as number) : value;
     const firstInGroup =
       state.lastEdit.key !== `master.${field}` || Date.now() - state.lastEdit.at > 600;
+    const before = firstInGroup ? snapshotOf(state) : null;
     set({
       master: { ...state.master, [field]: value },
-      undoStack: firstInGroup
+      undoStack: before
         ? [...state.undoStack, before].slice(-40)
         : state.undoStack,
-      redoStack: firstInGroup ? [] : state.redoStack,
+      redoStack: before ? [] : state.redoStack,
       save: { ...state.save, edited: true },
       pending: state.pending.includes(`master.${field}`)
         ? state.pending
@@ -2857,9 +2862,11 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       lastEdit: { key: `master.${field}`, at: Date.now() },
     });
     window.setTimeout(() => {
-      set((current) => ({
-        pending: current.pending.filter((item) => item !== `master.${field}`),
-      }));
+      set((current) =>
+        current.pending.includes(`master.${field}`)
+          ? { pending: current.pending.filter((item) => item !== `master.${field}`) }
+          : current,
+      );
     }, 260);
     if (get().connection.mode === 'device') {
       const masterField: MasterField =
@@ -2907,15 +2914,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     }
     if (next === previous) return;
 
-    const before = snapshotOf(state);
     const firstInGroup =
       state.lastEdit.key !== 'master.presetColor' || Date.now() - state.lastEdit.at > 600;
+    const before = firstInGroup ? snapshotOf(state) : null;
     set({
       master: { ...state.master, presetColor: next },
-      undoStack: firstInGroup
+      undoStack: before
         ? [...state.undoStack, before].slice(-40)
         : state.undoStack,
-      redoStack: firstInGroup ? [] : state.redoStack,
+      redoStack: before ? [] : state.redoStack,
       save: { ...state.save, edited: true },
       pending: state.pending.includes('master.presetColor')
         ? state.pending
@@ -2923,9 +2930,11 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       lastEdit: { key: 'master.presetColor', at: Date.now() },
     });
     window.setTimeout(() => {
-      set((current) => ({
-        pending: current.pending.filter((item) => item !== 'master.presetColor'),
-      }));
+      set((current) =>
+        current.pending.includes('master.presetColor')
+          ? { pending: current.pending.filter((item) => item !== 'master.presetColor') }
+          : current,
+      );
     }, 260);
 
     if (state.connection.mode === 'device') {
@@ -3003,18 +3012,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   setEqBand: (index, patch) => {
     const state = get();
-    const before = snapshotOf(state);
     const previousBand = state.eq.find((band) => band.index === index);
     const eqBefore: Record<string, ConflictValue> = {};
     const eqAfter: Record<string, ConflictValue> = {};
     const key = `eq.${index}.${Object.keys(patch).join(',')}`;
     const firstInGroup = state.lastEdit.key !== key || Date.now() - state.lastEdit.at > 600;
+    const before = firstInGroup ? snapshotOf(state) : null;
     set({
       eq: state.eq.map((band) => (band.index === index ? { ...band, ...patch } : band)),
-      undoStack: firstInGroup
+      undoStack: before
         ? [...state.undoStack, before].slice(-40)
         : state.undoStack,
-      redoStack: firstInGroup ? [] : state.redoStack,
+      redoStack: before ? [] : state.redoStack,
       save: { ...state.save, edited: true },
       pending: state.pending.includes(`eq.${index}`)
         ? state.pending
@@ -3022,9 +3031,11 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       lastEdit: { key, at: Date.now() },
     });
     window.setTimeout(() => {
-      set((current) => ({
-        pending: current.pending.filter((item) => item !== `eq.${index}`),
-      }));
+      set((current) =>
+        current.pending.includes(`eq.${index}`)
+          ? { pending: current.pending.filter((item) => item !== `eq.${index}`) }
+          : current,
+      );
     }, 260);
     if (get().connection.mode === 'device') {
       const deviceIndex =
