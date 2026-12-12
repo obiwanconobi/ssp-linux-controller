@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   announceLaunchUpdate,
   compareVersions,
@@ -6,7 +6,12 @@ import {
   findNewerRelease,
   parseLatestRelease,
   parseVersion,
+  resetReleaseCheckCache,
 } from './updates';
+
+beforeEach(() => {
+  resetReleaseCheckCache();
+});
 
 describe('version comparison', () => {
   it('parses release tags with and without a v prefix', () => {
@@ -93,6 +98,14 @@ describe('launch update check', () => {
     const fetchImpl = vi.fn(respond());
     await expect(findNewerRelease('dev', fetchImpl as typeof fetch)).resolves.toBeNull();
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('shares one release request within the cache window', async () => {
+    const fetchImpl = vi.fn(respond());
+    const first = await findNewerRelease('0.7.3', fetchImpl as typeof fetch);
+    const second = await findNewerRelease('0.7.3', fetchImpl as typeof fetch);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(second).toEqual(first);
   });
 
   it('stays silent when the check fails', async () => {

@@ -147,22 +147,45 @@ export const fetchLatestRelease = async (
   }
 };
 
+const RELEASE_CACHE_MS = 5 * 60 * 1000;
+let releaseCheck:
+  | { appVersion: string; at: number; promise: Promise<LatestRelease | null> }
+  | null = null;
+
+/** Test-only: drop the shared release check so a test starts clean. */
+export const resetReleaseCheckCache = (): void => {
+  releaseCheck = null;
+};
+
 /**
  * Compare the installed build with the latest published release. Returns the
  * release only when it is newer than the installed version. Launch checks are
  * background work, so failures and unparsable installed versions stay silent.
+ * Concurrent callers (launch + About) share one request for five minutes.
  */
 export const findNewerRelease = async (
   appVersion: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<LatestRelease | null> => {
   if (!parseVersion(appVersion)) return null;
-  try {
-    const latest = await fetchLatestRelease(fetchImpl);
-    return compareVersions(latest.version, appVersion) === 1 ? latest : null;
-  } catch {
-    return null;
+  const now = Date.now();
+  if (
+    releaseCheck &&
+    releaseCheck.appVersion === appVersion &&
+    now - releaseCheck.at < RELEASE_CACHE_MS
+  ) {
+    return releaseCheck.promise;
   }
+  const promise = (async () => {
+    try {
+      const latest = await fetchLatestRelease(fetchImpl);
+      return compareVersions(latest.version, appVersion) === 1 ? latest : null;
+    } catch {
+      return null;
+    }
+  })();
+  releaseCheck = { appVersion, at: now, promise };
+  return promise;
 };
 
 interface LaunchUpdateOptions {
@@ -188,18 +211,19 @@ export const announceLaunchUpdate = async ({
   fetchImpl = fetch,
   retryMs = 400,
 }: LaunchUpdateOptions): Promise<void> => {
-  const releasePromise = findNewerRelease(appVersion, fetchImpl);
   await ready;
-  const release = await releasePromise;
+  const release = await findNewerRelease(appVersion, fetchImpl);
   if (!release) return;
   const message = `StompStation v${release.version} is available — Settings → About`;
   await new Promise<void>((resolve) => {
+    let attempts = 0;
     const show = () => {
-      if (toastVisible()) {
+      if (toastVisible() && attempts < 10) {
+        attempts += 1;
         setTimeout(show, retryMs);
         return;
       }
-      notify(message, 'neutral');
+      if (!toastVisible()) notify(message, 'neutral');
       resolve();
     };
     show();
