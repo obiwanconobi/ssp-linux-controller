@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { DeviceConflictBar } from './components/app/DeviceConflictBar';
+import { LazyBoundary } from './components/app/LazyBoundary';
 import { NavTabs } from './components/app/NavTabs';
 import { TitleBar } from './components/app/TitleBar';
 import { Toasts } from './components/app/Toasts';
@@ -119,6 +120,13 @@ export const App = () => {
   const presetCurrent = useAppStore((state) => state.preset.current);
   const blockCount = useAppStore((state) => state.blocks.length);
   const hasUploads = useAppStore((state) => state.uploads.length > 0);
+  const connectionOpen = useAppStore((state) => state.connectionOpen);
+  const commandOpen = useAppStore((state) => state.commandOpen);
+  const presetDrawerOpen = useAppStore((state) => state.presetDrawerOpen);
+  const activityOpen = useAppStore((state) => state.activityOpen);
+  const midiControllersOpen = useAppStore((state) => state.midiControllersOpen);
+  const midiPcOpen = useAppStore((state) => state.midiPcOpen);
+  const shortcutsOpen = useAppStore((state) => state.shortcutsOpen);
 
   useEffect(() => {
     document.title = `${presetCurrent || 'StompStation'} — StompStation`;
@@ -479,15 +487,17 @@ export const App = () => {
       {view !== 'stage' && <StatusBar />}
 
       <TunerDeck />
-      <Suspense fallback={null}>
-        <PresetDrawer />
-        <CommandPalette />
-        <ConnectionSheet />
-        <ActivityDrawer />
-        <MidiControllersDrawer />
-        <MidiPcDialog />
-        <ShortcutsDialog />
-      </Suspense>
+      <LazyBoundary>
+        <Suspense fallback={null}>
+          {presetDrawerOpen && <PresetDrawer />}
+          {commandOpen && <CommandPalette />}
+          {connectionOpen && <ConnectionSheet />}
+          {activityOpen && <ActivityDrawer />}
+          {midiControllersOpen && <MidiControllersDrawer />}
+          {midiPcOpen && <MidiPcDialog />}
+          {shortcutsOpen && <ShortcutsDialog />}
+        </Suspense>
+      </LazyBoundary>
       <Toasts />
 
       <div className="sr-only" aria-live="polite">

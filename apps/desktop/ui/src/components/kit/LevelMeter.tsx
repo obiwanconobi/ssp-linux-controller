@@ -34,20 +34,26 @@ export const LevelMeter = ({ input, output, active = true, compact = false }: Le
 
   useEffect(() => {
     let frame = 0;
-    let peakValues = [0, 0, 0, 0];
+    const peakValues = [0, 0, 0, 0];
     let last = 0;
+    const paint = () => {
+      levelsRef.current.forEach((base, index) => {
+        const level = Math.max(-60, Math.min(0, base));
+        const percent = toPercent(level);
+        peakValues[index] = Math.max(percent, peakValues[index] - 0.55);
+        if (bars.current[index]) bars.current[index]!.style.setProperty('--level', `${percent}%`);
+        if (peaks.current[index]) peaks.current[index]!.style.setProperty('--peak', `${peakValues[index]}%`);
+        if (values.current[index]) values.current[index]!.textContent = formatDb(level);
+      });
+    };
+    if (!active) {
+      paint();
+      return;
+    }
     const tick = (time: number) => {
       if (time - last > 55) {
         last = time;
-        levelsRef.current.forEach((base, index) => {
-          const wobble = active ? (Math.random() - 0.5) * 2.2 : 0;
-          const level = Math.max(-60, Math.min(0, base + wobble));
-          const percent = toPercent(level);
-          peakValues[index] = Math.max(percent, peakValues[index] - 0.55);
-          if (bars.current[index]) bars.current[index]!.style.setProperty('--level', `${percent}%`);
-          if (peaks.current[index]) peaks.current[index]!.style.setProperty('--peak', `${peakValues[index]}%`);
-          if (values.current[index]) values.current[index]!.textContent = formatDb(level);
-        });
+        paint();
       }
       frame = requestAnimationFrame(tick);
     };

@@ -719,6 +719,8 @@ let lastExternalSignature = '';
 let lastDeviceSnapshot: RustSnapshot | null = null;
 /** Invalidates a refresh that resolves after the connection identity changed. */
 let connectionGeneration = 0;
+/** Highest device revision observed on an event, even while connecting. */
+let maxSeenSnapshotRevision = 0;
 /** Coalesces concurrent refreshes; full requests wait for a normal one. */
 let refreshInFlight: Promise<void> | null = null;
 let refreshInFlightFull = false;
@@ -731,8 +733,23 @@ let refreshInFlightFull = false;
  */
 function invalidateDeviceSession(): void {
   connectionGeneration += 1;
+  maxSeenSnapshotRevision = 0;
   refreshInFlight = null;
   refreshInFlightFull = false;
+}
+
+/**
+ * A connect/restore maps the reply snapshot after the actor may already have
+ * emitted a newer revision. Reconcile once the connect state has landed.
+ */
+function reconcileAfterConnect(appliedRevision: number): void {
+  if (maxSeenSnapshotRevision <= appliedRevision) return;
+  window.setTimeout(() => {
+    const state = useAppStore.getState();
+    if (state.connection.mode === 'device' && state.connection.connected) {
+      void state.refreshDevice(true);
+    }
+  }, 0);
 }
 
 const pendingBlockWrites = new Map<string, { on: boolean; until: number }>();
@@ -3969,6 +3986,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           lastSaved: now(),
         },
       }));
+      reconcileAfterConnect(snapshot.revision);
       if (password && mapped.connection.requiresPassword && mapped.connection.authenticated) {
         const remember = rememberPassword !== false;
         void (remember
@@ -4082,6 +4100,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           lastSaved: now(),
         },
       }));
+      reconcileAfterConnect(snapshot.revision);
       if (password && mapped.connection.requiresPassword && mapped.connection.authenticated) {
         const remember = rememberPassword !== false;
         void (remember
@@ -4322,6 +4341,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           lastSaved: now(),
         },
       }));
+      reconcileAfterConnect(snapshot.revision);
       get().addActivity(
         locked ? 'Device locked' : 'Session restored',
         locked
@@ -4359,6 +4379,12 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         if (generation !== connectionGeneration) return;
         const latest = get();
         if (latest.connection.mode !== 'device') return;
+        if (
+          latest.lastAppliedRevision != null &&
+          snapshot.revision < latest.lastAppliedRevision
+        ) {
+          return;
+        }
         lastDeviceSnapshot = snapshot;
         const info: ConnectionInfo = {
           address: latest.connection.address,
@@ -4525,6 +4551,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
 
   applyDeviceSnapshot: (snapshot) => {
     const state = get();
+    maxSeenSnapshotRevision = Math.max(maxSeenSnapshotRevision, snapshot.revision);
     if (state.connection.mode !== 'device' || state.connection.connecting) return;
     // A snapshot read before a recent write must not rewind the board.
     if (snapshot.revision < state.save.revision) return;
