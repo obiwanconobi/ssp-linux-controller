@@ -40,3 +40,6 @@ docs/Brave.zip
 
 # Incident evidence is part of the tracked fixture even though logs are ignored
 !fixtures/incidents/**/*.log
+
+# UI performance harness: derived from fixtures/snapshots at run time
+apps/desktop/ui/src/perf/fixture.generated.ts
