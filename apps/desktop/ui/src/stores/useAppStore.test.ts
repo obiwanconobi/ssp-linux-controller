@@ -573,7 +573,9 @@ describe('device connection integration', () => {
     client.refresh.mockRejectedValueOnce(new Error('socket closed'));
     // A successful reconnect forces a new actor revision (Task 3), so the
     // refresh reply that restores the connection carries a bumped revision.
-    client.refresh.mockResolvedValue({
+    // One-shot: `vi.clearAllMocks` clears calls, not implementations, so a
+    // persistent value here would leak into every later refresh test.
+    client.refresh.mockResolvedValueOnce({
       ...fixture.snapshot,
       revision: fixture.snapshot.revision + 1,
     });
@@ -598,6 +600,10 @@ describe('device connection integration', () => {
     expect(useAppStore.getState().connection.connected).toBe(true);
     expect(useAppStore.getState().connection.autoSearch).toBe('idle');
     expect(client.autoConnect).not.toHaveBeenCalled();
+
+    // The one-shot reply is consumed; later tests must fall back to the
+    // default fixture refresh again.
+    await expect(client.refresh()).resolves.toBe(fixture.snapshot);
   });
 
   it('adopts the live Rust session instead of rediscovering after a WebView reload', async () => {
@@ -685,6 +691,36 @@ describe('device connection integration', () => {
       expect(client.setPreset).toHaveBeenCalledWith(preset.names[index]),
     );
     await vi.waitFor(() => expect(client.refresh).toHaveBeenCalled());
+  });
+
+  it('rolls back an optimistic revision when a preset load fails', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const previousRevision = useAppStore.getState().save.revision;
+    const preset = useAppStore.getState().preset;
+    const index = preset.names.findIndex((name) => name.trim().length > 0);
+    expect(index).toBeGreaterThanOrEqual(0);
+    client.setPreset.mockRejectedValueOnce(new Error('preset load failed'));
+
+    useAppStore.getState().setPreset(index);
+    // The optimistic bump happens synchronously, before the write settles.
+    expect(useAppStore.getState().save.revision).toBe(previousRevision + 1);
+    await vi.waitFor(() =>
+      expect(useAppStore.getState().save.revision).toBe(previousRevision),
+    );
+
+    // The actor's next revision now carries a real board change and must not
+    // be rejected by `snapshot.revision < save.revision`.
+    const changed = structuredClone(fixture.snapshot);
+    changed.revision = previousRevision + 1;
+    changed.preset.current = useAppStore.getState().preset.current;
+    changed.master.volume = {
+      ...changed.master.volume!,
+      value: 45,
+    };
+    useAppStore.getState().applyDeviceSnapshot(changed);
+
+    expect(useAppStore.getState().master.volume).toBe(45);
+    expect(useAppStore.getState().save.revision).toBe(previousRevision + 1);
   });
 
   it('loads a default PNAM model and its parameter controls after a type change', async () => {

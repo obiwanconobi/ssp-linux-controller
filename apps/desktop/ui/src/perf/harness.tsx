@@ -131,6 +131,7 @@ const bootFromFixture = () => {
       error: undefined,
       authError: undefined,
     },
+    lastAppliedRevision: fixtureSnapshot.revision,
     save: {
       ...state.save,
       edited: false,

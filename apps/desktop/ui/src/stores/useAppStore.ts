@@ -146,6 +146,12 @@ interface AppStore {
   tuner: TunerState;
   connection: ConnectionState;
   save: SaveState;
+  /**
+   * Actor revision of the last snapshot fully applied to the store. Unlike
+   * `save.revision` it is never written optimistically, so it is the only
+   * safe early-out key.
+   */
+  lastAppliedRevision: number | null;
   theme: ThemeId;
   density: Density;
   motion: Motion;
@@ -1174,6 +1180,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
   toast: null,
   appVersion: '',
   lastEdit: { key: '', at: 0 },
+  lastAppliedRevision: null,
 
   setView: (view) => {
     // Amp room is a desktop visualisation; phones edit the amp block in the
@@ -1200,13 +1207,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     pendingInputWrites.clear();
     pendingDeviceWrites.clear();
     recentLocalBlockWrites.clear();
+    // Optimistically bump the revision so a poll cannot rewind the board
+    // while the preset load is in flight. Remember the previous value so a
+    // failed load can roll it back instead of leaving the store ahead of the
+    // actor (which would let the stale guard drop a later real change).
+    const previousRevision = get().save.revision;
     set({
       preset: { ...preset, current: name, index, recent },
       mobileBoardPane: 'chain',
       conflicts: [],
       deviceUndoStack: [],
       deviceRedoStack: [],
-      save: { ...get().save, edited: false, revision: get().save.revision + 1 },
+      save: { ...get().save, edited: false, revision: previousRevision + 1 },
     });
     get().addActivity('Preset loaded', `${name} · slot ${index + 1}`, 'neutral');
     get().notify(`Loaded ${name}`, 'good');
@@ -1220,7 +1232,15 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           // The write only updates the preset node. Force a fresh browse so the
           // new router/chain tree arrives without waiting for the 2 s poll.
           .then(() => get().refreshDevice(true))
-          .catch((error) => get().notify(ipcErrorMessage(error), 'bad'));
+          .catch((error) => {
+            const state = get();
+            // Roll back only if no newer optimistic bump superseded this one;
+            // otherwise the newer load owns the current revision.
+            if (state.save.revision === previousRevision + 1) {
+              set({ save: { ...state.save, revision: previousRevision } });
+            }
+            get().notify(ipcErrorMessage(error), 'bad');
+          });
       })();
     }
   },
@@ -3662,6 +3682,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     const boot = demoBoot();
     set((state) => ({
       ...boot,
+      lastAppliedRevision: null,
       conflicts: [],
       deviceUndoStack: [],
       deviceRedoStack: [],
@@ -3756,6 +3777,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           authError,
         },
         connectionOpen: false,
+        lastAppliedRevision: snapshot.revision,
         save: {
           ...state.save,
           edited: false,
@@ -3866,6 +3888,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           authError,
         },
         connectionOpen: false,
+        lastAppliedRevision: snapshot.revision,
         save: {
           ...state.save,
           edited: false,
@@ -4102,6 +4125,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           authError: undefined,
         },
         connectionOpen: false,
+        lastAppliedRevision: snapshot.revision,
         save: {
           ...state.save,
           edited: false,
@@ -4191,6 +4215,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           .filter((slot) => !slot.path && !slot.fixed)
           .map((slot) => ({ row: slot.row, col: slot.col })),
         selectedBlockId: selected,
+        lastAppliedRevision: snapshot.revision,
         undoStack: [],
         redoStack: [],
         save: {
@@ -4245,10 +4270,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
     if (state.connection.mode !== 'device' || state.connection.connecting) return;
     // A snapshot read before a recent write must not rewind the board.
     if (snapshot.revision < state.save.revision) return;
-    // A meter-only poll or a write reply can repeat the current revision. No
-    // board slice changed, so skip the whole reverse-mapping pass; a full
+    // `save.revision` can drift ahead of the actor: `setPreset` bumps it
+    // optimistically and a failed write leaves it there. The early-out is
+    // therefore keyed on the last snapshot this store actually applied, never
+    // on the optimistic save revision, so a later real change at that revision
+    // is still applied.
+    // A meter-only poll or a write reply can repeat the last applied revision.
+    // No board slice changed, so skip the whole reverse-mapping pass; a full
     // snapshot may still carry fresh meters, which are cheap to apply.
-    if (snapshot.revision === state.save.revision) {
+    if (
+      state.lastAppliedRevision !== null &&
+      snapshot.revision === state.lastAppliedRevision
+    ) {
       lastDeviceSnapshot = snapshot;
       get().applyMeters(snapshot.meters);
       return;
@@ -4528,6 +4561,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         deviceName: snapshot.device_name || current.connection.deviceName,
         firmware: snapshot.firmware || current.connection.firmware,
       },
+      lastAppliedRevision: snapshot.revision,
       save: { ...current.save, revision: snapshot.revision },
     }));
 
@@ -4566,6 +4600,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       tauriClient.disconnect().catch((error) => get().notify(ipcErrorMessage(error), 'bad'));
     }
     set((current) => ({
+      lastAppliedRevision: null,
       conflicts: [],
       deviceUndoStack: [],
       deviceRedoStack: [],

@@ -60,6 +60,37 @@ describe('meters and unchanged revisions', () => {
     expect(after.save).toBe(before.save);
   });
 
+  it('applies a board change when save.revision ran ahead optimistically', () => {
+    // Apply a known baseline revision so the last-applied revision is
+    // independent of what the previous test left behind.
+    const baseRevision = 1000;
+    useAppStore
+      .getState()
+      .applyDeviceSnapshot({ ...fixture.snapshot, revision: baseRevision });
+    expect(useAppStore.getState().save.revision).toBe(baseRevision);
+
+    // `setPreset` advances save.revision optimistically before the write and
+    // does not roll it back if that write fails.
+    useAppStore.setState((state) => ({
+      save: { ...state.save, revision: baseRevision + 1 },
+    }));
+
+    const volume = fixture.snapshot.master.volume?.value ?? 0;
+    useAppStore.getState().applyDeviceSnapshot({
+      ...fixture.snapshot,
+      revision: baseRevision + 1,
+      master: {
+        ...fixture.snapshot.master,
+        volume: fixture.snapshot.master.volume
+          ? { ...fixture.snapshot.master.volume, value: volume + 5 }
+          : fixture.snapshot.master.volume,
+      },
+    });
+
+    expect(useAppStore.getState().master.volume).toBe(volume + 5);
+    expect(useAppStore.getState().save.revision).toBe(baseRevision + 1);
+  });
+
   it('still applies changed meters from an unchanged-revision snapshot', () => {
     useAppStore.getState().applyDeviceSnapshot(fixture.snapshot);
     useAppStore
