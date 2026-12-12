@@ -106,6 +106,19 @@ export const App = () => {
         useAppStore.getState().setAppVersion(bootstrap.version);
         useAppStore.getState().setDemoAllowed(bootstrap.demo_allowed);
         const ready = (async () => {
+          if (bootstrap.perf_connection) {
+            // The Rust setup hook already connected to the perf target. Adopt
+            // that actor session instead of starting a second auto-connect;
+            // `restoreDevice` only replays get_snapshot into the store.
+            if (bootstrap.connected && (await useAppStore.getState().restoreDevice())) {
+              return;
+            }
+            // The hook reported a target but the session is gone. Fall back so
+            // the run does not hang silently; the startup markers will show it.
+            useAppStore.getState().setConnectionOpen(true);
+            await useAppStore.getState().connectAuto();
+            return;
+          }
           if (bootstrap.demo_allowed) {
             useAppStore.getState().connectDemo();
             // connectDemo posts its toast after 450 ms; let it land first.

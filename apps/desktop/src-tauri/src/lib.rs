@@ -7,6 +7,59 @@ mod tone3000;
 
 use state::AppState;
 
+/// Values accepted by the opt-in test-hook environment variables.
+fn truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn env_truthy(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| truthy(&value))
+        .unwrap_or(false)
+}
+
+/// `STOMPSTATION_PERF_LOG` enables startup marker lines on stderr. Inert when
+/// unset, so shipping behaviour is unchanged.
+pub(crate) fn perf_log_enabled() -> bool {
+    env_truthy("STOMPSTATION_PERF_LOG")
+}
+
+/// `STOMPSTATION_READONLY` rejects every actor write command. Only the
+/// hardware read-only harness sets it; it is inert otherwise.
+pub(crate) fn perf_readonly_enabled() -> bool {
+    env_truthy("STOMPSTATION_READONLY")
+}
+
+/// `STOMPSTATION_NO_DEVICE` makes auto-connect fail immediately instead of
+/// probing mDNS/USB/BLE. The S1 perf scenario sets it so a pedal attached to
+/// the measurement host is never touched. Inert when unset.
+pub(crate) fn perf_no_device_enabled() -> bool {
+    env_truthy("STOMPSTATION_NO_DEVICE")
+}
+
+/// `STOMPSTATION_CONNECT` makes the Rust side own the only device session.
+pub(crate) fn perf_connect_target() -> Option<String> {
+    std::env::var("STOMPSTATION_CONNECT")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// Write a machine-readable startup marker with a wall-clock timestamp.
+pub(crate) fn perf_log(marker: &str) {
+    if !perf_log_enabled() {
+        return;
+    }
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    eprintln!("perf:{marker} ts_ms={ts_ms}");
+}
+
 #[cfg(target_os = "android")]
 fn init_android_certificate_verifier() {
     use jni::{objects::JObject, JavaVM};
@@ -68,6 +121,34 @@ pub fn run() {
                 match window.url() {
                     Ok(url) => eprintln!("StompStation window URL: {url}"),
                     Err(error) => eprintln!("StompStation window URL unavailable: {error}"),
+                }
+            }
+            // Startup timing marker: the window exists and the webview is being
+            // loaded. Emitted before the perf connect so the marker order is
+            // window-ready -> first-snapshot -> bootstrap-complete.
+            perf_log("window-ready");
+            if let Some(address) = perf_connect_target() {
+                // The perf hook owns the session; the UI adopts it through the
+                // bootstrap `perf_connection` flag instead of auto-connecting.
+                // Connect synchronously so the bootstrap response already
+                // reports `connected: true`.
+                let actor = state.actor.clone();
+                match tauri::async_runtime::block_on(actor.call(|reply| {
+                    crate::actor::ActorCommand::Connect {
+                        address: address.clone(),
+                        password: None,
+                        reply,
+                    }
+                })) {
+                    Ok(info) => {
+                        eprintln!(
+                            "perf:connect-ok address={} firmware={}",
+                            info.address, info.firmware
+                        );
+                    }
+                    Err(error) => {
+                        eprintln!("perf:connect-error message={}", error.message);
+                    }
                 }
             }
             Ok(())
@@ -154,4 +235,19 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running StompStation");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truthy;
+
+    #[test]
+    fn perf_env_truthy_accepts_documented_values() {
+        for value in ["1", "true", "TRUE", "yes", "on", " 1 "] {
+            assert!(truthy(value), "{value} should enable the hook");
+        }
+        for value in ["", "0", "false", "no", "off", "2"] {
+            assert!(!truthy(value), "{value} should not enable the hook");
+        }
+    }
 }

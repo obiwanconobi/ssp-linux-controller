@@ -480,6 +480,8 @@ export interface Bootstrap {
   platform: string;
   connected: boolean;
   demo_allowed: boolean;
+  /** The Rust perf hook (`STOMPSTATION_CONNECT`) already owns the session. */
+  perf_connection?: boolean;
   transports: string[];
   serial_ports: PortInfo[];
 }

@@ -374,6 +374,7 @@ impl ActorHandle {
             reconnect_attempts: 0,
             consecutive_errors: 0,
             last_error: None,
+            perf_first_snapshot_logged: !crate::perf_log_enabled(),
         };
 
         thread::Builder::new()
@@ -429,6 +430,14 @@ impl ActorHandle {
     {
         let (reply, response) = oneshot::channel();
         let command = build(reply);
+        // Hardware read-only harness guard: refuse every write path before it
+        // reaches the actor. Inert unless the opt-in env var is set.
+        if command.is_write() && crate::perf_readonly_enabled() {
+            crate::perf_log("readonly-blocked");
+            return Err(IpcError::internal(
+                "STOMPSTATION_READONLY is set; device write commands are disabled",
+            ));
+        }
         let write = command.is_write();
         let _pending = write.then(|| {
             self.pending_writes.fetch_add(1, Ordering::SeqCst);
@@ -576,6 +585,9 @@ struct Actor {
     reconnect_attempts: u32,
     consecutive_errors: u8,
     last_error: Option<String>,
+    /// Set once the perf startup marker has been emitted. Starts as `true`
+    /// when `STOMPSTATION_PERF_LOG` is unset, so the hook is inert.
+    perf_first_snapshot_logged: bool,
 }
 
 impl Actor {
@@ -1043,6 +1055,12 @@ impl Actor {
         if let (Some(info), true) = (self.last_info.clone(), self.device.is_some()) {
             return Ok(info);
         }
+        if crate::perf_no_device_enabled() {
+            let message = "No device search performed (STOMPSTATION_NO_DEVICE=1).".to_string();
+            self.last_error = Some(message.clone());
+            self.emit_status();
+            return Err(IpcError::no_device(message));
+        }
         self.last_target = None;
         self.last_password = None;
         self.last_info = None;
@@ -1236,6 +1254,10 @@ impl Actor {
         self.poll_resume_at = Instant::now();
         if let Some(device) = self.device.as_ref() {
             self.emit_snapshot(device.state());
+        }
+        if !self.perf_first_snapshot_logged {
+            crate::perf_log("first-snapshot");
+            self.perf_first_snapshot_logged = true;
         }
         self.emit_status();
     }
@@ -1975,6 +1997,84 @@ impl Actor {
 }
 
 #[cfg(test)]
+mod write_classification_tests {
+    use super::ActorCommand;
+    use stomp_upload::UploadKind;
+    use tokio::sync::oneshot;
+
+    fn reply<T>() -> oneshot::Sender<crate::error::IpcResult<T>> {
+        oneshot::channel().0
+    }
+
+    #[test]
+    fn read_only_commands_are_not_writes() {
+        let commands = [
+            ActorCommand::Snapshot { reply: reply() },
+            ActorCommand::Refresh { reply: reply() },
+            ActorCommand::Diagnostics { reply: reply() },
+            ActorCommand::WifiStatus { reply: reply() },
+            ActorCommand::TunerPoll { reply: reply() },
+            ActorCommand::PreflightUpload {
+                kind: UploadKind::Nam,
+                file_path: "/tmp/x.nam".into(),
+                target: "root\\nam_amp".into(),
+                slot: None,
+                reply: reply(),
+            },
+        ];
+        for command in commands {
+            assert!(!command.is_write(), "read command classified as a write");
+        }
+    }
+
+    #[test]
+    fn mutating_commands_are_writes() {
+        let commands = [
+            ActorCommand::SetValue {
+                path: "root\\app\\amp\\gain".into(),
+                value: serde_json::json!(1.0),
+                reply: reply(),
+            },
+            ActorCommand::SavePreset {
+                name: None,
+                reply: reply(),
+            },
+            ActorCommand::DownloadListItem {
+                id: "x".into(),
+                list_path: "root\\nam_amp".into(),
+                index: 0,
+                destination: "/tmp/x.nam".into(),
+                overwrite: false,
+                reply: reply(),
+            },
+            ActorCommand::ExportPreset {
+                index: 0,
+                destination: "/tmp/x.pst".into(),
+                overwrite: false,
+                reply: reply(),
+            },
+            ActorCommand::ImportPresetBundle {
+                bundle_path: "/tmp/x.zip".into(),
+                target_slot: 0,
+                overwrite_preset: false,
+                overwrite_dependencies: false,
+                reply: reply(),
+            },
+            ActorCommand::DeleteListItem {
+                list_path: "root\\nam_amp".into(),
+                index: 0,
+                reply: reply(),
+            },
+            ActorCommand::TunerOpen { reply: reply() },
+            ActorCommand::FactoryReset { reply: reply() },
+        ];
+        for command in commands {
+            assert!(command.is_write(), "mutating command classified as read");
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use stomp_protocol::command;
@@ -2561,6 +2661,7 @@ mod tests {
             reconnect_attempts: 0,
             consecutive_errors: 0,
             last_error: None,
+            perf_first_snapshot_logged: true,
         }
     }
 

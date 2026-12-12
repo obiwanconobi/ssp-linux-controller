@@ -43,3 +43,6 @@ docs/Brave.zip
 
 # UI performance harness: derived from fixtures/snapshots at run time
 apps/desktop/ui/src/perf/fixture.generated.ts
+
+# Desktop perf harness output (host-tagged, noisy, not a baseline)
+scripts/perf/results/

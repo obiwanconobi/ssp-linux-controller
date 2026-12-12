@@ -27,6 +27,9 @@ pub struct Bootstrap {
     pub platform: String,
     pub connected: bool,
     pub demo_allowed: bool,
+    /// Set when `STOMPSTATION_CONNECT` made the Rust setup hook own the device
+    /// session. The UI then adopts that session instead of auto-connecting.
+    pub perf_connection: bool,
     pub transports: Vec<String>,
     pub serial_ports: Vec<SerialPort>,
 }
@@ -124,12 +127,13 @@ pub fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Bootstrap {
     let ports = stomp_transport::list_serial_ports();
     let connected = state.is_connected();
     let demo_allowed = state.demo_allowed.load(std::sync::atomic::Ordering::SeqCst);
-    Bootstrap {
+    let bootstrap = Bootstrap {
         product: "StompStation PRO".to_string(),
         version: app.package_info().version.to_string(),
         platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         connected,
         demo_allowed,
+        perf_connection: crate::perf_connect_target().is_some(),
         transports: vec![
             "Wi-Fi".to_string(),
             "USB".to_string(),
@@ -145,7 +149,9 @@ pub fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Bootstrap {
                 product_id: port.product_id,
             })
             .collect(),
-    }
+    };
+    crate::perf_log("bootstrap-complete");
+    bootstrap
 }
 
 #[tauri::command]

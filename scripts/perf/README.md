@@ -1,0 +1,183 @@
+# Desktop performance harness
+
+Two complementary harnesses measure the frontend and the packaged desktop app:
+
+| Script | Measures |
+| --- | --- |
+| `run-ui.mjs` (+ `prepare-ui-fixture.mjs`) | Browser-side React/store work against replayed snapshots (long tasks, commits, DOM nodes, heap). |
+| `run-desktop.sh` (+ `sample-proc.py`) | The real Tauri/WebKitGTK release process: startup markers, RSS/PSS, CPU, FDs, threads, context switches, TCP bytes. |
+
+Both are development tools. The test hooks they rely on are inert unless their
+environment variable is set; shipping behaviour does not change.
+
+## Quick start
+
+```bash
+# `custom-protocol` embeds the built UI; without it Tauri loads the Vite dev URL.
+pnpm --dir apps/desktop/ui build
+cargo build --release --features custom-protocol -p stompstation-desktop
+cargo build --release -p stomp-sim
+
+python3 scripts/perf/sample-proc.py --self-test
+scripts/perf/run-desktop.sh --scenario s1 --duration-ms 10000
+scripts/perf/run-desktop.sh --scenario s2 --duration-ms 60000
+scripts/perf/run-desktop.sh --scenario s3 --short        # 60 s instead of 600 s
+```
+
+Results land in `scripts/perf/results/` as `<label>-<UTC timestamp>.json` with
+the raw samples next to it as `.jsonl`, plus the app's stderr as `.log`.
+`scripts/perf/results/` is git-ignored; commit a copy under `scripts/perf/baseline/`
+when a host-tagged baseline is wanted.
+
+## Scenarios
+
+| ID | Scenario | Target | Default duration |
+| --- | --- | --- | --- |
+| `s1` | Cold start, no device (connection sheet; hardware probing disabled) | none | 10 s |
+| `s2` | Cold start, simulator auto-connect over TCP | `tcp:127.0.0.1:45678` | 60 s |
+| `s3` | Idle connected | `tcp:127.0.0.1:45678` | 600 s (`--short`: 60 s) |
+| `s11` | Hardware read-only (internal; used by `run-hardware-readonly.sh`) | caller-supplied | 600 s |
+
+`run-desktop.sh` starts `target/release/stomp-sim` when the scenario needs it
+(and reuses a simulator already listening on the port). Upload/export/download
+and chaos scenarios belong to the network/memory plan and are not implemented
+here.
+
+Mutating scenario names (containing `upload`, `save`, `write`, `import`, or
+`delete`) are refused unless the target host is `127.0.0.1`.
+
+## Display selection
+
+The runner prefers an isolated virtual display, then the current desktop:
+
+1. `xvfb-run` if installed (recorded as `display.mode: "xvfb-run"`).
+2. `Xvfb` if installed but `xvfb-run` is not: the runner starts it itself
+   (`display.mode: "xvfb"`).
+3. The existing `DISPLAY`, for example a Wayland session's XWayland `:0`
+   (`display.mode: "existing"`).
+4. Otherwise the run fails with a clear message; there is no silent skip.
+
+Mode 3 shares the developer's desktop, so measurements are noisier. The result
+JSON records `display.shared_desktop`, `display.noisy`, and a host tag
+(`host.tag`, e.g. `cachyos/live-desktop/linux`) so those runs are never
+mistaken for isolated baselines.
+
+## Test hooks
+
+| Variable | Effect when set | When unset |
+| --- | --- | --- |
+| `STOMPSTATION_PERF_LOG=1` | Logs `perf:window-ready`, `perf:first-snapshot`, `perf:bootstrap-complete`, `perf:connect-ok`/`perf:connect-error` with epoch-ms timestamps to stderr. | No marker output. |
+| `STOMPSTATION_CONNECT=<address>` | The Rust setup hook connects once, before the webview bootstraps. `get_bootstrap` returns `perf_connection: true`; the UI adopts the session with `restoreDevice()` and skips its own auto-connect, so there is exactly one device session. | The UI auto-connects as before. |
+| `STOMPSTATION_NO_DEVICE=1` | Auto-connect fails immediately instead of probing mDNS/USB/BLE. S1 sets it so a pedal attached to the measurement host is never touched (discovery timing is therefore not part of S1; the cold start and connection sheet still are). | Auto-connect searches as before. |
+| `STOMPSTATION_READONLY=1` | Every actor write command is rejected before reaching the device and `perf:readonly-blocked` is logged. | Writes behave normally. |
+
+`STOMPSTATION_READONLY` is only used by `run-hardware-readonly.sh`. The wrapper
+also verifies the release binary contains that guard string before launching.
+
+## `sample-proc.py`
+
+```bash
+python3 scripts/perf/sample-proc.py \
+  --pid <pid> --duration-ms 60000 --interval-ms 1000 --out run.jsonl
+python3 scripts/perf/sample-proc.py --self-test
+```
+
+The sampler follows the root pid and all descendants (walking `/proc` for
+`PPid`), so shells and `xvfb-run` wrappers are measured as a whole. One JSON
+object is written per sample with exactly these keys:
+
+```json
+{"ts_ms":0,"rss_kb":0,"pss_kb":null,"cpu_ticks":0,"children":0,"fds":0,"threads":0,"ctx_switches":0,"net_rx_bytes":0,"net_tx_bytes":0}
+```
+
+| Field | Source |
+| --- | --- |
+| `ts_ms` | Milliseconds since sampling began. |
+| `rss_kb` | Sum of `/proc/<pid>/statm` resident pages for the tree. |
+| `pss_kb` | Sum of `Pss:` from `/proc/<pid>/smaps_rollup`; `null` when unreadable. |
+| `cpu_ticks` | Tree `utime + stime` in `sysconf(_SC_CLK_TCK)` ticks. |
+| `children` | Descendant processes, excluding the root. |
+| `fds` | Sum of `len(/proc/<pid>/fd)`. |
+| `threads` | Tree thread count from `/proc/<pid>/stat`. |
+| `ctx_switches` | Voluntary + involuntary context switches from `/proc/<pid>/status`. |
+| `net_rx_bytes` / `net_tx_bytes` | Cumulative TCP bytes on sockets owned by the tree, parsed from `ss -tinp`; both `null` when `ss` is unavailable. |
+
+CPU percentage in the result JSON is derived as
+`(last cpu_ticks - first cpu_ticks) / CLK_TCK / sampled seconds * 100`, i.e.
+percent of one core. Network bytes are cumulative per open socket, so they dip
+when sockets close; use them for direction/volume, not as a monotonic counter.
+
+## Result JSON
+
+`run-desktop.sh` writes `stompstation.perf.desktop/1`:
+
+```json
+{
+  "schema": "stompstation.perf.desktop/1",
+  "scenario": "s2",
+  "description": "cold start, simulator auto-connect over TCP",
+  "status": "ok",
+  "duration_ms": 60000,
+  "target": "tcp:127.0.0.1:45678",
+  "simulator": true,
+  "device_search": "enabled",
+  "display": {"mode": "existing", "value": ":0", "shared_desktop": true, "noisy": true},
+  "host": {"hostname": "...", "tag": "host/live-desktop/linux", "os": "...", "kernel": "...", "cpu_model": "...", "load_average_1m_5m_15m": [1, 1, 1]},
+  "build": {"binary": "...", "git_sha": "...", "git_dirty": false, "binary_size": 123},
+  "startup": {
+    "spawn_epoch_ms": 0,
+    "markers": {
+      "window-ready": {"epoch_ms": 0, "offset_ms": 120},
+      "first-snapshot": {"epoch_ms": 0, "offset_ms": 340},
+      "bootstrap-complete": {"epoch_ms": 0, "offset_ms": 360}
+    },
+    "connect": {"address": "tcp:127.0.0.1:45678", "firmware": "2.4.4"}
+  },
+  "samples": {"count": 61, "jsonl": "s2-....jsonl", "start_ts_ms": 0, "end_ts_ms": 60000},
+  "summary": {
+    "rss_kb": {"min": 0, "max": 0, "median": 0, "mean": 0, "first": 0, "last": 0},
+    "cpu_ticks": {"min": 0, "max": 0, "median": 0, "mean": 0, "first": 0, "last": 0},
+    "cpu_percent_one_core": 0,
+    "cpu_percent_of_machine": 0,
+    "sample_duration_ms": 60000
+  },
+  "app_log": "s2-....log",
+  "exit": "SIGTERM"
+}
+```
+
+The same `summary` block carries `pss_kb`, `children`, `fds`, `threads`,
+`ctx_switches`, `net_rx_bytes`, and `net_tx_bytes`. `status` is `failed` and
+the script exits non-zero when a readiness marker never appears, the app dies,
+no samples are written, or (for `s11`) a write is blocked.
+
+## Hardware read-only run
+
+```bash
+scripts/perf/run-hardware-readonly.sh --transport wifi --target 192.168.1.50:80 --duration-ms 600000
+scripts/perf/run-hardware-readonly.sh --transport usb --target /dev/ttyACM0 --duration-ms 600000
+scripts/perf/run-hardware-readonly.sh --transport ble --target AA:BB:CC:DD:EE:FF --duration-ms 600000
+```
+
+Only connect, poll/browse (`get_snapshot`, `refresh`), discovery/scan, and the
+snapshot payload are allowed. The wrapper prints transport, firmware, and the
+policy before launch; the app runs with `STOMPSTATION_READONLY=1`, and any
+`perf:readonly-blocked` marker makes the run exit non-zero. Do not run this
+against hardware unless the engagement explicitly allows a read-only run.
+
+## Interpreting the numbers
+
+- Compare only same-host, same-display-mode runs. A live desktop run and an
+  Xvfb run are not comparable.
+- Treat single runs as directional. CPU at a 1 s interval is coarse; 60 s or
+  longer gives useful medians.
+- `s1` samples after `get_bootstrap` completes with hardware probing disabled
+  (`STOMPSTATION_NO_DEVICE=1`), so it measures cold start plus the connection
+  sheet, not Wi-Fi/USB/BLE discovery. Discovery timing belongs to a run on a
+  host with no pedal attached; on this host the pedal lives at `/dev/ttyACM0`.
+- `s2`/`s3` sample after `perf:first-snapshot`, when the board has rendered.
+- The app's launch update check (GitHub) runs during a cold start, so `s1`/`s2`
+  network bytes include it. Use a longer idle run (`s3`) for steady-state link
+  traffic; the simulator's TCP socket dominates `net_rx_bytes`.
+- Run one scenario at a time: concurrent runs share the simulator port and the
+  desktop session, and would contaminate each other's samples.
