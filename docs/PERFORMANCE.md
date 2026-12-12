@@ -43,14 +43,17 @@ cargo bench -p stomp-protocol --bench nodes -- --sample-size 10
 | Benchmark | Median | What it covers |
 | --- | ---: | --- |
 | `node_get` | 39.3 ns | Normalised-path lookup in a 294-node `IndexMap` |
-| `merge_identical` | 539 ns | `merge` of the unchanged router field map |
-| `merge_changed` | 1.36 µs | `merge` after rotating the router value array (store cloned outside the sample) |
-| `replace_294` | 65.7 µs | `replace_from_pairs` with all 294 browse rows rebuilt (pair clone outside the sample) |
+| `merge_identical` | 1.27 µs | `merge` of the unchanged router field map (store cloned outside the sample) |
+| `merge_changed` | 1.26 µs | `merge` after rotating the router's inner slot list (store cloned outside the sample) |
+| `replace_294` | 67.2 µs | `replace_from_pairs` with all 294 browse rows rebuilt (pair clone outside the sample) |
 
-`merge_changed` and `replace_294` use `iter_batched`, so the fixture clone and
-pair rebuild are setup, not sample time; `merge_identical` reuses one store
-because merging the same fields is idempotent. `node_get` is ~39 ns and
-therefore dominated by `IndexMap` hashing, not by the fixture size.
+`merge_identical`, `merge_changed` and `replace_294` use `iter_batched`, so the
+fixture clone and pair rebuild are setup, not sample time, and both merge
+benches use the same lifecycle so they differ only in the merged value. Merging
+equal and changed fields currently costs the same (both overwrite map entries);
+the split exists to catch a future `merge` that diffs before writing.
+`node_get` is ~39 ns and therefore dominated by `IndexMap` hashing, not by the
+fixture size.
 
 ## Release optimisation level: `"s"` vs `3`
 
@@ -65,10 +68,10 @@ medians move with the setting.
 | `midi_view` | 201.4 µs | 180.8 µs | −10.2% |
 | `capabilities` | 2.06 µs | 1.12 µs | −45.7% |
 | `serialize_snapshot` | 12.2 µs | 5.51 µs | −54.9% |
-| `node_get` | 39.3 ns | 38.7 ns | −1.7% (noise) |
-| `merge_identical` | 539 ns | 401 ns | −25.6% |
-| `merge_changed` | 1.36 µs | 1.11 µs | −18.2% |
-| `replace_294` | 65.7 µs | 49.1 µs | −25.3% |
+| `node_get` | 39.3 ns | 38.1 ns | −3.0% |
+| `merge_identical` | 1.27 µs | 1.27 µs | +0.1% (noise) |
+| `merge_changed` | 1.26 µs | 1.26 µs | −0.1% (noise) |
+| `replace_294` | 67.2 µs | 49.5 µs | −26.4% |
 
 Release binaries (`cargo build --release -p stompstation-desktop -p stomp-cli
 -p stomp-sim`, stripped per profile):
@@ -86,7 +89,8 @@ start, TCP connect, full browse, snapshot build, serialise, write. Median of 7:
 startup (`stomp` with no arguments): 0.65 ms vs 0.71 ms, inside noise.
 
 **Decision: keep `opt-level = "s"`.** CPU improves materially — up to −55% on
-snapshot serialisation and −26% on browse-row replacement — but the desktop
+snapshot serialisation and −26% on browse-row replacement, while node-store
+merges show no measurable opt-level effect — but the desktop
 binary grows 46% (+5.5 MB). The plan gates adoption on staying within a
 release-size budget, and no budget is defined in the repository; Android is a
 shipping target and builds with the same release profile, so its APK would
