@@ -4,6 +4,9 @@ Measured baselines for the performance harness. Numbers are host-tagged and
 always committed with the commit, firmware and fixture that produced them; a
 number without that context is not a baseline.
 
+For the consolidated before/after report across all three plans, see
+[`PERFORMANCE-REPORT.md`](PERFORMANCE-REPORT.md).
+
 ## Microbench baseline
 
 Criterion microbenchmarks over the committed simulator fixtures:
