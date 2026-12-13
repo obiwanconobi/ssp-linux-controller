@@ -124,9 +124,20 @@ pub struct TunerView {
     pub in_tune: bool,
 }
 
+fn available_serial_ports() -> Vec<stomp_transport::PortInfo> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_usb::enumerate_ports()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        stomp_transport::list_serial_ports()
+    }
+}
+
 #[tauri::command]
 pub async fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> IpcResult<Bootstrap> {
-    let ports = tauri::async_runtime::spawn_blocking(stomp_transport::list_serial_ports)
+    let ports = tauri::async_runtime::spawn_blocking(available_serial_ports)
         .await
         .unwrap_or_default();
     let connected = state.is_connected();
@@ -160,7 +171,7 @@ pub async fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> IpcRes
 
 #[tauri::command]
 pub fn list_serial_ports() -> Vec<SerialPort> {
-    stomp_transport::list_serial_ports()
+    available_serial_ports()
         .into_iter()
         .map(|port| SerialPort {
             device: port.device,
@@ -1176,7 +1187,7 @@ pub async fn copy_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Ipc
         lines.push("device: not connected".to_string());
     }
     lines.push("serial ports:".to_string());
-    for port in stomp_transport::list_serial_ports() {
+    for port in available_serial_ports() {
         lines.push(format!(
             "  {}  {}  usb={}  {:?}:{:?}",
             port.device, port.description, port.usb, port.vendor_id, port.product_id

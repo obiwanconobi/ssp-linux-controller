@@ -588,7 +588,7 @@ impl Target {
 
     fn open(&self) -> Device {
         match self {
-            Self::Serial { port, baud } => Device::serial(port.clone(), *baud),
+            Self::Serial { port, baud } => serial_device(port, *baud),
             Self::Tcp { host, port } => Device::tcp(host.clone(), *port),
             Self::Ble { address } => Device::ble(address.clone()),
         }
@@ -600,6 +600,28 @@ impl Target {
             Self::Tcp { host, port } => format!("tcp:{host}:{port}"),
             Self::Ble { address } => format!("ble:{address}"),
         }
+    }
+}
+
+fn serial_device(port: &str, baud: u32) -> Device {
+    #[cfg(target_os = "android")]
+    {
+        Device::new(crate::android_usb::AndroidSerialTransport::new(port, baud))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Device::serial(port, baud)
+    }
+}
+
+fn available_serial_ports() -> Vec<stomp_transport::PortInfo> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_usb::enumerate_ports()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        stomp_transport::list_serial_ports()
     }
 }
 
@@ -1485,7 +1507,7 @@ impl Actor {
             }
         }
 
-        let ports = stomp_transport::list_serial_ports();
+        let ports = available_serial_ports();
         let mut tried = Vec::new();
         for port in ports {
             if started.elapsed() >= AUTO_CONNECT_BUDGET {

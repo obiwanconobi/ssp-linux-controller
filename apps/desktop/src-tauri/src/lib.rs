@@ -1,4 +1,7 @@
 mod actor;
+mod android_ports;
+#[cfg(target_os = "android")]
+mod android_usb;
 mod commands;
 mod credentials;
 mod error;
