@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { Control } from '../../types';
 import { isOptionControl, optionIndex, optionValue } from './optionControl';
 
@@ -83,7 +83,42 @@ const clamp = (value: number, min: number, max: number) =>
 const roundTo = (value: number, step: number) =>
   step > 0 ? Math.round(value / step) * step : value;
 
-export const Knob = ({
+const sameOptions = (left?: string[], right?: string[]): boolean =>
+  left === right ||
+  (left != null &&
+    right != null &&
+    left.length === right.length &&
+    left.every((option, index) => option === right[index]));
+
+const sameControl = (left: Control, right: Control): boolean =>
+  left.id === right.id &&
+  left.name === right.name &&
+  left.label === right.label &&
+  left.kind === right.kind &&
+  left.value === right.value &&
+  left.min === right.min &&
+  left.max === right.max &&
+  left.step === right.step &&
+  left.defaultValue === right.defaultValue &&
+  left.unit === right.unit &&
+  left.visible === right.visible &&
+  left.decimals === right.decimals &&
+  left.pfloat === right.pfloat &&
+  left.displayMin === right.displayMin &&
+  left.displayMax === right.displayMax &&
+  left.conflict === right.conflict &&
+  sameOptions(left.options, right.options);
+
+const knobPropsEqual = (previous: KnobProps, next: KnobProps): boolean =>
+  previous.size === next.size &&
+  previous.pending === next.pending &&
+  previous.stage === next.stage &&
+  previous.hideLabel === next.hideLabel &&
+  previous.color === next.color &&
+  previous.label === next.label &&
+  sameControl(previous.control, next.control);
+
+const KnobView = ({
   control,
   size = 'md',
   onChange,
@@ -463,3 +498,9 @@ export const Knob = ({
     </div>
   );
 };
+
+// Callbacks route by stable control id and control formatting derives from the
+// control metadata, so their identities are intentionally excluded. Comparing
+// the rendered control content keeps a poll-driven parent render from touching
+// every knob on a shell that changed one control.
+export const Knob = memo(KnobView, knobPropsEqual);

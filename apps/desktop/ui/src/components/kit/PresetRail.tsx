@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { choosePresetExportPath } from '../../lib/bundleFiles';
 import { ipcErrorMessage, isTauriRuntime } from '../../ipc/client';
 import { useAppStore } from '../../stores/useAppStore';
@@ -31,6 +31,72 @@ interface PresetRailProps {
   onSelect?: () => void;
   onClose?: () => void;
 }
+
+export interface PresetRowProps {
+  name: string;
+  index: number;
+  active: boolean;
+  starred: boolean;
+  onSelect: (index: number) => void;
+  onToggleFavorite: (name: string) => void;
+  onRename: (name: string) => void;
+  onDelete: (row: Row) => void;
+}
+
+export const presetRowPropsEqual = (
+  previous: PresetRowProps,
+  next: PresetRowProps,
+): boolean =>
+  previous.name === next.name &&
+  previous.index === next.index &&
+  previous.active === next.active &&
+  previous.starred === next.starred;
+
+const PresetRowView = ({
+  name,
+  index,
+  active,
+  starred,
+  onSelect,
+  onToggleFavorite,
+  onRename,
+  onDelete,
+}: PresetRowProps) => (
+  <div className={`preset-row${active ? ' preset-row--active' : ''}`}>
+    <button
+      type="button"
+      className="preset-row__main"
+      aria-current={active ? 'true' : undefined}
+      onClick={() => onSelect(index)}
+      onDoubleClick={() => onRename(name)}
+      title="Double-click to rename"
+    >
+      <span className="preset-row__marker" aria-hidden="true" />
+      <span className="preset-row__name">{name}</span>
+      <span className="preset-row__index mono">{String(index + 1).padStart(2, '0')}</span>
+    </button>
+    <button
+      type="button"
+      className={`preset-row__star${starred ? ' preset-row__star--on' : ''}`}
+      aria-label={starred ? `Unstar ${name}` : `Star ${name}`}
+      aria-pressed={starred}
+      onClick={() => onToggleFavorite(name)}
+    >
+      <Star size={11} fill={starred ? 'currentColor' : 'none'} />
+    </button>
+    <button
+      type="button"
+      className="preset-row__delete"
+      aria-label={`Delete ${name}`}
+      title="Delete patch"
+      onClick={() => onDelete({ name, index })}
+    >
+      <Trash2 size={11} />
+    </button>
+  </div>
+);
+
+export const PresetRow = memo(PresetRowView, presetRowPropsEqual);
 
 export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
   const preset = useAppStore((state) => state.preset);
@@ -51,6 +117,15 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
   const [exporting, setExporting] = useState(false);
   const patchActions = useRef<HTMLButtonElement>(null);
   const returnToActions = () => requestAnimationFrame(() => patchActions.current?.focus());
+  const selectRow = useCallback(
+    (index: number) => {
+      setPreset(index);
+      onSelect?.();
+    },
+    [setPreset, onSelect],
+  );
+  const renameRow = useCallback((name: string) => setRename(name), []);
+  const deleteRow = useCallback((row: Row) => setDeleteTarget(row), []);
 
   const exportCurrent = async () => {
     if (!preset.current || exporting) return;
@@ -232,50 +307,19 @@ export const PresetRail = ({ onSelect, onClose }: PresetRailProps = {}) => {
             </button>
           </div>
         ) : (
-          rows.map((row) => {
-            const active = row.name === preset.current;
-            const starred = preset.favorites.includes(row.name);
-            return (
-              <div
-                key={`${row.name}-${row.index}`}
-                className={`preset-row${active ? ' preset-row--active' : ''}`}
-              >
-                <button
-                  type="button"
-                  className="preset-row__main"
-                  aria-current={active ? 'true' : undefined}
-                  onClick={() => {
-                    setPreset(row.index);
-                    onSelect?.();
-                  }}
-                  onDoubleClick={() => setRename(row.name)}
-                  title="Double-click to rename"
-                >
-                  <span className="preset-row__marker" aria-hidden="true" />
-                  <span className="preset-row__name">{row.name}</span>
-                  <span className="preset-row__index mono">{String(row.index + 1).padStart(2, '0')}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`preset-row__star${starred ? ' preset-row__star--on' : ''}`}
-                  aria-label={starred ? `Unstar ${row.name}` : `Star ${row.name}`}
-                  aria-pressed={starred}
-                  onClick={() => toggleFavorite(row.name)}
-                >
-                  <Star size={11} fill={starred ? 'currentColor' : 'none'} />
-                </button>
-                <button
-                  type="button"
-                  className="preset-row__delete"
-                  aria-label={`Delete ${row.name}`}
-                  title="Delete patch"
-                  onClick={() => setDeleteTarget(row)}
-                >
-                  <Trash2 size={11} />
-                </button>
-              </div>
-            );
-          })
+          rows.map((row) => (
+            <PresetRow
+              key={`${row.name}-${row.index}`}
+              name={row.name}
+              index={row.index}
+              active={row.name === preset.current}
+              starred={preset.favorites.includes(row.name)}
+              onSelect={selectRow}
+              onToggleFavorite={toggleFavorite}
+              onRename={renameRow}
+              onDelete={deleteRow}
+            />
+          ))
         )}
       </div>
 
