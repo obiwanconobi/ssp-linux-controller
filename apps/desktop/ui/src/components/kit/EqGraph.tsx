@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import {
   bandResponseDb,
   bandTypeLabel,
@@ -15,6 +15,7 @@ import {
   MIN_FREQ,
 } from '../../lib/eq';
 import type { EqBand } from '../../types';
+import { createRafBatcher } from '../../lib/rafBatch';
 
 export const EQ_BAND_COLORS = [
   'var(--band-1)',
@@ -47,7 +48,7 @@ export interface EqGraphProps {
   className?: string;
 }
 
-export const EqGraph = ({
+const EqGraphView = ({
   bands,
   selected,
   onSelect,
@@ -65,10 +66,22 @@ export const EqGraph = ({
   const draggingRef = useRef<number | null>(null);
   const selectedRef = useRef(selected);
   const bandsRef = useRef(bands);
+  const onChangeRef = useRef(onChange);
+  const updatesRef = useRef<ReturnType<
+    typeof createRafBatcher<{ index: number; patch: Partial<EqBand> }>
+  > | null>(null);
   const yScale = PLOT_H / 2 / maxGain;
 
   selectedRef.current = selected;
   bandsRef.current = bands;
+  onChangeRef.current = onChange;
+  if (!updatesRef.current) {
+    updatesRef.current = createRafBatcher(({ index, patch }) => {
+      onChangeRef.current(index, patch);
+    });
+  }
+  const updates = updatesRef.current;
+  useEffect(() => () => updates.cancel(), [updates]);
 
   const xFor = (frequency: number) =>
     LEFT + logFrequency(frequency, minFrequency, maxFrequency) * PLOT_W;
@@ -137,13 +150,14 @@ export const EqGraph = ({
       if (!band) return;
       event.preventDefault();
       const delta = event.deltaY > 0 ? -0.05 : 0.05;
-      onChange(band.index, {
-        q: Math.min(maxQ, Math.max(minQ, Number((band.q + delta).toFixed(2)))),
+      updates.schedule({
+        index: band.index,
+        patch: { q: Math.min(maxQ, Math.max(minQ, Number((band.q + delta).toFixed(2)))) },
       });
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [maxQ, minQ, onChange]);
+  }, [maxQ, minQ, updates]);
 
   return (
     <div className={`eq-graph ${className}`.trim()} ref={graphRef}>
@@ -157,15 +171,20 @@ export const EqGraph = ({
           const dragging = draggingRef.current;
           if (dragging == null) return;
           const { frequency, gain } = pointFromEvent(event);
-          onChange(dragging, {
-            frequency: Math.round(frequency),
-            gain: Number(gain.toFixed(1)),
+          updates.schedule({
+            index: dragging,
+            patch: {
+              frequency: Math.round(frequency),
+              gain: Number(gain.toFixed(1)),
+            },
           });
         }}
         onPointerUp={() => {
+          updates.flush();
           draggingRef.current = null;
         }}
         onPointerCancel={() => {
+          updates.flush();
           draggingRef.current = null;
         }}
       >
@@ -294,3 +313,33 @@ export const EqGraph = ({
     </div>
   );
 };
+
+const sameBands = (left: EqBand[], right: EqBand[]): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every((band, index) => {
+      const other = right[index];
+      return (
+        band.index === other.index &&
+        band.enabled === other.enabled &&
+        band.type === other.type &&
+        band.frequency === other.frequency &&
+        band.gain === other.gain &&
+        band.q === other.q
+      );
+    }));
+
+// Callbacks derive their effect from the band values and selected index, so
+// their identities are intentionally excluded from the memo boundary.
+const eqGraphPropsEqual = (previous: EqGraphProps, next: EqGraphProps): boolean =>
+  previous.selected === next.selected &&
+  previous.ariaLabel === next.ariaLabel &&
+  previous.minFrequency === next.minFrequency &&
+  previous.maxFrequency === next.maxFrequency &&
+  previous.maxGain === next.maxGain &&
+  previous.minQ === next.minQ &&
+  previous.maxQ === next.maxQ &&
+  previous.className === next.className &&
+  sameBands(previous.bands, next.bands);
+
+export const EqGraph = memo(EqGraphView, eqGraphPropsEqual);
