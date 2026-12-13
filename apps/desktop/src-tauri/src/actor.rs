@@ -21,7 +21,7 @@ use stomp_device::{
 use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::ProtocolError;
 use stomp_protocol::TUNER_ON_PATH;
-use stomp_upload::{Preflight, UploadKind};
+use stomp_upload::{PreparedUpload, UploadKind};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 
@@ -68,6 +68,13 @@ const TUNER_CLOSE_STUCK: &str =
     "the device still reports the tuner as ON; press a footswitch on the pedal to close it";
 
 pub type Reply<T> = oneshot::Sender<IpcResult<T>>;
+
+/// Read-only target metadata used to prepare an upload off the actor thread.
+#[derive(Debug, Clone, Serialize)]
+pub struct UploadTarget {
+    pub names: Vec<String>,
+    pub slot_size: usize,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ActorStatus {
@@ -247,17 +254,14 @@ pub enum ActorCommand {
     FactoryReset {
         reply: Reply<()>,
     },
-    PreflightUpload {
+    UploadTargetInfo {
         kind: UploadKind,
-        file_path: String,
         target: String,
-        slot: Option<usize>,
-        reply: Reply<Preflight>,
+        reply: Reply<UploadTarget>,
     },
-    BeginUpload {
+    BeginPreparedUpload {
         id: String,
-        kind: UploadKind,
-        file_path: String,
+        prepared: PreparedUpload,
         target: String,
         slot: Option<usize>,
         reply: Reply<UploadCompletion>,
@@ -330,7 +334,7 @@ impl ActorCommand {
                 | Self::SetPaused { .. }
                 | Self::BlockEditor { .. }
                 | Self::WifiStatus { .. }
-                | Self::PreflightUpload { .. }
+                | Self::UploadTargetInfo { .. }
                 | Self::PreflightPresetImport { .. }
                 | Self::TunerPoll { .. }
         )
@@ -1261,26 +1265,28 @@ impl Actor {
                     )
                 });
             }
-            ActorCommand::PreflightUpload {
+            ActorCommand::UploadTargetInfo {
                 kind,
-                file_path,
                 target,
-                slot,
                 reply,
             } => {
-                let result = self.preflight(kind, &file_path, &target, slot);
+                let result = self.with_device(|device| {
+                    device
+                        .upload_target(kind, &target)
+                        .map(|(names, slot_size)| UploadTarget { names, slot_size })
+                });
                 let _ = reply.send(result);
             }
-            ActorCommand::BeginUpload {
+            ActorCommand::BeginPreparedUpload {
                 id,
-                kind,
-                file_path,
+                prepared,
                 target,
                 slot,
                 reply,
             } => {
-                let _ =
-                    reply.send(self.begin_upload(generation, id, kind, &file_path, &target, slot));
+                let _ = reply.send(self.begin_prepared_upload(
+                    generation, id, prepared, &target, slot,
+                ));
             }
             ActorCommand::DownloadListItem {
                 id,
@@ -1776,30 +1782,11 @@ impl Actor {
         Ok(snapshot)
     }
 
-    fn preflight(
-        &mut self,
-        kind: UploadKind,
-        file_path: &str,
-        target: &str,
-        slot: Option<usize>,
-    ) -> IpcResult<Preflight> {
-        let path = std::path::PathBuf::from(file_path);
-        let raw = std::fs::read(&path)
-            .map_err(|error| IpcError::internal(format!("could not read file: {error}")))?;
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("upload")
-            .to_string();
-        self.with_device(|device| device.preflight_upload(kind, &raw, &file_name, target, slot))
-    }
-
-    fn begin_upload(
+    fn begin_prepared_upload(
         &mut self,
         generation: u64,
         id: String,
-        kind: UploadKind,
-        file_path: &str,
+        prepared: PreparedUpload,
         target: &str,
         slot: Option<usize>,
     ) -> IpcResult<UploadCompletion> {
@@ -1812,20 +1799,6 @@ impl Actor {
             )));
         }
         self.upload_cancel.store(false, Ordering::SeqCst);
-
-        let path = std::path::PathBuf::from(file_path);
-        let raw = match std::fs::read(&path) {
-            Ok(raw) => raw,
-            Err(error) => {
-                self.upload_active.store(false, Ordering::SeqCst);
-                return Err(IpcError::internal(format!("could not read file: {error}")));
-            }
-        };
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("upload")
-            .to_string();
 
         let app = self.app.lock().ok().and_then(|guard| guard.clone());
         let cancel = self.upload_cancel.clone();
@@ -1840,10 +1813,8 @@ impl Actor {
                 .checked_sub(Duration::from_millis(200))
                 .unwrap_or_else(Instant::now);
             let mut last_upload_percent = -1i32;
-            let outcome = device.upload_with_progress(
-                kind,
-                &raw,
-                &file_name,
+            let outcome = device.upload_prepared_with_progress(
+                prepared,
                 target,
                 slot,
                 |progress: &UploadProgress| {
@@ -2548,7 +2519,7 @@ impl Actor {
 mod write_classification_tests {
     use super::ActorCommand;
     use stomp_device::ChainEdit;
-    use stomp_upload::UploadKind;
+    use stomp_upload::{PreparedUpload, UploadKind};
     use tokio::sync::oneshot;
 
     fn reply<T>() -> oneshot::Sender<crate::error::IpcResult<T>> {
@@ -2586,11 +2557,9 @@ mod write_classification_tests {
                 reply: reply(),
             },
             ActorCommand::WifiStatus { reply: reply() },
-            ActorCommand::PreflightUpload {
+            ActorCommand::UploadTargetInfo {
                 kind: UploadKind::Nam,
-                file_path: "/tmp/x.nam".into(),
                 target: "root\\nam_amp".into(),
-                slot: None,
                 reply: reply(),
             },
             ActorCommand::PreflightPresetImport {
@@ -2725,10 +2694,16 @@ mod write_classification_tests {
                 reply: reply(),
             },
             ActorCommand::FactoryReset { reply: reply() },
-            ActorCommand::BeginUpload {
+            ActorCommand::BeginPreparedUpload {
                 id: "x".into(),
-                kind: UploadKind::Nam,
-                file_path: "/tmp/x.nam".into(),
+                prepared: PreparedUpload {
+                    kind: UploadKind::Nam,
+                    name: "x".into(),
+                    raw_bytes: 1,
+                    payload_bytes: 1,
+                    chunks: Vec::new(),
+                    marker_chunk: false,
+                },
                 target: "root\\nam_amp".into(),
                 slot: None,
                 reply: reply(),

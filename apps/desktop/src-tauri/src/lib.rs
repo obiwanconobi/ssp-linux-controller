@@ -4,6 +4,7 @@ mod credentials;
 mod error;
 mod state;
 mod tone3000;
+mod upload_cache;
 
 use state::AppState;
 
