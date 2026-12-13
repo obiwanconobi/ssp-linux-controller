@@ -67,6 +67,7 @@ const EqGraphView = ({
   const selectedRef = useRef(selected);
   const bandsRef = useRef(bands);
   const onChangeRef = useRef(onChange);
+  const wheelQRef = useRef<{ index: number; q: number } | null>(null);
   const updatesRef = useRef<ReturnType<
     typeof createRafBatcher<{ index: number; patch: Partial<EqBand> }>
   > | null>(null);
@@ -78,6 +79,7 @@ const EqGraphView = ({
   if (!updatesRef.current) {
     updatesRef.current = createRafBatcher(({ index, patch }) => {
       onChangeRef.current(index, patch);
+      wheelQRef.current = null;
     });
   }
   const updates = updatesRef.current;
@@ -150,10 +152,14 @@ const EqGraphView = ({
       if (!band) return;
       event.preventDefault();
       const delta = event.deltaY > 0 ? -0.05 : 0.05;
-      updates.schedule({
-        index: band.index,
-        patch: { q: Math.min(maxQ, Math.max(minQ, Number((band.q + delta).toFixed(2)))) },
-      });
+      // Wheel steps are relative. Accumulate them so several notches in one
+      // frame move Q several steps instead of all resolving from the same
+      // pre-frame band value.
+      const base =
+        wheelQRef.current?.index === band.index ? wheelQRef.current.q : band.q;
+      const q = Math.min(maxQ, Math.max(minQ, Number((base + delta).toFixed(2))));
+      wheelQRef.current = { index: band.index, q };
+      updates.schedule({ index: band.index, patch: { q } });
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);

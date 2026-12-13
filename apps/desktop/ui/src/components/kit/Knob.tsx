@@ -116,6 +116,7 @@ const knobPropsEqual = (previous: KnobProps, next: KnobProps): boolean =>
   previous.hideLabel === next.hideLabel &&
   previous.color === next.color &&
   previous.label === next.label &&
+  (previous.onLongPress != null) === (next.onLongPress != null) &&
   sameControl(previous.control, next.control);
 
 const KnobView = ({

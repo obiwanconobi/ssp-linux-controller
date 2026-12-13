@@ -81,4 +81,30 @@ describe('EqGraph rAF batching', () => {
     });
     expect(onChange).toHaveBeenCalledTimes(2);
   });
+
+  it('accumulates relative wheel steps within one frame', async () => {
+    const onChange = vi.fn();
+    await act(async () =>
+      root.render(
+        <EqGraph
+          bands={bands}
+          selected={1}
+          onSelect={() => {}}
+          onChange={onChange}
+          ariaLabel="Test EQ"
+        />,
+      ),
+    );
+    const graph = container.querySelector('.eq-graph') as HTMLDivElement;
+    await act(async () => {
+      for (let index = 0; index < 3; index += 1) {
+        graph.dispatchEvent(
+          new WheelEvent('wheel', { deltaY: -1, bubbles: true, cancelable: true }),
+        );
+      }
+    });
+    await act(async () => frame?.(0));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][1]).toMatchObject({ q: 0.85 });
+  });
 });

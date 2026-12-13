@@ -725,48 +725,86 @@ pub async fn begin_upload(
     slot: Option<usize>,
 ) -> IpcResult<UploadCompletion> {
     let kind = parse_upload_kind(&kind)?;
-    let info = state
-        .actor
-        .call(|reply| ActorCommand::UploadTargetInfo {
-            kind,
-            target: target.clone(),
-            reply,
+    if !state.actor.begin_preparing() {
+        return Err(IpcError::from(ProtocolError::InvalidRequest(
+            "another upload is already in flight".into(),
+        )));
+    }
+    let result = async {
+        let info = state
+            .actor
+            .call(|reply| ActorCommand::UploadTargetInfo {
+                kind,
+                target: target.clone(),
+                reply,
+            })
+            .await?;
+        // A present file must match its preflight metadata. If it disappeared,
+        // the prepared chunks are still valid; take the entry by path so the
+        // preflight -> begin handoff survives a deleted or moved source file.
+        match read_upload_key(file_path.clone()).await {
+            Ok(key) => {
+                if let Some(prepared) = state.upload_cache.take(&key, &target, kind, info.slot_size)
+                {
+                    let cancelled = state.actor.cancel_requested();
+                    return state
+                        .actor
+                        .call(|reply| ActorCommand::BeginPreparedUpload {
+                            id,
+                            prepared,
+                            target,
+                            slot,
+                            cancelled,
+                            reply,
+                        })
+                        .await;
+                }
+            }
+            Err(_) => {
+                if let Some(prepared) = state.upload_cache.take_for_path(
+                    Path::new(&file_path),
+                    &target,
+                    kind,
+                    info.slot_size,
+                ) {
+                    let cancelled = state.actor.cancel_requested();
+                    return state
+                        .actor
+                        .call(|reply| ActorCommand::BeginPreparedUpload {
+                            id,
+                            prepared,
+                            target,
+                            slot,
+                            cancelled,
+                            reply,
+                        })
+                        .await;
+                }
+            }
+        }
+
+        let (raw, file_name, _) = read_upload_source(file_path).await?;
+        let (preflight, prepared) = tauri::async_runtime::spawn_blocking(move || {
+            prepare_upload_request(kind, raw, file_name, info, slot)
         })
-        .await?;
-    let key = read_upload_key(file_path.clone()).await?;
-    if let Some(prepared) = state.upload_cache.take(&key, &target, kind, info.slot_size) {
-        return state
+        .await
+        .map_err(|error| IpcError::internal(format!("upload preparation failed: {error}")))??;
+        let cancelled = state.actor.cancel_requested();
+        state
             .actor
             .call(|reply| ActorCommand::BeginPreparedUpload {
                 id,
                 prepared,
                 target,
-                slot,
+                slot: slot.or(Some(preflight.slot)),
+                cancelled,
                 reply,
             })
-            .await;
+            .await
     }
-
-    let slot_size = info.slot_size;
-    let (raw, file_name, key) = read_upload_source(file_path).await?;
-    let (preflight, prepared) = tauri::async_runtime::spawn_blocking(move || {
-        prepare_upload_request(kind, raw, file_name, info, slot)
-    })
-    .await
-    .map_err(|error| IpcError::internal(format!("upload preparation failed: {error}")))??;
-    state
-        .upload_cache
-        .store(key, target.clone(), kind, slot_size, prepared.clone());
-    state
-        .actor
-        .call(|reply| ActorCommand::BeginPreparedUpload {
-            id,
-            prepared,
-            target,
-            slot: slot.or(Some(preflight.slot)),
-            reply,
-        })
-        .await
+    .await;
+    state.actor.finish_preparing();
+    result
 }
 
 #[tauri::command]
@@ -920,9 +958,9 @@ async fn read_upload_key(path: String) -> IpcResult<UploadPrepKey> {
 async fn read_upload_source(path: String) -> IpcResult<(Vec<u8>, String, UploadPrepKey)> {
     tauri::async_runtime::spawn_blocking(move || {
         let source = PathBuf::from(&path);
-        let key = upload_prep_key(&source)?;
         let raw = std::fs::read(&source)
             .map_err(|error| IpcError::internal(format!("could not read file: {error}")))?;
+        let key = upload_prep_key(&source)?;
         let file_name = source
             .file_name()
             .and_then(|name| name.to_str())

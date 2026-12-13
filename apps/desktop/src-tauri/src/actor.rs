@@ -264,6 +264,7 @@ pub enum ActorCommand {
         prepared: PreparedUpload,
         target: String,
         slot: Option<usize>,
+        cancelled: bool,
         reply: Reply<UploadCompletion>,
     },
     DownloadListItem {
@@ -361,6 +362,7 @@ pub struct ActorHandle {
     connected: Arc<AtomicBool>,
     pending_writes: Arc<AtomicUsize>,
     upload_active: Arc<AtomicBool>,
+    upload_preparing: Arc<AtomicBool>,
     upload_cancel: Arc<AtomicBool>,
     download_active: Arc<AtomicBool>,
     download_cancel: Arc<AtomicBool>,
@@ -381,6 +383,7 @@ impl ActorHandle {
         let connected = Arc::new(AtomicBool::new(false));
         let pending_writes = Arc::new(AtomicUsize::new(0));
         let upload_active = Arc::new(AtomicBool::new(false));
+        let upload_preparing = Arc::new(AtomicBool::new(false));
         let upload_cancel = Arc::new(AtomicBool::new(false));
         let download_active = Arc::new(AtomicBool::new(false));
         let download_cancel = Arc::new(AtomicBool::new(false));
@@ -432,6 +435,7 @@ impl ActorHandle {
             connected,
             pending_writes,
             upload_active,
+            upload_preparing,
             upload_cancel,
             download_active,
             download_cancel,
@@ -470,8 +474,29 @@ impl ActorHandle {
         let _ = self.tx.send(request);
     }
 
+    /// Claim the upload slot before file preparation starts. Returns false
+    /// when another upload is active or already preparing.
+    pub fn begin_preparing(&self) -> bool {
+        if self.upload_active.load(Ordering::SeqCst)
+            || self.upload_preparing.swap(true, Ordering::SeqCst)
+        {
+            return false;
+        }
+        self.upload_cancel.store(false, Ordering::SeqCst);
+        true
+    }
+
+    pub fn finish_preparing(&self) {
+        self.upload_preparing.store(false, Ordering::SeqCst);
+    }
+
+    pub fn cancel_requested(&self) -> bool {
+        self.upload_cancel.load(Ordering::SeqCst)
+    }
+
     pub fn cancel_upload(&self) -> bool {
-        if self.upload_active.load(Ordering::SeqCst) {
+        if self.upload_active.load(Ordering::SeqCst) || self.upload_preparing.load(Ordering::SeqCst)
+        {
             self.upload_cancel.store(true, Ordering::SeqCst);
             true
         } else {
@@ -1282,10 +1307,12 @@ impl Actor {
                 prepared,
                 target,
                 slot,
+                cancelled,
                 reply,
             } => {
-                let _ =
-                    reply.send(self.begin_prepared_upload(generation, id, prepared, &target, slot));
+                let _ = reply.send(
+                    self.begin_prepared_upload(generation, id, prepared, &target, slot, cancelled),
+                );
             }
             ActorCommand::DownloadListItem {
                 id,
@@ -1788,7 +1815,16 @@ impl Actor {
         prepared: PreparedUpload,
         target: &str,
         slot: Option<usize>,
+        cancelled: bool,
     ) -> IpcResult<UploadCompletion> {
+        if cancelled {
+            let snapshot = self.snapshot()?;
+            return Ok(UploadCompletion {
+                cancelled: true,
+                result: None,
+                snapshot,
+            });
+        }
         if generation != self.generation.load(Ordering::SeqCst) {
             return Err(stale_error());
         }
@@ -1797,7 +1833,15 @@ impl Actor {
                 "another upload is already in flight".into(),
             )));
         }
-        self.upload_cancel.store(false, Ordering::SeqCst);
+        if self.upload_cancel.swap(false, Ordering::SeqCst) {
+            self.upload_active.store(false, Ordering::SeqCst);
+            let snapshot = self.snapshot()?;
+            return Ok(UploadCompletion {
+                cancelled: true,
+                result: None,
+                snapshot,
+            });
+        }
 
         let app = self.app.lock().ok().and_then(|guard| guard.clone());
         let cancel = self.upload_cancel.clone();
@@ -2699,12 +2743,14 @@ mod write_classification_tests {
                     kind: UploadKind::Nam,
                     name: "x".into(),
                     raw_bytes: 1,
+                    slot_size: 65536,
                     payload_bytes: 1,
                     chunks: Vec::new(),
                     marker_chunk: false,
                 },
                 target: "root\\nam_amp".into(),
                 slot: None,
+                cancelled: false,
                 reply: reply(),
             },
             ActorCommand::DownloadListItem {
@@ -3245,6 +3291,20 @@ mod tests {
     }
 
     #[test]
+    fn cancel_during_preparation_is_observed() {
+        let handle = ActorHandle::spawn();
+        assert!(handle.begin_preparing());
+        assert!(handle.cancel_upload());
+        assert!(handle.cancel_requested());
+        assert!(
+            !handle.begin_preparing(),
+            "a second preparation must be rejected"
+        );
+        handle.finish_preparing();
+        assert!(!handle.cancel_upload(), "an idle actor is not cancellable");
+    }
+
+    #[test]
     fn set_foreground_does_not_count_as_a_pending_write() {
         let (tx, rx) = mpsc::channel();
         let handle = ActorHandle {
@@ -3253,6 +3313,7 @@ mod tests {
             connected: Arc::new(AtomicBool::new(false)),
             pending_writes: Arc::new(AtomicUsize::new(0)),
             upload_active: Arc::new(AtomicBool::new(false)),
+            upload_preparing: Arc::new(AtomicBool::new(false)),
             upload_cancel: Arc::new(AtomicBool::new(false)),
             download_active: Arc::new(AtomicBool::new(false)),
             download_cancel: Arc::new(AtomicBool::new(false)),

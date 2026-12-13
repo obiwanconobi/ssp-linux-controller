@@ -49,5 +49,10 @@ describe('Knob memo boundary', () => {
 
     await act(async () => renderKnob(control(-12), () => {}));
     expect(formats).toBe(2);
+
+    await act(async () =>
+      renderKnob({ ...control(-12), options: ['A', 'B'] }, () => {}),
+    );
+    expect(formats).toBe(3);
   });
 });

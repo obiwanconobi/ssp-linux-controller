@@ -934,6 +934,7 @@ const overlayPendingMasterEq = (
       const deviceValue = nextMaster[key];
       if (typeof deviceValue !== 'number') continue;
       if (Date.now() - entry.issuedAt < 250) {
+        conflicts.delete(entry.id);
         (nextMaster as unknown as Record<string, ConflictValue>)[entry.field] =
           Number(entry.localValue);
         continue;
@@ -965,6 +966,7 @@ const overlayPendingMasterEq = (
     } else if (entry.kind === 'eq') {
       if (entry.id === 'eq.enabled') {
         if (Date.now() - entry.issuedAt < 250) {
+          conflicts.delete(entry.id);
           nextEqEnabled = Boolean(entry.localValue);
           continue;
         }
@@ -988,6 +990,7 @@ const overlayPendingMasterEq = (
       const band = nextEq.find((item) => item.index === entry.index);
       if (!band) continue;
       if (Date.now() - entry.issuedAt < 250) {
+        conflicts.delete(entry.id);
         if (entry.field === 'type') {
           band.type = String(entry.localValue) as EqBand['type'];
         } else {
@@ -4490,13 +4493,14 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         // would replace the raw device values with the local conflict values,
         // so the overlay would compare local-to-local and drop a conflict
         // whose write has been pending for more than 250 ms.
+        let nextEqEnabled = pendingOverlay.eqEnabled;
         for (const conflict of pendingOverlay.conflicts.values()) {
           if (conflict.kind === 'master' && conflict.field) {
             (mapped.master as unknown as Record<string, ConflictValue>)[conflict.field] =
               Number(conflict.localValue);
           } else if (conflict.kind === 'eq') {
             if (conflict.id === 'eq.enabled') {
-              mapped.eqEnabled = Boolean(conflict.localValue);
+              nextEqEnabled = Boolean(conflict.localValue);
             } else {
               const band = mapped.eq.find((item) => item.index === conflict.index);
               if (band && conflict.field) {
@@ -4517,7 +4521,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         set((state) => ({
           ...mapped,
           blocks,
-          eqEnabled: pendingOverlay.eqEnabled,
+          eqEnabled: nextEqEnabled,
           conflicts: [...pendingOverlay.conflicts.values()],
           emptySlots: snapshot.chain.slots
             .filter((slot) => !slot.path && !slot.fixed)

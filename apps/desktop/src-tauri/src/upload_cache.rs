@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -67,6 +67,29 @@ impl UploadPrepCache {
         let cached = entry.as_ref()?;
         if cached.stored_at.elapsed() >= self.ttl
             || cached.key != *key
+            || cached.target != target
+            || cached.kind != kind
+            || cached.slot_size != slot_size
+        {
+            *entry = None;
+            return None;
+        }
+        entry.take().map(|cached| cached.prepared)
+    }
+
+    /// Take a preflight entry by path when the source file has since been
+    /// deleted or moved. Metadata checks still apply to every other lookup.
+    pub(crate) fn take_for_path(
+        &self,
+        path: &Path,
+        target: &str,
+        kind: UploadKind,
+        slot_size: usize,
+    ) -> Option<PreparedUpload> {
+        let mut entry = self.entry.lock().ok()?;
+        let cached = entry.as_ref()?;
+        if cached.stored_at.elapsed() >= self.ttl
+            || cached.key.path != path
             || cached.target != target
             || cached.kind != kind
             || cached.slot_size != slot_size
@@ -148,6 +171,29 @@ mod tests {
         );
         assert_eq!(
             cache.take(&key, "root\\nam_amp", UploadKind::Nam, 32768),
+            None
+        );
+    }
+
+    #[test]
+    fn cache_can_be_taken_by_path_after_the_file_disappears() {
+        let cache = UploadPrepCache::new(Duration::from_secs(60));
+        let key = test_key("a.nam", 3, 10);
+        let prepared = test_prepared();
+        cache.store(
+            key.clone(),
+            "root\\nam_amp".to_string(),
+            UploadKind::Nam,
+            65536,
+            prepared.clone(),
+        );
+
+        assert_eq!(
+            cache.take_for_path(&key.path, "root\\nam_amp", UploadKind::Nam, 65536),
+            Some(prepared)
+        );
+        assert_eq!(
+            cache.take_for_path(&key.path, "root\\nam_amp", UploadKind::Nam, 65536),
             None
         );
     }

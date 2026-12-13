@@ -1891,6 +1891,12 @@ impl Device {
         F: FnMut(&UploadProgress) -> bool,
     {
         let (names, slot_size) = self.upload_target(prepared.kind, target)?;
+        if prepared.slot_size != slot_size {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "upload was prepared for a {} byte slot, but {target} is {slot_size} bytes",
+                prepared.slot_size
+            )));
+        }
         if prepared.kind != UploadKind::Ir && prepared.raw_bytes > slot_size {
             return Err(ProtocolError::InvalidRequest(format!(
                 "{} file is larger than the {slot_size} byte slot",
@@ -4031,6 +4037,32 @@ mod tests {
             error.to_string().contains("not a supported capture list"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn prepared_upload_rejects_a_payload_prepared_for_a_different_slot_size() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            TARGET,
+            stomp_protocol::node::Node::new(
+                json!({
+                    "type":"list",
+                    "item_type":"nam",
+                    "value":["", ""],
+                    "size":32768
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        );
+
+        let error = device
+            .upload_prepared_with_progress(prepared, TARGET, Some(0), |_| true)
+            .unwrap_err();
+        assert!(error.to_string().contains("prepared"), "{error}");
     }
 
     #[test]

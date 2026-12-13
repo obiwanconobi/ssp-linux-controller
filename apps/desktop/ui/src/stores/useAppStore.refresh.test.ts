@@ -216,6 +216,56 @@ describe('refreshDevice block editor fetches', () => {
     expect(state.master.volume).toBe(66);
   });
 
+  it('keeps a younger local write over an older pending conflict', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.setMaster.mockImplementationOnce(() => new Promise(() => undefined));
+    useAppStore.getState().setMaster('volume', 66);
+    await new Promise((resolve) => setTimeout(resolve, 280));
+
+    const event = structuredClone(fixture.snapshot);
+    event.revision = useAppStore.getState().save.revision + 1;
+    event.preset.current = useAppStore.getState().preset.current;
+    event.master.volume = { ...event.master.volume!, value: 55 };
+    useAppStore.getState().applyDeviceSnapshot(event);
+    expect(useAppStore.getState().conflicts).toHaveLength(1);
+
+    client.setMaster.mockImplementationOnce(() => new Promise(() => undefined));
+    useAppStore.getState().setMaster('volume', 70);
+    client.getSnapshot.mockResolvedValueOnce(event);
+    await useAppStore.getState().refreshDevice();
+
+    const state = useAppStore.getState();
+    expect(state.master.volume).toBe(70);
+    expect(state.conflicts.find((item) => item.id === 'master.volume')).toBeUndefined();
+  });
+
+  it('keeps a retained eq.enabled conflict local value across a refresh', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    const next = !useAppStore.getState().eqEnabled;
+    client.setEqEnabled.mockImplementationOnce(() => new Promise(() => undefined));
+    useAppStore.getState().setEqEnabled(next);
+    await new Promise((resolve) => setTimeout(resolve, 280));
+
+    const event = structuredClone(fixture.snapshot);
+    event.revision = useAppStore.getState().save.revision + 1;
+    event.preset.current = useAppStore.getState().preset.current;
+    event.eq!.enabled = !next;
+    useAppStore.getState().applyDeviceSnapshot(event);
+    expect(
+      useAppStore.getState().conflicts.find((item) => item.id === 'eq.enabled'),
+    ).toMatchObject({ localValue: next, deviceValue: !next });
+
+    client.getSnapshot.mockResolvedValueOnce(event);
+    await useAppStore.getState().refreshDevice();
+
+    const state = useAppStore.getState();
+    expect(state.eqEnabled).toBe(next);
+    expect(state.conflicts.find((item) => item.id === 'eq.enabled')).toMatchObject({
+      localValue: next,
+      deviceValue: !next,
+    });
+  });
+
   it('runs a full refresh after the normal refresh already in flight', async () => {
     const snapshotGate = deferred<RustSnapshot>();
     client.getSnapshot.mockReturnValueOnce(snapshotGate.promise);
