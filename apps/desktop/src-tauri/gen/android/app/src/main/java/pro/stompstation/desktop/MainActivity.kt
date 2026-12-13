@@ -1,6 +1,7 @@
 package pro.stompstation.desktop
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -12,6 +13,9 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.documentfile.provider.DocumentFile
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
@@ -36,6 +40,25 @@ class MainActivity : TauriActivity() {
   private val localNetworkPermissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       notifyLocalNetworkPermission(granted)
+    }
+
+  private val captureFolderLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      val selected = uri?.toString() ?: ""
+      if (selected.isNotEmpty()) {
+        try {
+          contentResolver.takePersistableUriPermission(
+            uri!!,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+          )
+        } catch (_: Exception) {
+          // A provider may not offer persistable access; the session still works.
+        }
+      }
+      contentWebView?.evaluateJavascript(
+        "window.__stompOnCaptureFolder && window.__stompOnCaptureFolder(${JSONObject.quote(selected)})",
+        null,
+      )
     }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -241,6 +264,80 @@ class MainActivity : TauriActivity() {
         false
       }
     }
+
+    @JavascriptInterface
+    fun pickCaptureFolder(): Boolean {
+      val webView = contentWebView ?: return false
+      webView.post { captureFolderLauncher.launch(null) }
+      return true
+    }
+
+    @JavascriptInterface
+    fun scanCaptureTree(uriString: String): String {
+      return try {
+        val tree = DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(uriString))
+          ?: return emptyCaptureScan()
+        val files = JSONArray()
+        var truncated = false
+        fun walk(directory: DocumentFile, relative: String, depth: Int) {
+          if (truncated || depth > 16) {
+            truncated = true
+            return
+          }
+          val children = try {
+            directory.listFiles().sortedBy { it.name?.lowercase() ?: "" }
+          } catch (_: Exception) {
+            return
+          }
+          for (child in children) {
+            if (files.length() >= 5000) {
+              truncated = true
+              return
+            }
+            val name = child.name ?: continue
+            if (name.startsWith(".")) continue
+            val childRelative = if (relative.isEmpty()) name else "$relative/$name"
+            if (child.isDirectory) {
+              walk(child, childRelative, depth + 1)
+              continue
+            }
+            val kind = captureKind(name) ?: continue
+            files.put(
+              JSONObject()
+                .put("name", name)
+                .put("relative", childRelative)
+                .put("kind", kind)
+                .put("size", child.length())
+                .put("uri", child.uri.toString()),
+            )
+          }
+        }
+        walk(tree, "", 0)
+        JSONObject()
+          .put("root", try { tree.name } catch (_: Exception) { null } ?: "Android folder")
+          .put("files", files)
+          .put("truncated", truncated)
+          .toString()
+      } catch (_: Exception) {
+        emptyCaptureScan()
+      }
+    }
+
+    private fun captureKind(name: String): String? =
+      when (name.substringAfterLast('.', "").lowercase()) {
+        "nam" -> "nam"
+        "pnam" -> "pnam"
+        "wav" -> "ir"
+        "vxamp", "vxam" -> "vxamp"
+        else -> null
+      }
+
+    private fun emptyCaptureScan(): String =
+      JSONObject()
+        .put("root", "Android folder")
+        .put("files", JSONArray())
+        .put("truncated", false)
+        .toString()
 
     private fun queryDisplayName(uri: Uri): String? {
       return try {
