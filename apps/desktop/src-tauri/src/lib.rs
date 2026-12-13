@@ -1,4 +1,5 @@
 mod actor;
+#[cfg(any(target_os = "android", test))]
 mod android_ports;
 #[cfg(target_os = "android")]
 mod android_usb;

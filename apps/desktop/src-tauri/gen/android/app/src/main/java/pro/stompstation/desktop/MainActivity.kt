@@ -54,6 +54,10 @@ class MainActivity : TauriActivity() {
         } catch (_: Exception) {
           // A provider may not offer persistable access; the session still works.
         }
+        getSharedPreferences("stompstation_saf", Context.MODE_PRIVATE)
+          .edit()
+          .putString("capture_tree", selected)
+          .apply()
       }
       contentWebView?.evaluateJavascript(
         "window.__stompOnCaptureFolder && window.__stompOnCaptureFolder(${JSONObject.quote(selected)})",
@@ -274,10 +278,17 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun selectedCaptureTree(): String =
+      getSharedPreferences("stompstation_saf", Context.MODE_PRIVATE)
+        .getString("capture_tree", "")
+        ?: ""
+
+    @JavascriptInterface
     fun scanCaptureTree(uriString: String): String {
+      var scanError: String? = null
       return try {
         val tree = DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(uriString))
-          ?: return emptyCaptureScan()
+          ?: return emptyCaptureScan("Could not open the selected folder")
         val files = JSONArray()
         var truncated = false
         fun walk(directory: DocumentFile, relative: String, depth: Int) {
@@ -288,6 +299,7 @@ class MainActivity : TauriActivity() {
           val children = try {
             directory.listFiles().sortedBy { it.name?.lowercase() ?: "" }
           } catch (_: Exception) {
+            scanError = "Some folders in the selected tree could not be read"
             return
           }
           for (child in children) {
@@ -297,6 +309,9 @@ class MainActivity : TauriActivity() {
             }
             val name = child.name ?: continue
             if (name.startsWith(".")) continue
+            if (child.isDirectory && name in setOf("target", "node_modules", "vendor")) {
+              continue
+            }
             val childRelative = if (relative.isEmpty()) name else "$relative/$name"
             if (child.isDirectory) {
               walk(child, childRelative, depth + 1)
@@ -318,9 +333,10 @@ class MainActivity : TauriActivity() {
           .put("root", try { tree.name } catch (_: Exception) { null } ?: "Android folder")
           .put("files", files)
           .put("truncated", truncated)
+          .put("error", scanError ?: "")
           .toString()
-      } catch (_: Exception) {
-        emptyCaptureScan()
+      } catch (error: Exception) {
+        emptyCaptureScan("Could not read the selected folder: ${error.message ?: "access denied"}")
       }
     }
 
@@ -333,11 +349,12 @@ class MainActivity : TauriActivity() {
         else -> null
       }
 
-    private fun emptyCaptureScan(): String =
+    private fun emptyCaptureScan(error: String? = null): String =
       JSONObject()
         .put("root", "Android folder")
         .put("files", JSONArray())
         .put("truncated", false)
+        .put("error", error ?: "")
         .toString()
 
     private fun queryDisplayName(uri: Uri): String? {

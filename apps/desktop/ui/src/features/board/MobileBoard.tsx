@@ -24,7 +24,8 @@ const MobileBlockCard = ({
   index: number;
   onSelect: () => void;
 }) => {
-  const skin = block.family === 'amp' ? ampSkinFor(block.model ?? block.label) : null;
+  const model = block.model?.trim();
+  const skin = block.family === 'amp' && model ? ampSkinFor(model) : null;
   return (
     <button
       type="button"

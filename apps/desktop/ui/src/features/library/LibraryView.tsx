@@ -296,6 +296,7 @@ export const LibraryView = () => {
   const [dragging, setDragging] = useState(false);
   const [localEntries, setLocalEntries] = useState<LocalEntry[]>([]);
   const [localRoot, setLocalRoot] = useState('');
+  const [localScanUri, setLocalScanUri] = useState('');
   const [localScanning, setLocalScanning] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localQuery, setLocalQuery] = useState('');
@@ -885,6 +886,7 @@ export const LibraryView = () => {
     try {
       if (androidSaf && /^content:\/\//i.test(root)) {
         const scan = parseAndroidScan(window.StompAndroid!.scanCaptureTree!(root));
+        setLocalScanUri(root);
         setLocalRoot(scan.root);
         setLocalEntries(
           scan.files.map((file) => ({
@@ -897,9 +899,11 @@ export const LibraryView = () => {
           })),
         );
         if (scan.truncated) {
-          notify('Showing the first 5000 captures in this folder', 'warn');
+          notify('Capture scan was truncated; showing a partial list', 'warn');
         }
-        if (scan.files.length === 0) {
+        if (scan.error) {
+          setLocalError(scan.error);
+        } else if (scan.files.length === 0) {
           setLocalError(
             'No .nam, .pnam, .wav, or .vxamp captures were found in that folder.',
           );
@@ -907,6 +911,7 @@ export const LibraryView = () => {
         return;
       }
       const scan = await tauriClient.scanCaptures(root);
+      setLocalScanUri('');
       setLocalRoot(scan.root);
       setLocalEntries(
         scan.files.map((file) => ({
@@ -958,6 +963,17 @@ export const LibraryView = () => {
       setLocalError(ipcErrorMessage(error));
     }
   };
+
+  useEffect(() => {
+    if (tab !== 'local' || !androidSaf || localScanUri) return;
+    const saved = window.StompAndroid?.selectedCaptureTree?.() ?? '';
+    if (saved) {
+      void loadLocalScan(saved);
+    }
+    // loadLocalScan is a render-scoped function; the persisted URI is only
+    // consulted when the Local tab is first opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, androidSaf, localScanUri]);
 
   const onDirectoryFiles = (files: FileList | null) => {
     if (!files) return;
@@ -1501,8 +1517,12 @@ export const LibraryView = () => {
               <button type="button" className="btn btn--primary btn--sm" onClick={() => void chooseLocalFolder()}>
                 <FolderOpen size={12} /> Choose folder
               </button>
-              {tauri && localRoot && (
-                <button type="button" className="btn btn--sm" onClick={() => void loadLocalScan(localRoot)}>
+              {(localScanUri || (tauri && localRoot)) && (
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void loadLocalScan(localScanUri || localRoot)}
+                >
                   <RefreshCw size={12} /> Rescan
                 </button>
               )}

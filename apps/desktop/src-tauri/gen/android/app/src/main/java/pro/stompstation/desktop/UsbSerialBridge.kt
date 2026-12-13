@@ -79,6 +79,9 @@ object UsbSerialBridge {
     val usb = manager ?: return JSONObject().put("ports", JSONObject()).toString()
     val ports = JSONObject()
     for (device in usb.deviceList.values) {
+      // Hubs, keyboards, storage, and other unrelated host devices must not
+      // appear as serial ports or trigger a permission prompt at launch.
+      if (!isSerialCapable(device)) continue
       try {
         ports.put(device.deviceName, deviceInfo(device))
       } catch (_: Exception) {
@@ -89,12 +92,17 @@ object UsbSerialBridge {
   }
 
   @JvmStatic
-  fun openDeviceFd(deviceName: String): Int {
+  fun openDeviceFd(deviceName: String, requestPermission: Boolean): Int {
     connections[deviceName]?.let { return it.fileDescriptor }
     val usb = manager ?: throw IOException("no UsbManager")
     val device = usb.deviceList.values.find { it.deviceName == deviceName }
       ?: throw IOException("USB device not found: $deviceName")
-    if (!usb.hasPermission(device)) requestPermission(usb, device)
+    if (!usb.hasPermission(device)) {
+      if (!requestPermission) {
+        throw IOException("USB permission is not granted for $deviceName")
+      }
+      requestPermission(usb, device)
+    }
     // Do NOT claim interfaces here. The Rust nusb transport owns claiming;
     // pre-claiming makes the duplicated fd report "io interface is busy".
     val connection = usb.openDevice(device)
@@ -113,22 +121,33 @@ object UsbSerialBridge {
     val name = device.deviceName
     val future = CompletableFuture<Boolean>()
     permissionFutures[name] = future
-    val intent = Intent(ACTION_USB_PERMISSION).apply { setPackage(appContext.packageName) }
-    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    } else {
-      PendingIntent.FLAG_UPDATE_CURRENT
-    }
-    val pending = PendingIntent.getBroadcast(appContext, 0, intent, flags)
-    usb.requestPermission(device, pending)
-    val granted = try {
-      future.get(PERMISSION_WAIT_MS, TimeUnit.MILLISECONDS)
-    } catch (_: Exception) {
-      false
+    try {
+      val intent = Intent(ACTION_USB_PERMISSION).apply { setPackage(appContext.packageName) }
+      val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+      } else {
+        PendingIntent.FLAG_UPDATE_CURRENT
+      }
+      val pending = PendingIntent.getBroadcast(appContext, 0, intent, flags)
+      usb.requestPermission(device, pending)
+      val granted = try {
+        future.get(PERMISSION_WAIT_MS, TimeUnit.MILLISECONDS)
+      } catch (_: Exception) {
+        false
+      }
+      if (!granted) throw IOException("USB permission denied for $name")
     } finally {
       permissionFutures.remove(name, future)
     }
-    if (!granted) throw IOException("USB permission denied for $name")
+  }
+
+  private fun isSerialCapable(device: UsbDevice): Boolean {
+    for (index in 0 until device.interfaceCount) {
+      when (device.getInterface(index).interfaceClass) {
+        0x02, 0x0A, 0xFF -> return true
+      }
+    }
+    return false
   }
 
   private fun deviceInfo(device: UsbDevice): JSONObject {

@@ -100,6 +100,19 @@ describe('Android document bridge', () => {
     expect(parsed.files[0]).toMatchObject({ kind: 'nam', uri: 'content://tree/Amp.nam' });
   });
 
+  it('surfaces a revoked or unreadable SAF tree as an error', () => {
+    const parsed = parseAndroidScan(
+      JSON.stringify({
+        root: 'Android folder',
+        files: [],
+        truncated: false,
+        error: 'Could not read the selected folder: access denied',
+      }),
+    );
+    expect(parsed.files).toHaveLength(0);
+    expect(parsed.error).toContain('access denied');
+  });
+
   it('detects the Android bridge as USB-capable', () => {
     expect(hasAndroidUsb()).toBe(false);
     window.StompAndroid = {

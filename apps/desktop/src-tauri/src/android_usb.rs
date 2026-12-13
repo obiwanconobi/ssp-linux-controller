@@ -39,14 +39,14 @@ pub fn enumerate_ports() -> Vec<PortInfo> {
     }
 }
 
-fn open_fd(device_name: &str) -> Result<i32> {
+fn open_fd(device_name: &str, request_permission: bool) -> Result<i32> {
     with_bridge(|env, class| {
         let name = env.new_string(device_name)?;
         let result = env.call_static_method(
             class,
             jni_str!("openDeviceFd"),
-            jni_sig!("(Ljava/lang/String;)I"),
-            &[JValue::from(&name)],
+            jni_sig!("(Ljava/lang/String;Z)I"),
+            &[JValue::from(&name), JValue::Bool(request_permission)],
         )?;
         result.i()
     })
@@ -76,16 +76,24 @@ fn map_usb(error: UsbSerialError) -> ProtocolError {
 pub struct AndroidSerialTransport {
     port: String,
     baud: u32,
+    request_permission: bool,
     handle: Option<SerialPortHandle>,
 }
 
 impl AndroidSerialTransport {
-    pub fn new(port: impl Into<String>, baud: u32) -> Self {
+    pub fn new(port: impl Into<String>, baud: u32, request_permission: bool) -> Self {
         Self {
             port: port.into(),
             baud,
+            request_permission,
             handle: None,
         }
+    }
+}
+
+impl Drop for AndroidSerialTransport {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -98,23 +106,30 @@ impl Transport for AndroidSerialTransport {
         if self.handle.is_some() {
             return Ok(());
         }
-        let fd = open_fd(&self.port)?;
-        let device = from_raw_fd(fd).map_err(map_usb)?;
-        let nusb = NusbTransport::from_device(device).map_err(map_usb)?;
-        let transport: Arc<dyn UsbTransport> = Arc::new(nusb);
-        let mut handle = open_port(transport, 0).map_err(map_usb)?;
-        handle
-            .set_line_config(LineConfig {
-                baud_rate: self.baud,
-                data_bits: DataBits::Eight,
-                parity: Parity::None,
-                stop_bits: StopBits::One,
-            })
-            .map_err(map_usb)?;
-        handle.set_dtr(true).map_err(map_usb)?;
-        handle.start_reader().map_err(map_usb)?;
-        self.handle = Some(handle);
-        Ok(())
+        let fd = open_fd(&self.port, self.request_permission)?;
+        let result = (|| -> Result<()> {
+            let device = from_raw_fd(fd).map_err(map_usb)?;
+            let nusb = NusbTransport::from_device(device).map_err(map_usb)?;
+            let transport: Arc<dyn UsbTransport> = Arc::new(nusb);
+            let mut handle = open_port(transport, 0).map_err(map_usb)?;
+            handle
+                .set_line_config(LineConfig {
+                    baud_rate: self.baud,
+                    data_bits: DataBits::Eight,
+                    parity: Parity::None,
+                    stop_bits: StopBits::One,
+                })
+                .map_err(map_usb)?;
+            handle.set_dtr(true).map_err(map_usb)?;
+            handle.start_reader().map_err(map_usb)?;
+            self.handle = Some(handle);
+            Ok(())
+        })();
+        if result.is_err() {
+            self.handle.take();
+            close_fd(&self.port);
+        }
+        result
     }
 
     fn close(&mut self) {

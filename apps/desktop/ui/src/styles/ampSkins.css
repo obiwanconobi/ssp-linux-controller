@@ -665,8 +665,8 @@
   flex: 0 0 auto;
   align-items: flex-end;
   justify-content: center;
-  width: 34px;
-  height: 38px;
+  width: 30px;
+  height: 34px;
   padding: 3px 2px;
   overflow: hidden;
   border: 1px solid #050505;
@@ -684,7 +684,7 @@
 .mobile-block-card__cabinet::before {
   content: '';
   position: absolute;
-  inset: 15px 3px 4px;
+  inset: 14px 3px 3px;
   border: 1px solid var(--amp-piping, #8a6b4c);
   border-radius: 2px;
   background: var(
@@ -722,4 +722,8 @@
   text-overflow: ellipsis;
   text-transform: var(--amp-brand-transform, uppercase);
   white-space: nowrap;
+}
+
+.mobile-block-card[data-family='amp'] .mobile-block-card__number {
+  display: none;
 }

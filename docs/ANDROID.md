@@ -1,9 +1,9 @@
 # Android APK
 
 The same React UI and Rust device core build as an Android app. The mobile build
-supports **Wi-Fi/TCP and Bluetooth LE**; Android does not expose a usable USB
-CDC-ACM serial port to this app, so the connection sheet hides USB and the serial
-transport returns a clear “unsupported” error if an address is forced.
+supports **Wi-Fi/TCP, Bluetooth LE, and USB-OTG CDC-ACM**. USB uses a Kotlin
+`UsbManager` fd bridge plus the pure-Rust `android-usb-serial` driver; the
+connection sheet offers USB when the bridge is available.
 
 ## Status
 
@@ -38,7 +38,8 @@ the debug/release APKs; `dist/` is ignored.
 - The shell honors Android safe-area insets, so the chrome clears the status
   and gesture bars. At phone widths the header collapses its labels and action
   set to a two-row layout, keeping the page free of horizontal scroll; Settings
-  hides the desktop-only USB transport and works over Wi-Fi.
+  offers USB when the Android USB bridge is available and otherwise works over
+  Wi-Fi or Bluetooth.
 - Remembered device passwords and the TONE3000 session are encrypted with
   Android Keystore AES-256-GCM and restored across app restarts. Only ciphertext
   is written to private preferences, and that file is excluded from Android

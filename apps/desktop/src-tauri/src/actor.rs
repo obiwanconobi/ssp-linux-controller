@@ -586,9 +586,9 @@ impl Target {
         Ok(Self::Tcp { host, port })
     }
 
-    fn open(&self) -> Device {
+    fn open(&self, request_permission: bool) -> Device {
         match self {
-            Self::Serial { port, baud } => serial_device(port, *baud),
+            Self::Serial { port, baud } => serial_device(port, *baud, request_permission),
             Self::Tcp { host, port } => Device::tcp(host.clone(), *port),
             Self::Ble { address } => Device::ble(address.clone()),
         }
@@ -603,13 +603,18 @@ impl Target {
     }
 }
 
-fn serial_device(port: &str, baud: u32) -> Device {
+fn serial_device(port: &str, baud: u32, request_permission: bool) -> Device {
     #[cfg(target_os = "android")]
     {
-        Device::new(crate::android_usb::AndroidSerialTransport::new(port, baud))
+        Device::new(crate::android_usb::AndroidSerialTransport::new(
+            port,
+            baud,
+            request_permission,
+        ))
     }
     #[cfg(not(target_os = "android"))]
     {
+        let _ = request_permission;
         Device::serial(port, baud)
     }
 }
@@ -626,7 +631,7 @@ fn available_serial_ports() -> Vec<stomp_transport::PortInfo> {
 }
 
 fn open_target(target: &Target, password: Option<&str>) -> IpcResult<(Device, ConnectionInfo)> {
-    let mut device = target.open();
+    let mut device = target.open(true);
     if let Some(password) = password {
         device.set_password(Some(password.to_string()));
     }
@@ -648,7 +653,7 @@ fn open_probe_target(
     target: &Target,
     password: Option<&str>,
 ) -> IpcResult<(Device, ConnectionInfo)> {
-    let mut device = target.open();
+    let mut device = target.open(false);
     if let Some(password) = password {
         device.set_password(Some(password.to_string()));
     }
@@ -1595,10 +1600,10 @@ impl Actor {
         let bluetooth_available = bluetooth.available;
         let message = if cfg!(mobile) {
             if bluetooth_available {
-                format!("No StompStation found over Wi-Fi or Bluetooth.{detail} Enter the pedal's Wi-Fi address.")
+                format!("No StompStation found over Wi-Fi, USB, or Bluetooth.{detail} Enter the pedal's Wi-Fi address or connect over USB-OTG.")
             } else {
                 format!(
-                    "No StompStation found over Wi-Fi.{detail} Enter the pedal's Wi-Fi address."
+                    "No StompStation found over Wi-Fi or USB.{detail} Enter the pedal's Wi-Fi address or connect over USB-OTG."
                 )
             }
         } else {

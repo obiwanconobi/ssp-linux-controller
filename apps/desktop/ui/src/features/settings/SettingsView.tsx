@@ -168,8 +168,8 @@ const MiniControl = ({
 
 export const SettingsView = () => {
   const [section, setSection] = useState<Section>('connection');
-  // Android (and iOS) builds have no USB serial transport; Wi-Fi and
-  // Bluetooth are the available paths there.
+  // iOS has no USB serial transport; Android uses the USB-OTG bridge. Wi-Fi
+  // and Bluetooth remain available on both.
   const mobile = isMobileRuntime();
   const usbAvailable = !mobile || hasAndroidUsb();
   const tauri = isTauriRuntime();

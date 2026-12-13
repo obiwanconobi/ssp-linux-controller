@@ -11,6 +11,7 @@ interface AndroidFileBridge {
   cachePathForName(name: string): string;
   copyFileToUri(sourcePath: string, uri: string): boolean;
   pickCaptureFolder?(): boolean;
+  selectedCaptureTree?(): string;
   scanCaptureTree?(uri: string): string;
 }
 
@@ -33,6 +34,7 @@ export interface AndroidScan {
   root: string;
   files: AndroidScanFile[];
   truncated: boolean;
+  error?: string;
 }
 
 const CAPTURE_EXTENSIONS = new Set(['nam', 'pnam', 'wav', 'vxamp', 'vxam']);
@@ -52,6 +54,7 @@ export const parseAndroidScan = (raw: string): AndroidScan => {
     root?: unknown;
     files?: unknown;
     truncated?: unknown;
+    error?: unknown;
   };
   const files: AndroidScanFile[] = [];
   if (Array.isArray(parsed.files)) {
@@ -80,6 +83,7 @@ export const parseAndroidScan = (raw: string): AndroidScan => {
     root: typeof parsed.root === 'string' && parsed.root ? parsed.root : 'Android folder',
     files,
     truncated: parsed.truncated === true,
+    error: typeof parsed.error === 'string' && parsed.error ? parsed.error : undefined,
   };
 };
 

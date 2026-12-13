@@ -49,8 +49,8 @@ export const ConnectionSheet = () => {
   const [transport, setTransport] = useState<'usb' | 'network' | 'bluetooth'>(
     mobile ? 'network' : 'usb',
   );
-  const [ports, setPorts] = useState(USB_PORTS);
-  const [port, setPort] = useState(USB_PORTS[0].device);
+  const [ports, setPorts] = useState(isTauriRuntime() ? [] : USB_PORTS);
+  const [port, setPort] = useState(isTauriRuntime() ? '' : USB_PORTS[0].device);
   const [address, setAddress] = useState(mobile ? '' : '127.0.0.1:45678');
   const [password, setPassword] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -74,14 +74,16 @@ export const ConnectionSheet = () => {
     void Promise.allSettled([tauriClient.listPorts(), tauriClient.discoverWifi()]).then(
       ([portResult, wifiResult]) => {
         if (cancelled) return;
-        if (portResult.status === 'fulfilled' && portResult.value.length > 0) {
+        if (portResult.status === 'fulfilled') {
           const mapped = portResult.value.map((item) => ({
             device: item.device,
             description: item.description || (item.usb ? 'USB serial' : 'serial port'),
           }));
           setPorts(mapped);
           setPort((previous) =>
-            mapped.some((item) => item.device === previous) ? previous : mapped[0].device,
+            mapped.some((item) => item.device === previous)
+              ? previous
+              : (mapped[0]?.device ?? ''),
           );
         }
         if (wifiResult.status === 'fulfilled') setNetworkDevices(wifiResult.value);
@@ -389,11 +391,15 @@ export const ConnectionSheet = () => {
                   value={port}
                   onChange={(event) => setPort(event.target.value)}
                 >
-                  {ports.map((item) => (
-                    <option key={item.device} value={item.device}>
-                      {item.device} — {item.description}
-                    </option>
-                  ))}
+                  {ports.length === 0 ? (
+                    <option value="">No USB devices found</option>
+                  ) : (
+                    ports.map((item) => (
+                      <option key={item.device} value={item.device}>
+                        {item.device} — {item.description}
+                      </option>
+                    ))
+                  )}
                 </select>
                 <div className="connection-toggles">
                   <button
