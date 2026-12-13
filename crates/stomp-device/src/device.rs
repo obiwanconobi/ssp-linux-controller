@@ -1716,14 +1716,11 @@ impl Device {
 
     // ---- uploads --------------------------------------------------------
 
-    pub fn preflight_upload(
+    pub fn upload_target(
         &self,
         kind: UploadKind,
-        raw: &[u8],
-        file_name: &str,
         target: &str,
-        slot: Option<usize>,
-    ) -> Result<Preflight, ProtocolError> {
+    ) -> Result<(Vec<String>, usize), ProtocolError> {
         let list = self
             .nodes
             .get(target)
@@ -1781,14 +1778,23 @@ impl Device {
                     .collect()
             })
             .unwrap_or_default();
-        preflight(
-            kind,
-            raw,
-            file_name,
-            &names,
-            slot,
-            list.size().map(|size| size as usize),
-        )
+        let slot_size = list
+            .size()
+            .map(|size| size as usize)
+            .unwrap_or_else(|| kind.default_slot_size());
+        Ok((names, slot_size))
+    }
+
+    pub fn preflight_upload(
+        &self,
+        kind: UploadKind,
+        raw: &[u8],
+        file_name: &str,
+        target: &str,
+        slot: Option<usize>,
+    ) -> Result<Preflight, ProtocolError> {
+        let (names, slot_size) = self.upload_target(kind, target)?;
+        preflight(kind, raw, file_name, &names, slot, Some(slot_size))
     }
 
     pub fn upload(
@@ -1866,6 +1872,57 @@ impl Device {
             .map(|size| size as usize);
         let prepared = prepare_upload(kind, raw, name, slot_size)?;
         let result = self.perform_upload(target, preflight.slot, &prepared, &mut on_progress)?;
+        self.verify_upload_published(target, &result)?;
+        self.revision += 1;
+        Ok(result)
+    }
+
+    /// Upload chunks that were prepared off the actor thread. The target,
+    /// slot, name, and size are re-checked against the live node store before
+    /// any write; callers must still validate the file structure off-thread.
+    pub fn upload_prepared_with_progress<F>(
+        &mut self,
+        prepared: PreparedUpload,
+        target: &str,
+        slot: Option<usize>,
+        mut on_progress: F,
+    ) -> Result<Option<UploadResult>, ProtocolError>
+    where
+        F: FnMut(&UploadProgress) -> bool,
+    {
+        let (names, slot_size) = self.upload_target(prepared.kind, target)?;
+        if prepared.kind != UploadKind::Ir && prepared.raw_bytes > slot_size {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "{} file is larger than the {slot_size} byte slot",
+                prepared.kind.label()
+            )));
+        }
+        let slot = match slot {
+            Some(slot) => slot,
+            None => names.iter().position(|name| name.is_empty()).ok_or_else(|| {
+                ProtocolError::InvalidRequest("no free slots; choose a slot to overwrite".into())
+            })?,
+        };
+        if !names.is_empty() && slot >= names.len() {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "slot {slot} is outside the {} slot list",
+                names.len()
+            )));
+        }
+        if let Some(problem) = list_name_error(prepared.name.trim()) {
+            return Err(ProtocolError::InvalidRequest(problem.into()));
+        }
+        let result = self.perform_upload(target, slot, &prepared, &mut on_progress)?;
+        self.verify_upload_published(target, &result)?;
+        self.revision += 1;
+        Ok(result)
+    }
+
+    fn verify_upload_published(
+        &mut self,
+        target: &str,
+        result: &Option<UploadResult>,
+    ) -> Result<(), ProtocolError> {
         // Even a cancelled upload resyncs the target list so the UI never
         // shows a slot state that the device has already moved past.
         let refreshed = self.read_path(target, Duration::from_millis(3_000));
@@ -1896,8 +1953,7 @@ impl Device {
                 )));
             }
         }
-        self.revision += 1;
-        Ok(result)
+        Ok(())
     }
 
     fn perform_upload<F>(
@@ -3917,6 +3973,72 @@ mod tests {
                 .and_then(Value::as_str),
             Some("Progress Test")
         );
+    }
+
+    #[test]
+    fn prepared_upload_writes_the_same_chunks_as_the_file_path_upload() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut steps = dwrite_steps(&prepared);
+        steps.push(read_step());
+
+        let (mut file_device, file_writes) = recording_device(steps.clone());
+        file_device.nodes.insert(TARGET, list_node(&["", ""]));
+        file_device
+            .upload_with_progress(UploadKind::Nam, RAW, "progress.nam", TARGET, Some(0), |_| true)
+            .unwrap()
+            .expect("the file-path upload should complete");
+
+        let (mut prepared_device, prepared_writes) = recording_device(steps);
+        prepared_device.nodes.insert(TARGET, list_node(&["", ""]));
+        prepared_device
+            .upload_prepared_with_progress(prepared, TARGET, Some(0), |_| true)
+            .unwrap()
+            .expect("the prepared upload should complete");
+
+        assert_eq!(write_texts(&prepared_writes), write_texts(&file_writes));
+    }
+
+    #[test]
+    fn prepared_upload_rejects_a_non_capture_target_before_writing() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            r"root\presets",
+            stomp_protocol::node::Node::new(
+                json!({
+                    "type":"list",
+                    "item_type":"pst_pst",
+                    "value":["A"],
+                    "size":32768,
+                    "chunk":1024
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        );
+
+        let error = device
+            .upload_prepared_with_progress(prepared, r"root\presets", Some(0), |_| true)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("not a supported capture list"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn prepared_upload_rejects_an_out_of_range_slot_before_writing() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        device.nodes.insert(TARGET, list_node(&["", ""]));
+
+        let error = device
+            .upload_prepared_with_progress(prepared, TARGET, Some(99), |_| true)
+            .unwrap_err();
+        assert!(error.to_string().contains("outside"), "{error}");
     }
 
     #[test]
