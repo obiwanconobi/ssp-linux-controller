@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   commitAndroidSaveTarget,
+  hasAndroidUsb,
   parseAndroidScan,
   pickAndroidCaptureFolder,
   prepareAndroidSaveTarget,
@@ -97,6 +98,16 @@ describe('Android document bridge', () => {
     expect(parsed.root).toBe('Captures');
     expect(parsed.files.map((file) => file.name)).toEqual(['Amp.nam', 'Cab.wav']);
     expect(parsed.files[0]).toMatchObject({ kind: 'nam', uri: 'content://tree/Amp.nam' });
+  });
+
+  it('detects the Android bridge as USB-capable', () => {
+    expect(hasAndroidUsb()).toBe(false);
+    window.StompAndroid = {
+      resolveFileUri: () => '',
+      cachePathForName: () => '',
+      copyFileToUri: () => true,
+    };
+    expect(hasAndroidUsb()).toBe(true);
   });
 
   it('resolves the folder callback from the Android bridge', async () => {

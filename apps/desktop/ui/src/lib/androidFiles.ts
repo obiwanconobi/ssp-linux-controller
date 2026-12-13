@@ -38,6 +38,9 @@ export interface AndroidScan {
 const CAPTURE_EXTENSIONS = new Set(['nam', 'pnam', 'wav', 'vxamp', 'vxam']);
 const CAPTURE_KINDS = new Set(['nam', 'pnam', 'ir', 'vxamp']);
 
+export const hasAndroidUsb = (): boolean =>
+  typeof window !== 'undefined' && Boolean(window.StompAndroid);
+
 export const hasAndroidSaf = (): boolean => {
   const candidate = typeof window !== 'undefined' ? window.StompAndroid : undefined;
   return Boolean(candidate?.pickCaptureFolder && candidate?.scanCaptureTree);

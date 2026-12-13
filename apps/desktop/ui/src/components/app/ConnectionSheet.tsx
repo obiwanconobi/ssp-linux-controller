@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
+import { hasAndroidUsb } from '../../lib/androidFiles';
 import type { BleDevice, BluetoothStatus, DiscoveredDevice } from '../../ipc/client';
 import { useAppStore } from '../../stores/useAppStore';
 
@@ -44,6 +45,7 @@ export const ConnectionSheet = () => {
   const disconnect = useAppStore((state) => state.disconnect);
   const notify = useAppStore((state) => state.notify);
   const mobile = isMobileRuntime();
+  const usbAvailable = !mobile || hasAndroidUsb();
   const [transport, setTransport] = useState<'usb' | 'network' | 'bluetooth'>(
     mobile ? 'network' : 'usb',
   );
@@ -227,7 +229,9 @@ export const ConnectionSheet = () => {
               <Dialog.Title className="dialog-title">Connect to your pedal</Dialog.Title>
               <p className="hint">
                 {mobile
-                  ? 'Wi-Fi discovery, Bluetooth, or enter the pedal’s host and port.'
+                  ? usbAvailable
+                    ? 'Wi-Fi discovery, USB-OTG, Bluetooth, or enter the pedal’s host and port.'
+                    : 'Wi-Fi discovery, Bluetooth, or enter the pedal’s host and port.'
                   : 'USB CDC-ACM, Bluetooth LE, a discovered network device, or the deterministic simulator.'}
               </p>
             </div>
@@ -246,7 +250,9 @@ export const ConnectionSheet = () => {
                   <strong>Searching for StompStation</strong>
                   <span>
                     {mobile
-                      ? 'Wi-Fi first, then Bluetooth. You can connect manually below.'
+                      ? usbAvailable
+                        ? 'Wi-Fi first, then USB and Bluetooth. You can connect manually below.'
+                        : 'Wi-Fi first, then Bluetooth. You can connect manually below.'
                       : 'Wi-Fi first, then USB and Bluetooth. You can connect manually below.'}
                   </span>
                 </div>
@@ -344,7 +350,7 @@ export const ConnectionSheet = () => {
             </section>
 
             <div className="segmented" role="group" aria-label="Transport">
-              {!mobile && (
+              {usbAvailable && (
                 <button type="button" aria-pressed={transport === 'usb'} onClick={() => setTransport('usb')}>
                   <Usb size={12} /> USB
                 </button>
@@ -367,7 +373,7 @@ export const ConnectionSheet = () => {
               )}
             </div>
 
-            {transport === 'usb' && !mobile ? (
+            {transport === 'usb' && usbAvailable ? (
               <section className="connection-section">
                 <div className="section-title">
                   <Cable size={13} /> Serial port

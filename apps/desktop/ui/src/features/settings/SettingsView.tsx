@@ -26,6 +26,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityList } from '../../components/kit/ActivityList';
 import { Knob } from '../../components/kit/Knob';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
+import { hasAndroidUsb } from '../../lib/androidFiles';
 import type {
   BleDevice,
   BluetoothStatus,
@@ -170,6 +171,7 @@ export const SettingsView = () => {
   // Android (and iOS) builds have no USB serial transport; Wi-Fi and
   // Bluetooth are the available paths there.
   const mobile = isMobileRuntime();
+  const usbAvailable = !mobile || hasAndroidUsb();
   const tauri = isTauriRuntime();
   const theme = useAppStore((state) => state.theme);
   const density = useAppStore((state) => state.density);
@@ -568,9 +570,9 @@ export const SettingsView = () => {
                           : 'Network'}
                   </span>
                 </header>
-                {(!mobile || bluetooth?.available) && (
+                {(usbAvailable || bluetooth?.available) && (
                   <div className="segmented settings-transport" role="group" aria-label="Transport">
-                    {!mobile && (
+                    {usbAvailable && (
                       <button type="button" aria-pressed={transport === 'usb'} onClick={() => setTransport('usb')}>
                         <Usb size={12} /> USB
                       </button>
@@ -593,7 +595,7 @@ export const SettingsView = () => {
                     )}
                   </div>
                 )}
-                {transport === 'usb' && !mobile ? (
+                {transport === 'usb' && usbAvailable ? (
                   <div className="settings-rows">
                     <div className="settings-row settings-row--stack">
                       <div>
