@@ -135,6 +135,22 @@ describe('refreshDevice block editor fetches', () => {
     expect(client.reconnect).toHaveBeenCalled();
   });
 
+  it('does not restore the old device after a post-connect read fails', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.connect.mockResolvedValueOnce({
+      ...info,
+      address: 'tcp:127.0.0.1:45999',
+      transport: 'network 127.0.0.1:45999',
+    });
+    client.selectBlock.mockRejectedValueOnce(new Error('editor read failed'));
+
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45999');
+
+    const state = useAppStore.getState();
+    expect(state.connection.connected).toBe(false);
+    expect(client.reconnect).not.toHaveBeenCalled();
+  });
+
   it('overlays pending control, master, and EQ values onto the refresh', async () => {
     await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
     const controlWrite = deferred<RustSnapshot>();

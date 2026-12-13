@@ -4052,8 +4052,18 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       },
       connectionOpen: true,
     }));
+    let connectFailed = false;
     try {
-      const { snapshot, editors, info } = await collectDevice(address, password);
+      let info: ConnectionInfo | null = null;
+      try {
+        info = await tauriClient.connect(address, password);
+      } catch (error) {
+        // Only a failed connect IPC proves the previous session survived; a
+        // failure after a successful connect must not claim the old device.
+        connectFailed = true;
+        throw error;
+      }
+      const { snapshot, editors } = await collectDevice();
       if (!info) throw new Error('the device did not return connection information');
       lastDeviceSnapshot = snapshot;
       const current = get();
@@ -4128,7 +4138,7 @@ export const useAppStore = create<AppStore>()((set, get) => ({
       // The actor opens a new link before disturbing the current one, so a
       // failed manual connect can leave an existing session running. Verify
       // that before the catch reports the app offline.
-      if (previousConnection.connected && lastDeviceSnapshot) {
+      if (connectFailed && previousConnection.connected && lastDeviceSnapshot) {
         try {
           await tauriClient.reconnect();
           set((state) => ({

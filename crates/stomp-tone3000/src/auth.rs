@@ -148,6 +148,14 @@ async fn token_request(
             .get("error")
             .and_then(Value::as_str)
             .unwrap_or("token request failed");
+        // Status wins over the body: a 5xx that happens to carry an
+        // `invalid_grant` body is a transient server failure, not proof that
+        // the refresh token is dead.
+        if status.is_server_error() {
+            return Err(Tone3000Error::Server(format!(
+                "token endpoint returned HTTP {status}"
+            )));
+        }
         if error == "invalid_grant" {
             return Err(Tone3000Error::InvalidGrant);
         }
@@ -157,15 +165,10 @@ async fn token_request(
             .or_else(|| value.get("message").and_then(Value::as_str))
             .unwrap_or(error);
         // 401/403 means this refresh token can never succeed; the session must
-        // ask the user to reconnect. Only 5xx (and other unexpected statuses)
-        // stay transient so a still-valid refresh token is kept.
+        // ask the user to reconnect. Other unexpected statuses stay transient
+        // so a still-valid refresh token is kept.
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(Tone3000Error::Unauthorized);
-        }
-        if status.is_server_error() {
-            return Err(Tone3000Error::Server(format!(
-                "token endpoint returned HTTP {status}"
-            )));
         }
         return Err(Tone3000Error::Api(description.to_string()));
     }
@@ -240,6 +243,14 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, Tone3000Error::Server(_)), "{error}");
         assert!(error.retryable());
+
+        // A 5xx body must not be able to turn into the destructive
+        // `invalid_grant` path.
+        let base = token_server(503, r#"{"error":"invalid_grant"}"#).await;
+        let error = refresh_token(&http, &base, "client", "refresh")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Tone3000Error::Server(_)), "{error}");
     }
 
     #[test]
