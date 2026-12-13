@@ -734,10 +734,7 @@ pub async fn begin_upload(
         })
         .await?;
     let key = read_upload_key(file_path.clone()).await?;
-    if let Some(prepared) = state
-        .upload_cache
-        .take(&key, &target, kind, info.slot_size)
-    {
+    if let Some(prepared) = state.upload_cache.take(&key, &target, kind, info.slot_size) {
         return state
             .actor
             .call(|reply| ActorCommand::BeginPreparedUpload {
@@ -1834,7 +1831,6 @@ mod tests {
         tone3000_page_allowed, tuner_note, tuner_view, validate_block_key, BlockPreset,
     };
     use crate::actor::UploadTarget;
-    use stomp_upload::UploadKind;
     use serde_json::{json, Value};
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1842,6 +1838,7 @@ mod tests {
     use stomp_protocol::node::{Node, NodeStore};
     use stomp_protocol::{TUNER_FREQ_PATH, TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH};
     use stomp_transport::Step;
+    use stomp_upload::UploadKind;
 
     fn tuner_reply(path: &str, value: Value) -> Vec<u8> {
         let mut text = format!("{path}:{}\n", json!({ "type": "item", "value": value }));

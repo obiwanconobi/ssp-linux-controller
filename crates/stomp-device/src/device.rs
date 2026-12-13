@@ -1899,9 +1899,14 @@ impl Device {
         }
         let slot = match slot {
             Some(slot) => slot,
-            None => names.iter().position(|name| name.is_empty()).ok_or_else(|| {
-                ProtocolError::InvalidRequest("no free slots; choose a slot to overwrite".into())
-            })?,
+            None => names
+                .iter()
+                .position(|name| name.is_empty())
+                .ok_or_else(|| {
+                    ProtocolError::InvalidRequest(
+                        "no free slots; choose a slot to overwrite".into(),
+                    )
+                })?,
         };
         if !names.is_empty() && slot >= names.len() {
             return Err(ProtocolError::InvalidRequest(format!(
@@ -2570,11 +2575,7 @@ impl Device {
                         "upload".into()
                     },
                 },
-                bytes: if reuse {
-                    Vec::new()
-                } else {
-                    dependency.bytes
-                },
+                bytes: if reuse { Vec::new() } else { dependency.bytes },
                 reuse,
             });
         }
@@ -2622,12 +2623,9 @@ impl Device {
         }
 
         let preset_name = manifest.preset.name.clone();
-        if let Err(error) = self.upload_preset_payload(
-            &list_path,
-            options.target_slot,
-            &preset_name,
-            &preset_bytes,
-        ) {
+        if let Err(error) =
+            self.upload_preset_payload(&list_path, options.target_slot, &preset_name, &preset_bytes)
+        {
             let partial = if written.is_empty() {
                 "no dependencies were written".to_string()
             } else {
@@ -3984,7 +3982,14 @@ mod tests {
         let (mut file_device, file_writes) = recording_device(steps.clone());
         file_device.nodes.insert(TARGET, list_node(&["", ""]));
         file_device
-            .upload_with_progress(UploadKind::Nam, RAW, "progress.nam", TARGET, Some(0), |_| true)
+            .upload_with_progress(
+                UploadKind::Nam,
+                RAW,
+                "progress.nam",
+                TARGET,
+                Some(0),
+                |_| true,
+            )
             .unwrap()
             .expect("the file-path upload should complete");
 

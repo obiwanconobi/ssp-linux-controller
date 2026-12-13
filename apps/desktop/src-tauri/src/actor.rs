@@ -1284,9 +1284,8 @@ impl Actor {
                 slot,
                 reply,
             } => {
-                let _ = reply.send(self.begin_prepared_upload(
-                    generation, id, prepared, &target, slot,
-                ));
+                let _ =
+                    reply.send(self.begin_prepared_upload(generation, id, prepared, &target, slot));
             }
             ActorCommand::DownloadListItem {
                 id,

@@ -125,7 +125,10 @@ mod tests {
             cache.take(&key, "root\\nam_amp", UploadKind::Nam, 65536),
             Some(prepared)
         );
-        assert_eq!(cache.take(&key, "root\\nam_amp", UploadKind::Nam, 65536), None);
+        assert_eq!(
+            cache.take(&key, "root\\nam_amp", UploadKind::Nam, 65536),
+            None
+        );
 
         cache.store(
             key.clone(),
@@ -160,7 +163,12 @@ mod tests {
             test_prepared(),
         );
         assert_eq!(
-            cache.take(&test_key("a.nam", 1, 1), "root\\nam_amp", UploadKind::Nam, 65536),
+            cache.take(
+                &test_key("a.nam", 1, 1),
+                "root\\nam_amp",
+                UploadKind::Nam,
+                65536
+            ),
             None
         );
 
@@ -174,7 +182,12 @@ mod tests {
         );
         cache.clear();
         assert_eq!(
-            cache.take(&test_key("a.nam", 1, 1), "root\\nam_amp", UploadKind::Nam, 65536),
+            cache.take(
+                &test_key("a.nam", 1, 1),
+                "root\\nam_amp",
+                UploadKind::Nam,
+                65536
+            ),
             None
         );
     }
