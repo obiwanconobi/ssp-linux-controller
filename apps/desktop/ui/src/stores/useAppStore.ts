@@ -4434,27 +4434,6 @@ export const useAppStore = create<AppStore>()((set, get) => ({
         mapped.connection.address = latest.connection.address;
         let blocks = mapped.blocks;
         for (const conflict of latest.conflicts) {
-          if (conflict.kind === 'master' && conflict.field) {
-            (mapped.master as unknown as Record<string, ConflictValue>)[conflict.field] =
-              Number(conflict.localValue);
-            continue;
-          }
-          if (conflict.kind === 'eq') {
-            if (conflict.id === 'eq.enabled') {
-              mapped.eqEnabled = Boolean(conflict.localValue);
-            } else {
-              const band = mapped.eq.find((item) => item.index === conflict.index);
-              if (band && conflict.field) {
-                if (conflict.field === 'type') {
-                  band.type = String(conflict.localValue) as EqBand['type'];
-                } else {
-                  (band as unknown as Record<string, ConflictValue>)[conflict.field] =
-                    Number(conflict.localValue);
-                }
-              }
-            }
-            continue;
-          }
           if (!conflict.blockId) continue;
           blocks = blocks.map((block) => {
             if (block.id !== conflict.blockId) return block;
@@ -4507,6 +4486,30 @@ export const useAppStore = create<AppStore>()((set, get) => ({
           mapped.eqEnabled,
           conflictMap,
         );
+        // Apply the retained conflicts after the overlay. Doing it before
+        // would replace the raw device values with the local conflict values,
+        // so the overlay would compare local-to-local and drop a conflict
+        // whose write has been pending for more than 250 ms.
+        for (const conflict of pendingOverlay.conflicts.values()) {
+          if (conflict.kind === 'master' && conflict.field) {
+            (mapped.master as unknown as Record<string, ConflictValue>)[conflict.field] =
+              Number(conflict.localValue);
+          } else if (conflict.kind === 'eq') {
+            if (conflict.id === 'eq.enabled') {
+              mapped.eqEnabled = Boolean(conflict.localValue);
+            } else {
+              const band = mapped.eq.find((item) => item.index === conflict.index);
+              if (band && conflict.field) {
+                if (conflict.field === 'type') {
+                  band.type = String(conflict.localValue) as EqBand['type'];
+                } else {
+                  (band as unknown as Record<string, ConflictValue>)[conflict.field] =
+                    Number(conflict.localValue);
+                }
+              }
+            }
+          }
+        }
         const selected =
           mapped.blocks.find((block) => block.id === latest.selectedBlockId)?.id ??
           mapped.blocks[0]?.id ??

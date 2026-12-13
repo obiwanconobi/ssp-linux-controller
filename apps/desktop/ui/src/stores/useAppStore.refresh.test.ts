@@ -191,6 +191,31 @@ describe('refreshDevice block editor fetches', () => {
     await vi.waitFor(() => expect(useAppStore.getState().pending).toHaveLength(0));
   });
 
+  it('keeps a master conflict after a refresh older than the 250 ms write window', async () => {
+    await useAppStore.getState().connectReal('tcp:127.0.0.1:45678');
+    client.setMaster.mockImplementationOnce(() => new Promise(() => undefined));
+    useAppStore.getState().setMaster('volume', 66);
+    await new Promise((resolve) => setTimeout(resolve, 280));
+
+    const event = structuredClone(fixture.snapshot);
+    event.revision = useAppStore.getState().save.revision + 1;
+    event.preset.current = useAppStore.getState().preset.current;
+    event.master.volume = { ...event.master.volume!, value: 55 };
+    useAppStore.getState().applyDeviceSnapshot(event);
+    expect(
+      useAppStore.getState().conflicts.find((item) => item.id === 'master.volume'),
+    ).toMatchObject({ localValue: 66, deviceValue: 55 });
+
+    client.getSnapshot.mockResolvedValueOnce(event);
+    await useAppStore.getState().refreshDevice();
+
+    const state = useAppStore.getState();
+    expect(
+      state.conflicts.find((item) => item.id === 'master.volume'),
+    ).toMatchObject({ localValue: 66, deviceValue: 55 });
+    expect(state.master.volume).toBe(66);
+  });
+
   it('runs a full refresh after the normal refresh already in flight', async () => {
     const snapshotGate = deferred<RustSnapshot>();
     client.getSnapshot.mockReturnValueOnce(snapshotGate.promise);
