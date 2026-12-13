@@ -651,3 +651,75 @@
   font-weight: 700;
   letter-spacing: 0.12em;
 }
+
+/* ---------------------------------------------------------------------------
+   Phone board cards
+
+   The mobile card is not a PedalShell, so reuse the maker variables on a small
+   cabinet chip instead of the full faceplate.
+   ------------------------------------------------------------------------- */
+
+.mobile-block-card__cabinet {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  justify-content: center;
+  width: 34px;
+  height: 38px;
+  padding: 3px 2px;
+  overflow: hidden;
+  border: 1px solid #050505;
+  border-radius: 4px 4px 3px 3px;
+  background: var(
+    --amp-tolex,
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 4px),
+    linear-gradient(180deg, #1d1a17, #0b0908)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.8);
+}
+
+.mobile-block-card__cabinet::before {
+  content: '';
+  position: absolute;
+  inset: 15px 3px 4px;
+  border: 1px solid var(--amp-piping, #8a6b4c);
+  border-radius: 2px;
+  background: var(
+    --amp-grille,
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, #2c241e, #14100d)
+  );
+}
+
+.mobile-block-card__cabinet::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--amp-brandbar, #241f1a);
+}
+
+.mobile-block-card__cabinet-brand {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  padding: 0 1px;
+  overflow: hidden;
+  color: var(--amp-brand-ink, #f3e4d7);
+  background: var(--amp-brandbar, #241f1a);
+  font-family: var(--amp-brand-font, var(--font-ui));
+  font-size: 5px;
+  font-style: var(--amp-brand-style, normal);
+  font-weight: var(--amp-brand-weight, 800);
+  letter-spacing: var(--amp-brand-spacing, 0.04em);
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  text-transform: var(--amp-brand-transform, uppercase);
+  white-space: nowrap;
+}

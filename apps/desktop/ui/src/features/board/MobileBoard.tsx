@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Inspector } from '../../components/kit/Inspector';
 import { AvailableBlocksMenu } from '../../components/kit/SignalChain';
 import { useAppStore } from '../../stores/useAppStore';
+import { ampSkinFor } from '../../lib/ampSkins';
 import type { Block } from '../../types';
 
 const MobileBlockCard = ({
@@ -22,28 +23,40 @@ const MobileBlockCard = ({
   block: Block;
   index: number;
   onSelect: () => void;
-}) => (
-  <button
-    type="button"
-    className={`mobile-block-card${block.fixed ? ' mobile-block-card--fixed' : ''}`}
-    data-block-id={block.id}
-    data-family={block.family}
-    onClick={onSelect}
-  >
-    <span className="mobile-block-card__number mono">{index + 1}</span>
-    <span className="mobile-block-card__dot" aria-hidden="true" />
-    <span className="mobile-block-card__text">
-      <strong>{block.label}</strong>
-      <small>{block.model || block.shortName}</small>
-    </span>
-    <span className={`mobile-block-card__state${block.on ? ' is-on' : ''}`}>
-      {block.on ? 'On' : 'Off'}
-    </span>
-    {block.fixed && <span className="mobile-block-card__fixed">Fixed</span>}
-    <span className="sr-only">Open controls</span>
-    <ChevronRight size={16} aria-hidden="true" />
-  </button>
-);
+}) => {
+  const skin = block.family === 'amp' ? ampSkinFor(block.model ?? block.label) : null;
+  return (
+    <button
+      type="button"
+      className={`mobile-block-card${block.fixed ? ' mobile-block-card--fixed' : ''}`}
+      data-block-id={block.id}
+      data-family={block.family}
+      onClick={onSelect}
+    >
+      <span className="mobile-block-card__number mono">{index + 1}</span>
+      <span className="mobile-block-card__dot" aria-hidden="true" />
+      {skin && (
+        <span
+          className="mobile-block-card__cabinet"
+          data-amp-skin={skin.id}
+          aria-hidden="true"
+        >
+          <span className="mobile-block-card__cabinet-brand">{skin.brand}</span>
+        </span>
+      )}
+      <span className="mobile-block-card__text">
+        <strong>{block.label}</strong>
+        <small>{block.model || block.shortName}</small>
+      </span>
+      <span className={`mobile-block-card__state${block.on ? ' is-on' : ''}`}>
+        {block.on ? 'On' : 'Off'}
+      </span>
+      {block.fixed && <span className="mobile-block-card__fixed">Fixed</span>}
+      <span className="sr-only">Open controls</span>
+      <ChevronRight size={16} aria-hidden="true" />
+    </button>
+  );
+};
 
 export const MobileBoard = () => {
   const blocks = useAppStore((state) => state.blocks);
