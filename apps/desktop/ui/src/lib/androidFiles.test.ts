@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   commitAndroidSaveTarget,
+  parseAndroidScan,
+  pickAndroidCaptureFolder,
   prepareAndroidSaveTarget,
   resolvePickedFile,
 } from './androidFiles';
@@ -60,5 +62,54 @@ describe('Android document bridge', () => {
     const target = prepareAndroidSaveTarget('/tmp/preset.zip', 'preset.zip');
     expect(target).toEqual({ rustPath: '/tmp/preset.zip' });
     commitAndroidSaveTarget(target);
+  });
+
+  it('parses and filters an Android tree scan', () => {
+    const parsed = parseAndroidScan(
+      JSON.stringify({
+        root: 'Captures',
+        truncated: false,
+        files: [
+          {
+            name: 'Amp.nam',
+            relative: 'Amp/Amp.nam',
+            kind: 'nam',
+            size: 12,
+            uri: 'content://tree/Amp.nam',
+          },
+          {
+            name: 'note.txt',
+            relative: 'Amp/note.txt',
+            kind: 'nam',
+            size: 1,
+            uri: 'content://tree/note.txt',
+          },
+          {
+            name: 'Cab.wav',
+            relative: 'Amp/Cab.wav',
+            kind: 'ir',
+            size: 8192,
+            uri: 'content://tree/Cab.wav',
+          },
+        ],
+      }),
+    );
+    expect(parsed.root).toBe('Captures');
+    expect(parsed.files.map((file) => file.name)).toEqual(['Amp.nam', 'Cab.wav']);
+    expect(parsed.files[0]).toMatchObject({ kind: 'nam', uri: 'content://tree/Amp.nam' });
+  });
+
+  it('resolves the folder callback from the Android bridge', async () => {
+    window.StompAndroid = {
+      resolveFileUri: () => '',
+      cachePathForName: () => '',
+      copyFileToUri: () => true,
+      pickCaptureFolder: () => {
+        window.__stompOnCaptureFolder?.('content://tree/root');
+        return true;
+      },
+      scanCaptureTree: () => '',
+    };
+    await expect(pickAndroidCaptureFolder()).resolves.toBe('content://tree/root');
   });
 });

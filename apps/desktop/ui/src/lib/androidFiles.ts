@@ -10,13 +10,95 @@ interface AndroidFileBridge {
   resolveFileUri(uri: string): string;
   cachePathForName(name: string): string;
   copyFileToUri(sourcePath: string, uri: string): boolean;
+  pickCaptureFolder?(): boolean;
+  scanCaptureTree?(uri: string): string;
 }
 
 declare global {
   interface Window {
     StompAndroid?: AndroidFileBridge;
+    __stompOnCaptureFolder?: (uri: string) => void;
   }
 }
+
+export interface AndroidScanFile {
+  name: string;
+  relative: string;
+  kind: 'nam' | 'pnam' | 'ir' | 'vxamp';
+  size: number;
+  uri: string;
+}
+
+export interface AndroidScan {
+  root: string;
+  files: AndroidScanFile[];
+  truncated: boolean;
+}
+
+const CAPTURE_EXTENSIONS = new Set(['nam', 'pnam', 'wav', 'vxamp', 'vxam']);
+const CAPTURE_KINDS = new Set(['nam', 'pnam', 'ir', 'vxamp']);
+
+export const hasAndroidSaf = (): boolean => {
+  const candidate = typeof window !== 'undefined' ? window.StompAndroid : undefined;
+  return Boolean(candidate?.pickCaptureFolder && candidate?.scanCaptureTree);
+};
+
+/** Validate the Kotlin tree scan and drop anything that is not a capture. */
+export const parseAndroidScan = (raw: string): AndroidScan => {
+  const parsed = JSON.parse(raw) as {
+    root?: unknown;
+    files?: unknown;
+    truncated?: unknown;
+  };
+  const files: AndroidScanFile[] = [];
+  if (Array.isArray(parsed.files)) {
+    for (const entry of parsed.files) {
+      if (!entry || typeof entry !== 'object') continue;
+      const file = entry as Record<string, unknown>;
+      const name = typeof file.name === 'string' ? file.name : '';
+      const relative = typeof file.relative === 'string' ? file.relative : name;
+      const kind = typeof file.kind === 'string' ? file.kind : '';
+      const uri = typeof file.uri === 'string' ? file.uri : '';
+      const size = typeof file.size === 'number' ? file.size : 0;
+      const extension = name.includes('.') ? name.split('.').pop()?.toLowerCase() : '';
+      if (!name || !uri || !CAPTURE_KINDS.has(kind) || !CAPTURE_EXTENSIONS.has(extension ?? '')) {
+        continue;
+      }
+      files.push({
+        name,
+        relative,
+        kind: kind as AndroidScanFile['kind'],
+        size,
+        uri,
+      });
+    }
+  }
+  return {
+    root: typeof parsed.root === 'string' && parsed.root ? parsed.root : 'Android folder',
+    files,
+    truncated: parsed.truncated === true,
+  };
+};
+
+/** Ask Android for a document tree and resolve the URI from the JS callback. */
+export const pickAndroidCaptureFolder = (): Promise<string> => {
+  const pick = typeof window !== 'undefined'
+    ? window.StompAndroid?.pickCaptureFolder
+    : undefined;
+  if (!pick) {
+    return Promise.reject(new Error('Android folder picker is unavailable'));
+  }
+  return new Promise<string>((resolve, reject) => {
+    window.__stompOnCaptureFolder = (uri) => {
+      window.__stompOnCaptureFolder = undefined;
+      resolve(uri);
+    };
+    if (!pick()) {
+      window.__stompOnCaptureFolder = undefined;
+      reject(new Error('Android folder picker did not start'));
+    }
+  });
+};
 
 export const isAndroidContentUri = (path: string): boolean =>
   /^content:\/\//i.test(path);

@@ -16,6 +16,9 @@ import { useEffect, useRef, useState } from 'react';
 import { formatBytes } from '../../data/demoDevice';
 import {
   commitAndroidSaveTarget,
+  hasAndroidSaf,
+  parseAndroidScan,
+  pickAndroidCaptureFolder,
   prepareAndroidSaveTarget,
   resolvePickedFile,
 } from '../../lib/androidFiles';
@@ -128,6 +131,7 @@ interface LocalEntry {
   kind: CaptureKind;
   size: number;
   file?: File;
+  uri?: string;
 }
 
 type DeleteTarget =
@@ -283,6 +287,7 @@ export const LibraryView = () => {
   const addActivity = useAppStore((state) => state.addActivity);
   const deviceMode = useAppStore((state) => state.connection.mode === 'device');
   const mobile = isMobileRuntime();
+  const androidSaf = hasAndroidSaf();
   const [tab, setTab] = useState<Tab>('library');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryId>('amps');
@@ -855,12 +860,20 @@ export const LibraryView = () => {
           : entry.kind === 'vxamp'
             ? 'vxamp_list'
             : 'nam_amp');
-    if (tauri && entry.path) {
+    let path = entry.path;
+    if (entry.uri) {
+      try {
+        path = resolvePickedFile(entry.uri);
+      } catch (error) {
+        setLocalError(ipcErrorMessage(error));
+        return;
+      }
+    } else if (tauri && entry.path) {
       rememberDirectoryForPath(`upload.${entry.kind}`, entry.path);
     }
     preparePending(entry.name, entry.size, entry.kind, target, {
       file: entry.file,
-      path: entry.path,
+      path,
     });
     focusTarget(target);
     setTab('library');
@@ -870,6 +883,29 @@ export const LibraryView = () => {
     setLocalScanning(true);
     setLocalError(null);
     try {
+      if (androidSaf && /^content:\/\//i.test(root)) {
+        const scan = parseAndroidScan(window.StompAndroid!.scanCaptureTree!(root));
+        setLocalRoot(scan.root);
+        setLocalEntries(
+          scan.files.map((file) => ({
+            path: file.relative,
+            name: file.name,
+            relative: file.relative,
+            kind: file.kind,
+            size: file.size,
+            uri: file.uri,
+          })),
+        );
+        if (scan.truncated) {
+          notify('Showing the first 5000 captures in this folder', 'warn');
+        }
+        if (scan.files.length === 0) {
+          setLocalError(
+            'No .nam, .pnam, .wav, or .vxamp captures were found in that folder.',
+          );
+        }
+        return;
+      }
       const scan = await tauriClient.scanCaptures(root);
       setLocalRoot(scan.root);
       setLocalEntries(
@@ -895,6 +931,15 @@ export const LibraryView = () => {
   };
 
   const chooseLocalFolder = async () => {
+    if (androidSaf) {
+      try {
+        const selected = await pickAndroidCaptureFolder();
+        if (selected) await loadLocalScan(selected);
+      } catch (error) {
+        setLocalError(ipcErrorMessage(error));
+      }
+      return;
+    }
     if (!tauri) {
       dirInputRef.current?.click();
       return;
@@ -994,7 +1039,7 @@ export const LibraryView = () => {
               [
                 ['library', 'Models & IRs'],
                 ['presets', 'Presets'],
-                ...(mobile
+                ...(mobile && !androidSaf
                   ? []
                   : [['local', 'Local files'] as const]),
                 ['uploads', `Uploads${uploads.filter((uploadItem) => uploadItem.state === 'uploading').length ? ` · ${uploads.filter((uploadItem) => uploadItem.state === 'uploading').length}` : ''}`],
