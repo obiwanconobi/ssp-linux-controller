@@ -75,6 +75,7 @@ class MainActivity : TauriActivity() {
     acquireMulticastLock()
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    UsbSerialBridge.init(applicationContext)
 
     onBackPressedDispatcher.addCallback(
       this,
