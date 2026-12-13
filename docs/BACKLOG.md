@@ -85,13 +85,10 @@ Last updated: 2026-12-11
   emulator workflow runs the suite.
 - Remaining Android work: physical-phone Wi-Fi/mDNS and manual-address
   validation, the Android 17 `ACCESS_LOCAL_NETWORK` allow/deny dialog on a
-  physical/API 37 device, and optional USB-OTG serial. The AAB/upload-key path,
-  tablet/landscape layout, reconnect-on-resume, and the runtime local-network
-  permission request are implemented.
-- Mobile amp-block styling is deferred: phone widths render `MobileBoard`
-  cards, not `PedalShell`, so the full-cabinet amp skins do not appear there.
-  Revisit with any future Amp room mobile work; the likely approach is a
-  compact cabinet chip on `MobileBlockCard`.
+  physical/API 37 device, and the manual USB-OTG checklist in
+  [`ANDROID.md`](ANDROID.md). The AAB/upload-key path, tablet/landscape layout,
+  reconnect-on-resume, the runtime local-network permission request, SAF local
+  folder scanning, USB-OTG, and mobile amp cabinet chips are implemented.
 - Details: [`docs/ANDROID.md`](ANDROID.md) and
   [`docs/ANDROID_UI_TESTING.md`](ANDROID_UI_TESTING.md).
 
