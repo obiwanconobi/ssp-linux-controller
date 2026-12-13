@@ -188,8 +188,21 @@ pub fn read_bundle(bytes: &[u8]) -> Result<LoadedBundle, BundleError> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
         return Err(BundleError::TooLarge);
     }
+    read_bundle_from(Cursor::new(bytes))
+}
+
+/// Read a bundle from an owned archive buffer. The archive bytes are dropped
+/// when parsing returns, so the loaded entries are the only copy left.
+pub fn read_bundle_owned(bytes: Vec<u8>) -> Result<LoadedBundle, BundleError> {
+    if bytes.len() > MAX_ARCHIVE_BYTES {
+        return Err(BundleError::TooLarge);
+    }
+    read_bundle_from(Cursor::new(bytes))
+}
+
+fn read_bundle_from<R: Read + Seek>(source: R) -> Result<LoadedBundle, BundleError> {
     let mut archive =
-        ZipArchive::new(Cursor::new(bytes)).map_err(|error| BundleError::Zip(error.to_string()))?;
+        ZipArchive::new(source).map_err(|error| BundleError::Zip(error.to_string()))?;
     if archive.len() > 64 {
         return Err(BundleError::Zip("too many archive entries".into()));
     }
@@ -685,6 +698,15 @@ root\app\output\pst\level:{"value":0.000000}
             loaded.summary.chain_blocks,
             vec![r"root\app\drive".to_string(), r"root\app\amp".to_string()]
         );
+    }
+
+    #[test]
+    fn owned_bundle_read_matches_the_borrowed_reader() {
+        let (manifest, dependencies) = bundle();
+        let bytes = write_bundle_to_vec(&manifest, &preset_bytes(), &dependencies).unwrap();
+        let borrowed = read_bundle(&bytes).unwrap();
+        let owned = read_bundle_owned(bytes).unwrap();
+        assert_eq!(owned, borrowed);
     }
 
     #[test]
