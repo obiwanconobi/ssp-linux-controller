@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use stomp_preset_bundle::{
-    dependency_archive_path, read_bundle, write_bundle_to_vec, BundleDependency, BundleError,
-    BundleManifest, DependencyManifest,
+    dependency_archive_path, read_bundle, read_bundle_owned, write_bundle_to_vec, BundleDependency,
+    BundleError, BundleManifest, DependencyManifest, LoadedBundle,
 };
 use stomp_protocol::auth;
 use stomp_protocol::command;
@@ -2147,10 +2147,10 @@ impl Device {
     /// Validate a bundle against the current lists without writing anything.
     pub fn import_preflight(
         &mut self,
-        bundle_bytes: &[u8],
+        bundle_bytes: Vec<u8>,
         target_slot: Option<usize>,
     ) -> Result<ImportPreflight, ProtocolError> {
-        let bundle = read_bundle(bundle_bytes).map_err(bundle_error)?;
+        let bundle = read_bundle_owned(bundle_bytes).map_err(bundle_error)?;
         let preset = preset_state(&self.nodes);
         let list_path = preset
             .list_path
@@ -2358,10 +2358,15 @@ impl Device {
     /// verified; a partial failure names what was already written.
     pub fn import_bundle(
         &mut self,
-        bundle_bytes: &[u8],
+        bundle_bytes: Vec<u8>,
         options: ImportOptions,
     ) -> Result<ImportReport, ProtocolError> {
-        let bundle = read_bundle(bundle_bytes).map_err(bundle_error)?;
+        let LoadedBundle {
+            manifest,
+            preset_bytes,
+            dependencies,
+            summary: _,
+        } = read_bundle_owned(bundle_bytes).map_err(bundle_error)?;
         let preset = preset_state(&self.nodes);
         let list_path = preset
             .list_path
@@ -2390,7 +2395,7 @@ impl Device {
                 options.target_slot + 1
             )));
         }
-        let preset_name = bundle.manifest.preset.name.trim();
+        let preset_name = manifest.preset.name.trim();
         if let Some(other) = names.iter().enumerate().find_map(|(slot, name)| {
             if slot == options.target_slot {
                 return None;
@@ -2411,7 +2416,7 @@ impl Device {
         // Resolve and reserve every target slot before the first write. A
         // bundle can contain more than one new capture for the same list, so
         // each dependency must claim a distinct free slot.
-        let capacity_errors = dependency_slot_shortfalls(&self.nodes, &bundle.dependencies);
+        let capacity_errors = dependency_slot_shortfalls(&self.nodes, &dependencies);
         if !capacity_errors.is_empty() {
             return Err(ProtocolError::InvalidRequest(capacity_errors.join("; ")));
         }
@@ -2425,7 +2430,7 @@ impl Device {
         }
         let mut resolved: Vec<Resolved> = Vec::new();
         let mut claimed: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-        for dependency in &bundle.dependencies {
+        for dependency in dependencies {
             let list = self
                 .nodes
                 .get(&dependency.manifest.node_path)
@@ -2509,7 +2514,11 @@ impl Device {
                         "upload".into()
                     },
                 },
-                bytes: dependency.bytes.clone(),
+                bytes: if reuse {
+                    Vec::new()
+                } else {
+                    dependency.bytes
+                },
                 reuse,
             });
         }
@@ -2556,12 +2565,12 @@ impl Device {
             }
         }
 
-        let preset_name = bundle.manifest.preset.name.clone();
+        let preset_name = manifest.preset.name.clone();
         if let Err(error) = self.upload_preset_payload(
             &list_path,
             options.target_slot,
             &preset_name,
-            &bundle.preset_bytes,
+            &preset_bytes,
         ) {
             let partial = if written.is_empty() {
                 "no dependencies were written".to_string()
@@ -2579,7 +2588,7 @@ impl Device {
             target_slot: options.target_slot,
             dependencies_written: written,
             dependencies_reused: reused,
-            preset_bytes: bundle.preset_bytes.len(),
+            preset_bytes: preset_bytes.len(),
         })
     }
 
@@ -4095,7 +4104,7 @@ mod tests {
         insert_preset_slots(&mut device, json!(["A", "", ""]));
         insert_amp_slots(&mut device, json!(["Existing", "", ""]));
 
-        let preflight = device.import_preflight(&archive, Some(1)).unwrap();
+        let preflight = device.import_preflight(archive, Some(1)).unwrap();
         assert!(!preflight.blocked, "{preflight:?}");
         let targets: Vec<_> = preflight
             .dependencies
@@ -4113,7 +4122,7 @@ mod tests {
         insert_preset_slots(&mut device, json!(["A", "", ""]));
         insert_amp_slots(&mut device, json!(["Existing", ""]));
 
-        let preflight = device.import_preflight(&archive, Some(1)).unwrap();
+        let preflight = device.import_preflight(archive.clone(), Some(1)).unwrap();
         assert!(preflight.blocked, "{preflight:?}");
         assert!(
             preflight
@@ -4125,7 +4134,7 @@ mod tests {
 
         let error = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 1,
                     overwrite_preset: false,
@@ -4160,13 +4169,13 @@ mod tests {
             ),
         );
 
-        let preflight = device.import_preflight(&archive, None).unwrap();
+        let preflight = device.import_preflight(archive.clone(), None).unwrap();
         assert!(!preflight.blocked, "{preflight:?}");
         assert_eq!(preflight.preset_name, "Imported Patch");
         assert_eq!(preflight.target_slot, Some(2));
         let report = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 2,
                     overwrite_preset: false,
@@ -4210,7 +4219,7 @@ mod tests {
             ),
         );
 
-        let preflight = device.import_preflight(&archive, None).unwrap();
+        let preflight = device.import_preflight(archive.clone(), None).unwrap();
         assert!(preflight.blocked, "{preflight:?}");
         assert!(
             preflight
@@ -4222,7 +4231,7 @@ mod tests {
 
         let error = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 1,
                     overwrite_preset: false,
@@ -4257,7 +4266,7 @@ mod tests {
         );
         let error = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 0,
                     overwrite_preset: false,

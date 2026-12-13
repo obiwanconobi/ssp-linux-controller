@@ -1317,7 +1317,7 @@ impl Actor {
                         IpcError::internal(format!("could not read the bundle: {error}"))
                     })
                     .and_then(|bytes| {
-                        self.with_device(|device| device.import_preflight(&bytes, target_slot))
+                        self.with_device(|device| device.import_preflight(bytes, target_slot))
                     });
                 let _ = reply.send(result);
             }
@@ -2126,7 +2126,7 @@ impl Actor {
             .map_err(|error| IpcError::internal(format!("could not read the bundle: {error}")))?;
         let result = self.with_device(|device| {
             let report = device.import_bundle(
-                &bytes,
+                bytes,
                 stomp_device::ImportOptions {
                     target_slot,
                     overwrite_preset,
