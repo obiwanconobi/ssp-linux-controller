@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::actor::ActorHandle;
 use crate::tone3000::Tone3000Service;
+use crate::upload_cache::UploadPrepCache;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -14,6 +15,8 @@ pub struct AppState {
     pub demo_allowed: Arc<AtomicBool>,
     /// TONE3000 OAuth session and download library.
     pub tone3000: Arc<Tone3000Service>,
+    /// One prepared upload reused between preflight and begin.
+    pub upload_cache: Arc<UploadPrepCache>,
 }
 
 impl Default for AppState {
@@ -22,6 +25,7 @@ impl Default for AppState {
             actor: ActorHandle::spawn(),
             demo_allowed: Arc::new(AtomicBool::new(false)),
             tone3000: Arc::new(Tone3000Service::new()),
+            upload_cache: Arc::new(UploadPrepCache::default()),
         }
     }
 }

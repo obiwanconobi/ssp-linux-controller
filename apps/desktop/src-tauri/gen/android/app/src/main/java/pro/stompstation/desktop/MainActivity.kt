@@ -1,6 +1,7 @@
 package pro.stompstation.desktop
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -12,6 +13,9 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.documentfile.provider.DocumentFile
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
@@ -38,6 +42,29 @@ class MainActivity : TauriActivity() {
       notifyLocalNetworkPermission(granted)
     }
 
+  private val captureFolderLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      val selected = uri?.toString() ?: ""
+      if (selected.isNotEmpty()) {
+        try {
+          contentResolver.takePersistableUriPermission(
+            uri!!,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+          )
+        } catch (_: Exception) {
+          // A provider may not offer persistable access; the session still works.
+        }
+        getSharedPreferences("stompstation_saf", Context.MODE_PRIVATE)
+          .edit()
+          .putString("capture_tree", selected)
+          .apply()
+      }
+      contentWebView?.evaluateJavascript(
+        "window.__stompOnCaptureFolder && window.__stompOnCaptureFolder(${JSONObject.quote(selected)})",
+        null,
+      )
+    }
+
   override fun onWebViewCreate(webView: WebView) {
     contentWebView = webView
     webView.addJavascriptInterface(AndroidFileBridge(), "StompAndroid")
@@ -52,6 +79,7 @@ class MainActivity : TauriActivity() {
     acquireMulticastLock()
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    UsbSerialBridge.init(applicationContext)
 
     onBackPressedDispatcher.addCallback(
       this,
@@ -241,6 +269,93 @@ class MainActivity : TauriActivity() {
         false
       }
     }
+
+    @JavascriptInterface
+    fun pickCaptureFolder(): Boolean {
+      val webView = contentWebView ?: return false
+      webView.post { captureFolderLauncher.launch(null) }
+      return true
+    }
+
+    @JavascriptInterface
+    fun selectedCaptureTree(): String =
+      getSharedPreferences("stompstation_saf", Context.MODE_PRIVATE)
+        .getString("capture_tree", "")
+        ?: ""
+
+    @JavascriptInterface
+    fun scanCaptureTree(uriString: String): String {
+      var scanError: String? = null
+      return try {
+        val tree = DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(uriString))
+          ?: return emptyCaptureScan("Could not open the selected folder")
+        val files = JSONArray()
+        var truncated = false
+        fun walk(directory: DocumentFile, relative: String, depth: Int) {
+          if (truncated || depth > 16) {
+            truncated = true
+            return
+          }
+          val children = try {
+            directory.listFiles().sortedBy { it.name?.lowercase() ?: "" }
+          } catch (_: Exception) {
+            scanError = "Some folders in the selected tree could not be read"
+            return
+          }
+          for (child in children) {
+            if (files.length() >= 5000) {
+              truncated = true
+              return
+            }
+            val name = child.name ?: continue
+            if (name.startsWith(".")) continue
+            if (child.isDirectory && name in setOf("target", "node_modules", "vendor")) {
+              continue
+            }
+            val childRelative = if (relative.isEmpty()) name else "$relative/$name"
+            if (child.isDirectory) {
+              walk(child, childRelative, depth + 1)
+              continue
+            }
+            val kind = captureKind(name) ?: continue
+            files.put(
+              JSONObject()
+                .put("name", name)
+                .put("relative", childRelative)
+                .put("kind", kind)
+                .put("size", child.length())
+                .put("uri", child.uri.toString()),
+            )
+          }
+        }
+        walk(tree, "", 0)
+        JSONObject()
+          .put("root", try { tree.name } catch (_: Exception) { null } ?: "Android folder")
+          .put("files", files)
+          .put("truncated", truncated)
+          .put("error", scanError ?: "")
+          .toString()
+      } catch (error: Exception) {
+        emptyCaptureScan("Could not read the selected folder: ${error.message ?: "access denied"}")
+      }
+    }
+
+    private fun captureKind(name: String): String? =
+      when (name.substringAfterLast('.', "").lowercase()) {
+        "nam" -> "nam"
+        "pnam" -> "pnam"
+        "wav" -> "ir"
+        "vxamp", "vxam" -> "vxamp"
+        else -> null
+      }
+
+    private fun emptyCaptureScan(error: String? = null): String =
+      JSONObject()
+        .put("root", "Android folder")
+        .put("files", JSONArray())
+        .put("truncated", false)
+        .put("error", error ?: "")
+        .toString()
 
     private fun queryDisplayName(uri: Uri): String? {
       return try {

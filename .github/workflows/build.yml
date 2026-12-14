@@ -2,7 +2,8 @@ name: Build and release
 
 on:
   push:
-  pull_request:
+    branches: [master]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       android_only:

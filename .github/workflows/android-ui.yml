@@ -3,20 +3,12 @@ name: Android UI
 on:
   workflow_dispatch:
   push:
-    branches: [master, main]
+    branches: [master]
     paths:
       - 'apps/desktop/src-tauri/gen/android/**'
       - 'apps/desktop/src-tauri/capabilities/**'
       - 'apps/desktop/ui/**'
       - 'crates/**'
-      - 'scripts/android-e2e.sh'
-      - 'scripts/build-android.sh'
-      - '.github/workflows/android-ui.yml'
-  pull_request:
-    paths:
-      - 'apps/desktop/src-tauri/gen/android/**'
-      - 'apps/desktop/src-tauri/capabilities/**'
-      - 'apps/desktop/ui/e2e/android/**'
       - 'scripts/android-e2e.sh'
       - 'scripts/build-android.sh'
       - '.github/workflows/android-ui.yml'

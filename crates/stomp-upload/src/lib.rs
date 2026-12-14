@@ -91,6 +91,9 @@ pub struct PreparedUpload {
     pub kind: UploadKind,
     pub name: String,
     pub raw_bytes: usize,
+    /// Slot size the payload was padded to. The actor rejects a prepared
+    /// upload whose slot size no longer matches the target device.
+    pub slot_size: usize,
     pub payload_bytes: usize,
     pub chunks: Vec<UploadChunk>,
     /// True when a marker-only chunk follows the last data chunk.
@@ -591,6 +594,7 @@ fn prepare_model_upload_unchecked(
         kind,
         name: name.to_string(),
         raw_bytes: raw.len(),
+        slot_size,
         payload_bytes: payload.len(),
         chunks,
         marker_chunk,
@@ -621,6 +625,7 @@ pub fn prepare_ir_upload(wav: &[u8], name: &str) -> Result<PreparedUpload, Proto
         kind: UploadKind::Ir,
         name: name.to_string(),
         raw_bytes: wav.len(),
+        slot_size: IR_LENGTH * std::mem::size_of::<f32>(),
         payload_bytes: payload.len(),
         chunks,
         marker_chunk: false,
@@ -665,6 +670,7 @@ pub fn prepare_vxamp_upload(
         kind: UploadKind::Vxamp,
         name: name.to_string(),
         raw_bytes: raw.len(),
+        slot_size,
         payload_bytes: payload.len(),
         chunks,
         marker_chunk: false,

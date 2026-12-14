@@ -15,11 +15,12 @@ use stomp_protocol::{
     TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH, VXAMP_PATH,
 };
 use stomp_tone3000::types::{DownloadRecord, ToneDto};
-use stomp_upload::{Preflight, UploadKind};
+use stomp_upload::{preflight, prepare_upload, Preflight, PreparedUpload, UploadKind};
 
-use crate::actor::ActorCommand;
+use crate::actor::{ActorCommand, UploadTarget};
 use crate::error::{IpcError, IpcResult};
 use crate::state::AppState;
+use crate::upload_cache::UploadPrepKey;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Bootstrap {
@@ -123,9 +124,20 @@ pub struct TunerView {
     pub in_tune: bool,
 }
 
+fn available_serial_ports() -> Vec<stomp_transport::PortInfo> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_usb::enumerate_ports()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        stomp_transport::list_serial_ports()
+    }
+}
+
 #[tauri::command]
 pub async fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> IpcResult<Bootstrap> {
-    let ports = tauri::async_runtime::spawn_blocking(stomp_transport::list_serial_ports)
+    let ports = tauri::async_runtime::spawn_blocking(available_serial_ports)
         .await
         .unwrap_or_default();
     let connected = state.is_connected();
@@ -159,7 +171,7 @@ pub async fn get_bootstrap(app: AppHandle, state: State<'_, AppState>) -> IpcRes
 
 #[tauri::command]
 pub fn list_serial_ports() -> Vec<SerialPort> {
-    stomp_transport::list_serial_ports()
+    available_serial_ports()
         .into_iter()
         .map(|port| SerialPort {
             device: port.device,
@@ -177,6 +189,7 @@ pub async fn connect(
     address: String,
     password: Option<String>,
 ) -> IpcResult<ConnectionInfo> {
+    state.upload_cache.clear();
     state
         .actor
         .call(|reply| ActorCommand::Connect {
@@ -192,6 +205,7 @@ pub async fn auto_connect(
     state: State<'_, AppState>,
     password: Option<String>,
 ) -> IpcResult<ConnectionInfo> {
+    state.upload_cache.clear();
     state
         .actor
         .call(|reply| ActorCommand::AutoConnect { password, reply })
@@ -200,6 +214,7 @@ pub async fn auto_connect(
 
 #[tauri::command]
 pub async fn reconnect(state: State<'_, AppState>) -> IpcResult<ConnectionInfo> {
+    state.upload_cache.clear();
     state
         .actor
         .call(|reply| ActorCommand::Reconnect { reply })
@@ -269,6 +284,7 @@ pub async fn scan_bluetooth() -> IpcResult<Vec<stomp_transport::BleDeviceInfo>> 
 
 #[tauri::command]
 pub async fn disconnect(state: State<'_, AppState>) -> IpcResult<()> {
+    state.upload_cache.clear();
     state
         .actor
         .call(|reply| ActorCommand::Disconnect { reply })
@@ -689,16 +705,25 @@ pub async fn preflight_upload(
     slot: Option<usize>,
 ) -> IpcResult<Preflight> {
     let kind = parse_upload_kind(&kind)?;
-    state
+    let (raw, file_name, key) = read_upload_source(file_path).await?;
+    let info = state
         .actor
-        .call(|reply| ActorCommand::PreflightUpload {
+        .call(|reply| ActorCommand::UploadTargetInfo {
             kind,
-            file_path,
-            target,
-            slot,
+            target: target.clone(),
             reply,
         })
-        .await
+        .await?;
+    let slot_size = info.slot_size;
+    let (preflight, prepared) = tauri::async_runtime::spawn_blocking(move || {
+        prepare_upload_request(kind, raw, file_name, info, slot)
+    })
+    .await
+    .map_err(|error| IpcError::internal(format!("upload preparation failed: {error}")))??;
+    state
+        .upload_cache
+        .store(key, target, kind, slot_size, prepared);
+    Ok(preflight)
 }
 
 #[tauri::command]
@@ -711,17 +736,86 @@ pub async fn begin_upload(
     slot: Option<usize>,
 ) -> IpcResult<UploadCompletion> {
     let kind = parse_upload_kind(&kind)?;
-    state
-        .actor
-        .call(|reply| ActorCommand::BeginUpload {
-            id,
-            kind,
-            file_path,
-            target,
-            slot,
-            reply,
+    if !state.actor.begin_preparing() {
+        return Err(IpcError::from(ProtocolError::InvalidRequest(
+            "another upload is already in flight".into(),
+        )));
+    }
+    let result = async {
+        let info = state
+            .actor
+            .call(|reply| ActorCommand::UploadTargetInfo {
+                kind,
+                target: target.clone(),
+                reply,
+            })
+            .await?;
+        // A present file must match its preflight metadata. If it disappeared,
+        // the prepared chunks are still valid; take the entry by path so the
+        // preflight -> begin handoff survives a deleted or moved source file.
+        match read_upload_key(file_path.clone()).await {
+            Ok(key) => {
+                if let Some(prepared) = state.upload_cache.take(&key, &target, kind, info.slot_size)
+                {
+                    let cancelled = state.actor.cancel_requested();
+                    return state
+                        .actor
+                        .call(|reply| ActorCommand::BeginPreparedUpload {
+                            id,
+                            prepared,
+                            target,
+                            slot,
+                            cancelled,
+                            reply,
+                        })
+                        .await;
+                }
+            }
+            Err(_) => {
+                if let Some(prepared) = state.upload_cache.take_for_path(
+                    Path::new(&file_path),
+                    &target,
+                    kind,
+                    info.slot_size,
+                ) {
+                    let cancelled = state.actor.cancel_requested();
+                    return state
+                        .actor
+                        .call(|reply| ActorCommand::BeginPreparedUpload {
+                            id,
+                            prepared,
+                            target,
+                            slot,
+                            cancelled,
+                            reply,
+                        })
+                        .await;
+                }
+            }
+        }
+
+        let (raw, file_name, _) = read_upload_source(file_path).await?;
+        let (preflight, prepared) = tauri::async_runtime::spawn_blocking(move || {
+            prepare_upload_request(kind, raw, file_name, info, slot)
         })
         .await
+        .map_err(|error| IpcError::internal(format!("upload preparation failed: {error}")))??;
+        let cancelled = state.actor.cancel_requested();
+        state
+            .actor
+            .call(|reply| ActorCommand::BeginPreparedUpload {
+                id,
+                prepared,
+                target,
+                slot: slot.or(Some(preflight.slot)),
+                cancelled,
+                reply,
+            })
+            .await
+    }
+    .await;
+    state.actor.finish_preparing();
+    result
 }
 
 #[tauri::command]
@@ -854,6 +948,58 @@ fn parse_upload_kind(kind: &str) -> IpcResult<UploadKind> {
             "unknown upload kind: {other}"
         )))),
     }
+}
+
+fn upload_prep_key(path: &Path) -> IpcResult<UploadPrepKey> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| IpcError::internal(format!("could not read file: {error}")))?;
+    Ok(UploadPrepKey {
+        path: path.to_path_buf(),
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+async fn read_upload_key(path: String) -> IpcResult<UploadPrepKey> {
+    tauri::async_runtime::spawn_blocking(move || upload_prep_key(Path::new(&path)))
+        .await
+        .map_err(|error| IpcError::internal(format!("upload preparation failed: {error}")))?
+}
+
+async fn read_upload_source(path: String) -> IpcResult<(Vec<u8>, String, UploadPrepKey)> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = PathBuf::from(&path);
+        let raw = std::fs::read(&source)
+            .map_err(|error| IpcError::internal(format!("could not read file: {error}")))?;
+        let key = upload_prep_key(&source)?;
+        let file_name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("upload")
+            .to_string();
+        Ok((raw, file_name, key))
+    })
+    .await
+    .map_err(|error| IpcError::internal(format!("upload preparation failed: {error}")))?
+}
+
+fn prepare_upload_request(
+    kind: UploadKind,
+    raw: Vec<u8>,
+    file_name: String,
+    info: UploadTarget,
+    slot: Option<usize>,
+) -> IpcResult<(Preflight, PreparedUpload)> {
+    let preflight = preflight(
+        kind,
+        &raw,
+        &file_name,
+        &info.names,
+        slot,
+        Some(info.slot_size),
+    )?;
+    let prepared = prepare_upload(kind, &raw, preflight.name.trim(), Some(info.slot_size))?;
+    Ok((preflight, prepared))
 }
 
 #[tauri::command]
@@ -1041,7 +1187,7 @@ pub async fn copy_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Ipc
         lines.push("device: not connected".to_string());
     }
     lines.push("serial ports:".to_string());
-    for port in stomp_transport::list_serial_ports() {
+    for port in available_serial_ports() {
         lines.push(format!(
             "  {}  {}  usb={}  {:?}:{:?}",
             port.device, port.description, port.usb, port.vendor_id, port.product_id
@@ -1729,10 +1875,11 @@ pub(crate) mod test_transport {
 #[cfg(test)]
 mod tests {
     use super::{
-        delete_preset_from, is_capture_list_path, project_page_allowed, read_presets_from,
-        read_tuner, sanitize_file_stem, save_preset_to, scan_captures_impl, tone3000_page_allowed,
-        tuner_note, tuner_view, validate_block_key, BlockPreset,
+        delete_preset_from, is_capture_list_path, prepare_upload_request, project_page_allowed,
+        read_presets_from, read_tuner, sanitize_file_stem, save_preset_to, scan_captures_impl,
+        tone3000_page_allowed, tuner_note, tuner_view, validate_block_key, BlockPreset,
     };
+    use crate::actor::UploadTarget;
     use serde_json::{json, Value};
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1740,6 +1887,7 @@ mod tests {
     use stomp_protocol::node::{Node, NodeStore};
     use stomp_protocol::{TUNER_FREQ_PATH, TUNER_LEVEL_PATH, TUNER_ON_PATH, TUNER_REF_PATH};
     use stomp_transport::Step;
+    use stomp_upload::UploadKind;
 
     fn tuner_reply(path: &str, value: Value) -> Vec<u8> {
         let mut text = format!("{path}:{}\n", json!({ "type": "item", "value": value }));
@@ -1929,6 +2077,23 @@ mod tests {
             .iter()
             .any(|file| file.relative.contains(".hidden")));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn prepare_upload_request_rejects_a_malformed_model_before_any_actor_call() {
+        let info = UploadTarget {
+            names: vec![String::new()],
+            slot_size: 1_048_576,
+        };
+        let error = prepare_upload_request(
+            UploadKind::Nam,
+            b"not a nam".to_vec(),
+            "bad.nam".into(),
+            info,
+            Some(0),
+        )
+        .unwrap_err();
+        assert!(error.message.contains("NAM"), "{error:?}");
     }
 
     #[test]

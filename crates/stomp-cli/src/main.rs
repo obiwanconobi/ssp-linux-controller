@@ -229,7 +229,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let bytes = std::fs::read(&values[1])?;
             let mut device = open(&values[0])?;
             device.connect()?;
-            let preflight = device.import_preflight(&bytes, Some(slot))?;
+            let preflight = device.import_preflight(bytes.clone(), Some(slot))?;
             eprintln!("{}", serde_json::to_string_pretty(&preflight)?);
             if preflight.blocked {
                 return Err(Box::new(ProtocolError::InvalidRequest(
@@ -237,7 +237,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 )));
             }
             let report = device.import_bundle(
-                &bytes,
+                bytes,
                 stomp_device::ImportOptions {
                     target_slot: slot,
                     overwrite_preset,

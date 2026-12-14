@@ -21,7 +21,7 @@ use stomp_device::{
 use stomp_protocol::editor::BlockEditor;
 use stomp_protocol::ProtocolError;
 use stomp_protocol::TUNER_ON_PATH;
-use stomp_upload::{Preflight, UploadKind};
+use stomp_upload::{PreparedUpload, UploadKind};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 
@@ -68,6 +68,13 @@ const TUNER_CLOSE_STUCK: &str =
     "the device still reports the tuner as ON; press a footswitch on the pedal to close it";
 
 pub type Reply<T> = oneshot::Sender<IpcResult<T>>;
+
+/// Read-only target metadata used to prepare an upload off the actor thread.
+#[derive(Debug, Clone, Serialize)]
+pub struct UploadTarget {
+    pub names: Vec<String>,
+    pub slot_size: usize,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ActorStatus {
@@ -247,19 +254,17 @@ pub enum ActorCommand {
     FactoryReset {
         reply: Reply<()>,
     },
-    PreflightUpload {
+    UploadTargetInfo {
         kind: UploadKind,
-        file_path: String,
         target: String,
-        slot: Option<usize>,
-        reply: Reply<Preflight>,
+        reply: Reply<UploadTarget>,
     },
-    BeginUpload {
+    BeginPreparedUpload {
         id: String,
-        kind: UploadKind,
-        file_path: String,
+        prepared: PreparedUpload,
         target: String,
         slot: Option<usize>,
+        cancelled: bool,
         reply: Reply<UploadCompletion>,
     },
     DownloadListItem {
@@ -330,7 +335,7 @@ impl ActorCommand {
                 | Self::SetPaused { .. }
                 | Self::BlockEditor { .. }
                 | Self::WifiStatus { .. }
-                | Self::PreflightUpload { .. }
+                | Self::UploadTargetInfo { .. }
                 | Self::PreflightPresetImport { .. }
                 | Self::TunerPoll { .. }
         )
@@ -357,6 +362,7 @@ pub struct ActorHandle {
     connected: Arc<AtomicBool>,
     pending_writes: Arc<AtomicUsize>,
     upload_active: Arc<AtomicBool>,
+    upload_preparing: Arc<AtomicBool>,
     upload_cancel: Arc<AtomicBool>,
     download_active: Arc<AtomicBool>,
     download_cancel: Arc<AtomicBool>,
@@ -377,6 +383,7 @@ impl ActorHandle {
         let connected = Arc::new(AtomicBool::new(false));
         let pending_writes = Arc::new(AtomicUsize::new(0));
         let upload_active = Arc::new(AtomicBool::new(false));
+        let upload_preparing = Arc::new(AtomicBool::new(false));
         let upload_cancel = Arc::new(AtomicBool::new(false));
         let download_active = Arc::new(AtomicBool::new(false));
         let download_cancel = Arc::new(AtomicBool::new(false));
@@ -428,6 +435,7 @@ impl ActorHandle {
             connected,
             pending_writes,
             upload_active,
+            upload_preparing,
             upload_cancel,
             download_active,
             download_cancel,
@@ -466,8 +474,29 @@ impl ActorHandle {
         let _ = self.tx.send(request);
     }
 
+    /// Claim the upload slot before file preparation starts. Returns false
+    /// when another upload is active or already preparing.
+    pub fn begin_preparing(&self) -> bool {
+        if self.upload_active.load(Ordering::SeqCst)
+            || self.upload_preparing.swap(true, Ordering::SeqCst)
+        {
+            return false;
+        }
+        self.upload_cancel.store(false, Ordering::SeqCst);
+        true
+    }
+
+    pub fn finish_preparing(&self) {
+        self.upload_preparing.store(false, Ordering::SeqCst);
+    }
+
+    pub fn cancel_requested(&self) -> bool {
+        self.upload_cancel.load(Ordering::SeqCst)
+    }
+
     pub fn cancel_upload(&self) -> bool {
-        if self.upload_active.load(Ordering::SeqCst) {
+        if self.upload_active.load(Ordering::SeqCst) || self.upload_preparing.load(Ordering::SeqCst)
+        {
             self.upload_cancel.store(true, Ordering::SeqCst);
             true
         } else {
@@ -557,9 +586,9 @@ impl Target {
         Ok(Self::Tcp { host, port })
     }
 
-    fn open(&self) -> Device {
+    fn open(&self, request_permission: bool) -> Device {
         match self {
-            Self::Serial { port, baud } => Device::serial(port.clone(), *baud),
+            Self::Serial { port, baud } => serial_device(port, *baud, request_permission),
             Self::Tcp { host, port } => Device::tcp(host.clone(), *port),
             Self::Ble { address } => Device::ble(address.clone()),
         }
@@ -574,8 +603,35 @@ impl Target {
     }
 }
 
+fn serial_device(port: &str, baud: u32, request_permission: bool) -> Device {
+    #[cfg(target_os = "android")]
+    {
+        Device::new(crate::android_usb::AndroidSerialTransport::new(
+            port,
+            baud,
+            request_permission,
+        ))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = request_permission;
+        Device::serial(port, baud)
+    }
+}
+
+fn available_serial_ports() -> Vec<stomp_transport::PortInfo> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_usb::enumerate_ports()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        stomp_transport::list_serial_ports()
+    }
+}
+
 fn open_target(target: &Target, password: Option<&str>) -> IpcResult<(Device, ConnectionInfo)> {
-    let mut device = target.open();
+    let mut device = target.open(true);
     if let Some(password) = password {
         device.set_password(Some(password.to_string()));
     }
@@ -597,7 +653,7 @@ fn open_probe_target(
     target: &Target,
     password: Option<&str>,
 ) -> IpcResult<(Device, ConnectionInfo)> {
-    let mut device = target.open();
+    let mut device = target.open(false);
     if let Some(password) = password {
         device.set_password(Some(password.to_string()));
     }
@@ -1261,26 +1317,29 @@ impl Actor {
                     )
                 });
             }
-            ActorCommand::PreflightUpload {
+            ActorCommand::UploadTargetInfo {
                 kind,
-                file_path,
                 target,
-                slot,
                 reply,
             } => {
-                let result = self.preflight(kind, &file_path, &target, slot);
+                let result = self.with_device(|device| {
+                    device
+                        .upload_target(kind, &target)
+                        .map(|(names, slot_size)| UploadTarget { names, slot_size })
+                });
                 let _ = reply.send(result);
             }
-            ActorCommand::BeginUpload {
+            ActorCommand::BeginPreparedUpload {
                 id,
-                kind,
-                file_path,
+                prepared,
                 target,
                 slot,
+                cancelled,
                 reply,
             } => {
-                let _ =
-                    reply.send(self.begin_upload(generation, id, kind, &file_path, &target, slot));
+                let _ = reply.send(
+                    self.begin_prepared_upload(generation, id, prepared, &target, slot, cancelled),
+                );
             }
             ActorCommand::DownloadListItem {
                 id,
@@ -1317,7 +1376,7 @@ impl Actor {
                         IpcError::internal(format!("could not read the bundle: {error}"))
                     })
                     .and_then(|bytes| {
-                        self.with_device(|device| device.import_preflight(&bytes, target_slot))
+                        self.with_device(|device| device.import_preflight(bytes, target_slot))
                     });
                 let _ = reply.send(result);
             }
@@ -1453,7 +1512,7 @@ impl Actor {
             }
         }
 
-        let ports = stomp_transport::list_serial_ports();
+        let ports = available_serial_ports();
         let mut tried = Vec::new();
         for port in ports {
             if started.elapsed() >= AUTO_CONNECT_BUDGET {
@@ -1541,10 +1600,10 @@ impl Actor {
         let bluetooth_available = bluetooth.available;
         let message = if cfg!(mobile) {
             if bluetooth_available {
-                format!("No StompStation found over Wi-Fi or Bluetooth.{detail} Enter the pedal's Wi-Fi address.")
+                format!("No StompStation found over Wi-Fi, USB, or Bluetooth.{detail} Enter the pedal's Wi-Fi address or connect over USB-OTG.")
             } else {
                 format!(
-                    "No StompStation found over Wi-Fi.{detail} Enter the pedal's Wi-Fi address."
+                    "No StompStation found over Wi-Fi or USB.{detail} Enter the pedal's Wi-Fi address or connect over USB-OTG."
                 )
             }
         } else {
@@ -1776,33 +1835,23 @@ impl Actor {
         Ok(snapshot)
     }
 
-    fn preflight(
-        &mut self,
-        kind: UploadKind,
-        file_path: &str,
-        target: &str,
-        slot: Option<usize>,
-    ) -> IpcResult<Preflight> {
-        let path = std::path::PathBuf::from(file_path);
-        let raw = std::fs::read(&path)
-            .map_err(|error| IpcError::internal(format!("could not read file: {error}")))?;
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("upload")
-            .to_string();
-        self.with_device(|device| device.preflight_upload(kind, &raw, &file_name, target, slot))
-    }
-
-    fn begin_upload(
+    fn begin_prepared_upload(
         &mut self,
         generation: u64,
         id: String,
-        kind: UploadKind,
-        file_path: &str,
+        prepared: PreparedUpload,
         target: &str,
         slot: Option<usize>,
+        cancelled: bool,
     ) -> IpcResult<UploadCompletion> {
+        if cancelled {
+            let snapshot = self.snapshot()?;
+            return Ok(UploadCompletion {
+                cancelled: true,
+                result: None,
+                snapshot,
+            });
+        }
         if generation != self.generation.load(Ordering::SeqCst) {
             return Err(stale_error());
         }
@@ -1811,21 +1860,15 @@ impl Actor {
                 "another upload is already in flight".into(),
             )));
         }
-        self.upload_cancel.store(false, Ordering::SeqCst);
-
-        let path = std::path::PathBuf::from(file_path);
-        let raw = match std::fs::read(&path) {
-            Ok(raw) => raw,
-            Err(error) => {
-                self.upload_active.store(false, Ordering::SeqCst);
-                return Err(IpcError::internal(format!("could not read file: {error}")));
-            }
-        };
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("upload")
-            .to_string();
+        if self.upload_cancel.swap(false, Ordering::SeqCst) {
+            self.upload_active.store(false, Ordering::SeqCst);
+            let snapshot = self.snapshot()?;
+            return Ok(UploadCompletion {
+                cancelled: true,
+                result: None,
+                snapshot,
+            });
+        }
 
         let app = self.app.lock().ok().and_then(|guard| guard.clone());
         let cancel = self.upload_cancel.clone();
@@ -1840,10 +1883,8 @@ impl Actor {
                 .checked_sub(Duration::from_millis(200))
                 .unwrap_or_else(Instant::now);
             let mut last_upload_percent = -1i32;
-            let outcome = device.upload_with_progress(
-                kind,
-                &raw,
-                &file_name,
+            let outcome = device.upload_prepared_with_progress(
+                prepared,
                 target,
                 slot,
                 |progress: &UploadProgress| {
@@ -2126,7 +2167,7 @@ impl Actor {
             .map_err(|error| IpcError::internal(format!("could not read the bundle: {error}")))?;
         let result = self.with_device(|device| {
             let report = device.import_bundle(
-                &bytes,
+                bytes,
                 stomp_device::ImportOptions {
                     target_slot,
                     overwrite_preset,
@@ -2548,7 +2589,7 @@ impl Actor {
 mod write_classification_tests {
     use super::ActorCommand;
     use stomp_device::ChainEdit;
-    use stomp_upload::UploadKind;
+    use stomp_upload::{PreparedUpload, UploadKind};
     use tokio::sync::oneshot;
 
     fn reply<T>() -> oneshot::Sender<crate::error::IpcResult<T>> {
@@ -2586,11 +2627,9 @@ mod write_classification_tests {
                 reply: reply(),
             },
             ActorCommand::WifiStatus { reply: reply() },
-            ActorCommand::PreflightUpload {
+            ActorCommand::UploadTargetInfo {
                 kind: UploadKind::Nam,
-                file_path: "/tmp/x.nam".into(),
                 target: "root\\nam_amp".into(),
-                slot: None,
                 reply: reply(),
             },
             ActorCommand::PreflightPresetImport {
@@ -2725,12 +2764,20 @@ mod write_classification_tests {
                 reply: reply(),
             },
             ActorCommand::FactoryReset { reply: reply() },
-            ActorCommand::BeginUpload {
+            ActorCommand::BeginPreparedUpload {
                 id: "x".into(),
-                kind: UploadKind::Nam,
-                file_path: "/tmp/x.nam".into(),
+                prepared: PreparedUpload {
+                    kind: UploadKind::Nam,
+                    name: "x".into(),
+                    raw_bytes: 1,
+                    slot_size: 65536,
+                    payload_bytes: 1,
+                    chunks: Vec::new(),
+                    marker_chunk: false,
+                },
                 target: "root\\nam_amp".into(),
                 slot: None,
+                cancelled: false,
                 reply: reply(),
             },
             ActorCommand::DownloadListItem {
@@ -3271,6 +3318,20 @@ mod tests {
     }
 
     #[test]
+    fn cancel_during_preparation_is_observed() {
+        let handle = ActorHandle::spawn();
+        assert!(handle.begin_preparing());
+        assert!(handle.cancel_upload());
+        assert!(handle.cancel_requested());
+        assert!(
+            !handle.begin_preparing(),
+            "a second preparation must be rejected"
+        );
+        handle.finish_preparing();
+        assert!(!handle.cancel_upload(), "an idle actor is not cancellable");
+    }
+
+    #[test]
     fn set_foreground_does_not_count_as_a_pending_write() {
         let (tx, rx) = mpsc::channel();
         let handle = ActorHandle {
@@ -3279,6 +3340,7 @@ mod tests {
             connected: Arc::new(AtomicBool::new(false)),
             pending_writes: Arc::new(AtomicUsize::new(0)),
             upload_active: Arc::new(AtomicBool::new(false)),
+            upload_preparing: Arc::new(AtomicBool::new(false)),
             upload_cancel: Arc::new(AtomicBool::new(false)),
             download_active: Arc::new(AtomicBool::new(false)),
             download_cancel: Arc::new(AtomicBool::new(false)),

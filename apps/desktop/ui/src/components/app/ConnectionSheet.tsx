@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ipcErrorMessage, isMobileRuntime, isTauriRuntime, tauriClient } from '../../ipc/client';
+import { hasAndroidUsb } from '../../lib/androidFiles';
 import type { BleDevice, BluetoothStatus, DiscoveredDevice } from '../../ipc/client';
 import { useAppStore } from '../../stores/useAppStore';
 
@@ -44,11 +45,12 @@ export const ConnectionSheet = () => {
   const disconnect = useAppStore((state) => state.disconnect);
   const notify = useAppStore((state) => state.notify);
   const mobile = isMobileRuntime();
+  const usbAvailable = !mobile || hasAndroidUsb();
   const [transport, setTransport] = useState<'usb' | 'network' | 'bluetooth'>(
     mobile ? 'network' : 'usb',
   );
-  const [ports, setPorts] = useState(USB_PORTS);
-  const [port, setPort] = useState(USB_PORTS[0].device);
+  const [ports, setPorts] = useState(isTauriRuntime() ? [] : USB_PORTS);
+  const [port, setPort] = useState(isTauriRuntime() ? '' : USB_PORTS[0].device);
   const [address, setAddress] = useState(mobile ? '' : '127.0.0.1:45678');
   const [password, setPassword] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -72,14 +74,16 @@ export const ConnectionSheet = () => {
     void Promise.allSettled([tauriClient.listPorts(), tauriClient.discoverWifi()]).then(
       ([portResult, wifiResult]) => {
         if (cancelled) return;
-        if (portResult.status === 'fulfilled' && portResult.value.length > 0) {
+        if (portResult.status === 'fulfilled') {
           const mapped = portResult.value.map((item) => ({
             device: item.device,
             description: item.description || (item.usb ? 'USB serial' : 'serial port'),
           }));
           setPorts(mapped);
           setPort((previous) =>
-            mapped.some((item) => item.device === previous) ? previous : mapped[0].device,
+            mapped.some((item) => item.device === previous)
+              ? previous
+              : (mapped[0]?.device ?? ''),
           );
         }
         if (wifiResult.status === 'fulfilled') setNetworkDevices(wifiResult.value);
@@ -227,7 +231,9 @@ export const ConnectionSheet = () => {
               <Dialog.Title className="dialog-title">Connect to your pedal</Dialog.Title>
               <p className="hint">
                 {mobile
-                  ? 'Wi-Fi discovery, Bluetooth, or enter the pedal’s host and port.'
+                  ? usbAvailable
+                    ? 'Wi-Fi discovery, USB-OTG, Bluetooth, or enter the pedal’s host and port.'
+                    : 'Wi-Fi discovery, Bluetooth, or enter the pedal’s host and port.'
                   : 'USB CDC-ACM, Bluetooth LE, a discovered network device, or the deterministic simulator.'}
               </p>
             </div>
@@ -246,7 +252,9 @@ export const ConnectionSheet = () => {
                   <strong>Searching for StompStation</strong>
                   <span>
                     {mobile
-                      ? 'Wi-Fi first, then Bluetooth. You can connect manually below.'
+                      ? usbAvailable
+                        ? 'Wi-Fi first, then USB and Bluetooth. You can connect manually below.'
+                        : 'Wi-Fi first, then Bluetooth. You can connect manually below.'
                       : 'Wi-Fi first, then USB and Bluetooth. You can connect manually below.'}
                   </span>
                 </div>
@@ -344,7 +352,7 @@ export const ConnectionSheet = () => {
             </section>
 
             <div className="segmented" role="group" aria-label="Transport">
-              {!mobile && (
+              {usbAvailable && (
                 <button type="button" aria-pressed={transport === 'usb'} onClick={() => setTransport('usb')}>
                   <Usb size={12} /> USB
                 </button>
@@ -367,7 +375,7 @@ export const ConnectionSheet = () => {
               )}
             </div>
 
-            {transport === 'usb' && !mobile ? (
+            {transport === 'usb' && usbAvailable ? (
               <section className="connection-section">
                 <div className="section-title">
                   <Cable size={13} /> Serial port
@@ -383,11 +391,15 @@ export const ConnectionSheet = () => {
                   value={port}
                   onChange={(event) => setPort(event.target.value)}
                 >
-                  {ports.map((item) => (
-                    <option key={item.device} value={item.device}>
-                      {item.device} — {item.description}
-                    </option>
-                  ))}
+                  {ports.length === 0 ? (
+                    <option value="">No USB devices found</option>
+                  ) : (
+                    ports.map((item) => (
+                      <option key={item.device} value={item.device}>
+                        {item.device} — {item.description}
+                      </option>
+                    ))
+                  )}
                 </select>
                 <div className="connection-toggles">
                   <button

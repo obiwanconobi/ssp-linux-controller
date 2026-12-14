@@ -1,9 +1,9 @@
 # Android APK
 
 The same React UI and Rust device core build as an Android app. The mobile build
-supports **Wi-Fi/TCP and Bluetooth LE**; Android does not expose a usable USB
-CDC-ACM serial port to this app, so the connection sheet hides USB and the serial
-transport returns a clear “unsupported” error if an address is forced.
+supports **Wi-Fi/TCP, Bluetooth LE, and USB-OTG CDC-ACM**. USB uses a Kotlin
+`UsbManager` fd bridge plus the pure-Rust `android-usb-serial` driver; the
+connection sheet offers USB when the bridge is available.
 
 ## Status
 
@@ -38,7 +38,8 @@ the debug/release APKs; `dist/` is ignored.
 - The shell honors Android safe-area insets, so the chrome clears the status
   and gesture bars. At phone widths the header collapses its labels and action
   set to a two-row layout, keeping the page free of horizontal scroll; Settings
-  hides the desktop-only USB transport and works over Wi-Fi.
+  offers USB when the Android USB bridge is available and otherwise works over
+  Wi-Fi or Bluetooth.
 - Remembered device passwords and the TONE3000 session are encrypted with
   Android Keystore AES-256-GCM and restored across app restarts. Only ciphertext
   is written to private preferences, and that file is excluded from Android
@@ -62,6 +63,15 @@ the debug/release APKs; `dist/` is ignored.
   preflight/upload path still sees a normal file. Save dialogs use the reverse
   bridge: Rust writes an app-cache file, then `copyFileToUri` writes it into the
   user-selected document.
+- The Library's **Local files** tab scans an Android SAF tree. The Kotlin
+  bridge opens `ACTION_OPEN_DOCUMENT_TREE`, persists read access, and returns
+  metadata for up to 5000 captures (16 levels deep). Selecting a row copies
+  that one document into cache before preflight; the tree itself is never
+  bulk-copied.
+- USB-OTG uses `android-usb-serial` for the CDC-ACM protocol and a Kotlin
+  `UsbSerialBridge` for `UsbManager`, the per-device permission dialog, and the
+  `UsbDeviceConnection` fd. Settings and the connection sheet expose USB on
+  Android; the actor auto-connect order is Wi-Fi, USB, then Bluetooth.
 - The emulator UI suite covers connect, the nine-block board (cards in
   portrait, pedal shells in landscape), the chain → editor → chain flow with
   Android Back, a typed knob edit + save, rotation, background/resume, a real
@@ -70,11 +80,6 @@ the debug/release APKs; `dist/` is ignored.
 
 ## What is not supported yet
 
-- USB serial / USB OTG. A future Android USB-host implementation would need a
-  USB serial driver, permission flow, and a serial-to-Transport adapter.
-- The desktop Local-files folder scan. Android SAF tree URIs are not filesystem
-  paths, so the Library tab hides Local files on mobile; single-file capture
-  upload/download works through the content-URI bridge.
 - Play Store publishing: the AAB build/signing path works, but Play Console
   setup is still needed. The CI release keystore signs the sideloaded APK; use
   a dedicated Play upload key for store distribution.
@@ -352,9 +357,23 @@ warning on denial. On API 36 and older the permission is not requested and
 - **Connection times out.** Only one client should own the pedal. Close the
   desktop app/Python UI and retry. On the emulator, use `adb reverse` and
   `127.0.0.1`.
-- **APK installs but shows no device.** Android has no USB serial path in this
-  build; use Wi-Fi or manual TCP.
+- **APK installs but shows no device.** Use Wi-Fi, manual TCP, or USB-OTG. For
+  USB, connect the pedal through an OTG cable, open Settings → Connection →
+  USB, and accept the Android permission dialog. A charge-only cable or a
+  power-limited adapter will not enumerate.
 - **Build cannot find the SDK/NDK.** Export `ANDROID_HOME`, `NDK_HOME`, and
   `JAVA_HOME` before running the script. The Tauri CLI prints the NDK it uses.
 - **Gradle warnings about Java source/target 8.** These come from Tauri/AGP
   templates and are warnings; the build still succeeds with JDK 25.
+
+## Manual USB-OTG checklist
+
+1. Connect the pedal through the OTG cable and open Settings → Connection → USB.
+2. Select the pedal port and accept Android's per-device permission dialog.
+3. Confirm the board loads and a reversible gate bypass write/readback passes.
+4. Unplug mid-poll; confirm the app shows Offline and reconnects after replug.
+5. Deny permission once; confirm a clear error and that Wi-Fi still works.
+6. Move the phone to another USB port/cable and confirm enumeration refreshes.
+
+SAF access is persisted per tree URI; if the provider revokes it, the Local
+files tab reports the scan error instead of showing an empty folder.

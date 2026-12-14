@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use stomp_preset_bundle::{
-    dependency_archive_path, read_bundle, write_bundle_to_vec, BundleDependency, BundleError,
-    BundleManifest, DependencyManifest,
+    dependency_archive_path, read_bundle, read_bundle_owned, write_bundle_to_vec, BundleDependency,
+    BundleError, BundleManifest, DependencyManifest, LoadedBundle,
 };
 use stomp_protocol::auth;
 use stomp_protocol::command;
@@ -1716,14 +1716,11 @@ impl Device {
 
     // ---- uploads --------------------------------------------------------
 
-    pub fn preflight_upload(
+    pub fn upload_target(
         &self,
         kind: UploadKind,
-        raw: &[u8],
-        file_name: &str,
         target: &str,
-        slot: Option<usize>,
-    ) -> Result<Preflight, ProtocolError> {
+    ) -> Result<(Vec<String>, usize), ProtocolError> {
         let list = self
             .nodes
             .get(target)
@@ -1781,14 +1778,23 @@ impl Device {
                     .collect()
             })
             .unwrap_or_default();
-        preflight(
-            kind,
-            raw,
-            file_name,
-            &names,
-            slot,
-            list.size().map(|size| size as usize),
-        )
+        let slot_size = list
+            .size()
+            .map(|size| size as usize)
+            .unwrap_or_else(|| kind.default_slot_size());
+        Ok((names, slot_size))
+    }
+
+    pub fn preflight_upload(
+        &self,
+        kind: UploadKind,
+        raw: &[u8],
+        file_name: &str,
+        target: &str,
+        slot: Option<usize>,
+    ) -> Result<Preflight, ProtocolError> {
+        let (names, slot_size) = self.upload_target(kind, target)?;
+        preflight(kind, raw, file_name, &names, slot, Some(slot_size))
     }
 
     pub fn upload(
@@ -1866,6 +1872,68 @@ impl Device {
             .map(|size| size as usize);
         let prepared = prepare_upload(kind, raw, name, slot_size)?;
         let result = self.perform_upload(target, preflight.slot, &prepared, &mut on_progress)?;
+        self.verify_upload_published(target, &result)?;
+        self.revision += 1;
+        Ok(result)
+    }
+
+    /// Upload chunks that were prepared off the actor thread. The target,
+    /// slot, name, and size are re-checked against the live node store before
+    /// any write; callers must still validate the file structure off-thread.
+    pub fn upload_prepared_with_progress<F>(
+        &mut self,
+        prepared: PreparedUpload,
+        target: &str,
+        slot: Option<usize>,
+        mut on_progress: F,
+    ) -> Result<Option<UploadResult>, ProtocolError>
+    where
+        F: FnMut(&UploadProgress) -> bool,
+    {
+        let (names, slot_size) = self.upload_target(prepared.kind, target)?;
+        if prepared.slot_size != slot_size {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "upload was prepared for a {} byte slot, but {target} is {slot_size} bytes",
+                prepared.slot_size
+            )));
+        }
+        if prepared.kind != UploadKind::Ir && prepared.raw_bytes > slot_size {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "{} file is larger than the {slot_size} byte slot",
+                prepared.kind.label()
+            )));
+        }
+        let slot = match slot {
+            Some(slot) => slot,
+            None => names
+                .iter()
+                .position(|name| name.is_empty())
+                .ok_or_else(|| {
+                    ProtocolError::InvalidRequest(
+                        "no free slots; choose a slot to overwrite".into(),
+                    )
+                })?,
+        };
+        if !names.is_empty() && slot >= names.len() {
+            return Err(ProtocolError::InvalidRequest(format!(
+                "slot {slot} is outside the {} slot list",
+                names.len()
+            )));
+        }
+        if let Some(problem) = list_name_error(prepared.name.trim()) {
+            return Err(ProtocolError::InvalidRequest(problem.into()));
+        }
+        let result = self.perform_upload(target, slot, &prepared, &mut on_progress)?;
+        self.verify_upload_published(target, &result)?;
+        self.revision += 1;
+        Ok(result)
+    }
+
+    fn verify_upload_published(
+        &mut self,
+        target: &str,
+        result: &Option<UploadResult>,
+    ) -> Result<(), ProtocolError> {
         // Even a cancelled upload resyncs the target list so the UI never
         // shows a slot state that the device has already moved past.
         let refreshed = self.read_path(target, Duration::from_millis(3_000));
@@ -1896,8 +1964,7 @@ impl Device {
                 )));
             }
         }
-        self.revision += 1;
-        Ok(result)
+        Ok(())
     }
 
     fn perform_upload<F>(
@@ -2147,10 +2214,10 @@ impl Device {
     /// Validate a bundle against the current lists without writing anything.
     pub fn import_preflight(
         &mut self,
-        bundle_bytes: &[u8],
+        bundle_bytes: Vec<u8>,
         target_slot: Option<usize>,
     ) -> Result<ImportPreflight, ProtocolError> {
-        let bundle = read_bundle(bundle_bytes).map_err(bundle_error)?;
+        let bundle = read_bundle_owned(bundle_bytes).map_err(bundle_error)?;
         let preset = preset_state(&self.nodes);
         let list_path = preset
             .list_path
@@ -2358,10 +2425,15 @@ impl Device {
     /// verified; a partial failure names what was already written.
     pub fn import_bundle(
         &mut self,
-        bundle_bytes: &[u8],
+        bundle_bytes: Vec<u8>,
         options: ImportOptions,
     ) -> Result<ImportReport, ProtocolError> {
-        let bundle = read_bundle(bundle_bytes).map_err(bundle_error)?;
+        let LoadedBundle {
+            manifest,
+            preset_bytes,
+            dependencies,
+            summary: _,
+        } = read_bundle_owned(bundle_bytes).map_err(bundle_error)?;
         let preset = preset_state(&self.nodes);
         let list_path = preset
             .list_path
@@ -2390,7 +2462,7 @@ impl Device {
                 options.target_slot + 1
             )));
         }
-        let preset_name = bundle.manifest.preset.name.trim();
+        let preset_name = manifest.preset.name.trim();
         if let Some(other) = names.iter().enumerate().find_map(|(slot, name)| {
             if slot == options.target_slot {
                 return None;
@@ -2411,7 +2483,7 @@ impl Device {
         // Resolve and reserve every target slot before the first write. A
         // bundle can contain more than one new capture for the same list, so
         // each dependency must claim a distinct free slot.
-        let capacity_errors = dependency_slot_shortfalls(&self.nodes, &bundle.dependencies);
+        let capacity_errors = dependency_slot_shortfalls(&self.nodes, &dependencies);
         if !capacity_errors.is_empty() {
             return Err(ProtocolError::InvalidRequest(capacity_errors.join("; ")));
         }
@@ -2425,7 +2497,7 @@ impl Device {
         }
         let mut resolved: Vec<Resolved> = Vec::new();
         let mut claimed: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-        for dependency in &bundle.dependencies {
+        for dependency in dependencies {
             let list = self
                 .nodes
                 .get(&dependency.manifest.node_path)
@@ -2509,7 +2581,7 @@ impl Device {
                         "upload".into()
                     },
                 },
-                bytes: dependency.bytes.clone(),
+                bytes: if reuse { Vec::new() } else { dependency.bytes },
                 reuse,
             });
         }
@@ -2556,13 +2628,10 @@ impl Device {
             }
         }
 
-        let preset_name = bundle.manifest.preset.name.clone();
-        if let Err(error) = self.upload_preset_payload(
-            &list_path,
-            options.target_slot,
-            &preset_name,
-            &bundle.preset_bytes,
-        ) {
+        let preset_name = manifest.preset.name.clone();
+        if let Err(error) =
+            self.upload_preset_payload(&list_path, options.target_slot, &preset_name, &preset_bytes)
+        {
             let partial = if written.is_empty() {
                 "no dependencies were written".to_string()
             } else {
@@ -2579,7 +2648,7 @@ impl Device {
             target_slot: options.target_slot,
             dependencies_written: written,
             dependencies_reused: reused,
-            preset_bytes: bundle.preset_bytes.len(),
+            preset_bytes: preset_bytes.len(),
         })
     }
 
@@ -3911,6 +3980,105 @@ mod tests {
     }
 
     #[test]
+    fn prepared_upload_writes_the_same_chunks_as_the_file_path_upload() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut steps = dwrite_steps(&prepared);
+        steps.push(read_step());
+
+        let (mut file_device, file_writes) = recording_device(steps.clone());
+        file_device.nodes.insert(TARGET, list_node(&["", ""]));
+        file_device
+            .upload_with_progress(
+                UploadKind::Nam,
+                RAW,
+                "progress.nam",
+                TARGET,
+                Some(0),
+                |_| true,
+            )
+            .unwrap()
+            .expect("the file-path upload should complete");
+
+        let (mut prepared_device, prepared_writes) = recording_device(steps);
+        prepared_device.nodes.insert(TARGET, list_node(&["", ""]));
+        prepared_device
+            .upload_prepared_with_progress(prepared, TARGET, Some(0), |_| true)
+            .unwrap()
+            .expect("the prepared upload should complete");
+
+        assert_eq!(write_texts(&prepared_writes), write_texts(&file_writes));
+    }
+
+    #[test]
+    fn prepared_upload_rejects_a_non_capture_target_before_writing() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            r"root\presets",
+            stomp_protocol::node::Node::new(
+                json!({
+                    "type":"list",
+                    "item_type":"pst_pst",
+                    "value":["A"],
+                    "size":32768,
+                    "chunk":1024
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        );
+
+        let error = device
+            .upload_prepared_with_progress(prepared, r"root\presets", Some(0), |_| true)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("not a supported capture list"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn prepared_upload_rejects_a_payload_prepared_for_a_different_slot_size() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        device.nodes.insert(
+            TARGET,
+            stomp_protocol::node::Node::new(
+                json!({
+                    "type":"list",
+                    "item_type":"nam",
+                    "value":["", ""],
+                    "size":32768
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        );
+
+        let error = device
+            .upload_prepared_with_progress(prepared, TARGET, Some(0), |_| true)
+            .unwrap_err();
+        assert!(error.to_string().contains("prepared"), "{error}");
+    }
+
+    #[test]
+    fn prepared_upload_rejects_an_out_of_range_slot_before_writing() {
+        let prepared = prepare_upload(UploadKind::Nam, RAW, "Progress Test", Some(65536)).unwrap();
+        let mut device = Device::new(ScriptedTransport::new(Vec::new()));
+        device.transport.open().unwrap();
+        device.nodes.insert(TARGET, list_node(&["", ""]));
+
+        let error = device
+            .upload_prepared_with_progress(prepared, TARGET, Some(99), |_| true)
+            .unwrap_err();
+        assert!(error.to_string().contains("outside"), "{error}");
+    }
+
+    #[test]
     fn clear_chain_edit_deserializes_from_the_ui_payload() {
         let edit: ChainEdit = serde_json::from_value(json!({"type":"clear"})).unwrap();
         assert_eq!(edit, ChainEdit::Clear);
@@ -4095,7 +4263,7 @@ mod tests {
         insert_preset_slots(&mut device, json!(["A", "", ""]));
         insert_amp_slots(&mut device, json!(["Existing", "", ""]));
 
-        let preflight = device.import_preflight(&archive, Some(1)).unwrap();
+        let preflight = device.import_preflight(archive, Some(1)).unwrap();
         assert!(!preflight.blocked, "{preflight:?}");
         let targets: Vec<_> = preflight
             .dependencies
@@ -4113,7 +4281,7 @@ mod tests {
         insert_preset_slots(&mut device, json!(["A", "", ""]));
         insert_amp_slots(&mut device, json!(["Existing", ""]));
 
-        let preflight = device.import_preflight(&archive, Some(1)).unwrap();
+        let preflight = device.import_preflight(archive.clone(), Some(1)).unwrap();
         assert!(preflight.blocked, "{preflight:?}");
         assert!(
             preflight
@@ -4125,7 +4293,7 @@ mod tests {
 
         let error = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 1,
                     overwrite_preset: false,
@@ -4160,13 +4328,13 @@ mod tests {
             ),
         );
 
-        let preflight = device.import_preflight(&archive, None).unwrap();
+        let preflight = device.import_preflight(archive.clone(), None).unwrap();
         assert!(!preflight.blocked, "{preflight:?}");
         assert_eq!(preflight.preset_name, "Imported Patch");
         assert_eq!(preflight.target_slot, Some(2));
         let report = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 2,
                     overwrite_preset: false,
@@ -4210,7 +4378,7 @@ mod tests {
             ),
         );
 
-        let preflight = device.import_preflight(&archive, None).unwrap();
+        let preflight = device.import_preflight(archive.clone(), None).unwrap();
         assert!(preflight.blocked, "{preflight:?}");
         assert!(
             preflight
@@ -4222,7 +4390,7 @@ mod tests {
 
         let error = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 1,
                     overwrite_preset: false,
@@ -4257,7 +4425,7 @@ mod tests {
         );
         let error = device
             .import_bundle(
-                &archive,
+                archive,
                 ImportOptions {
                     target_slot: 0,
                     overwrite_preset: false,

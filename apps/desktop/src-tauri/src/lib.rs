@@ -1,9 +1,14 @@
 mod actor;
+#[cfg(any(target_os = "android", test))]
+mod android_ports;
+#[cfg(target_os = "android")]
+mod android_usb;
 mod commands;
 mod credentials;
 mod error;
 mod state;
 mod tone3000;
+mod upload_cache;
 
 use state::AppState;
 
